@@ -1062,10 +1062,15 @@ def line_load(project: Project, x=None, *, y: float | None = None,
     if x0 < span.x0 or x1 > span.x1:
         raise DraftError("The load interval must stay inside the model domain.")
     id, default_name = _load_id(project, id, "LineLoad")
-    return LineLoad(id=id, name=name or default_name, kind="line", x0=x0, x1=x1,
-                    y=y, y1=None if end_y == y else end_y, thickness=0.15,
+    load = LineLoad(id=id, name=name or default_name, kind="line", x0=x0, x1=x1,
+                    y=y, thickness=0.15,
                     components=components or NO_LOAD,
                     distribution="Uniform", active=True)
+    # A level load leaves `y1` unset, as `App.Loads.draftFromPoints` does: the draft
+    # parity fixture compares the two field for field (tests/test_draft_parity.py).
+    if end_y != y:
+        load.y1 = end_y
+    return load
 
 
 def surface_load(project: Project, x=None, z=None, *, id: str | None = None,
