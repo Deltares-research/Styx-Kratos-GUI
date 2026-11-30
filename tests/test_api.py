@@ -913,35 +913,43 @@ def test_patch_layers_can_move_the_water_line(client):
     client.put("/api/project", json=seed_project().model_dump())
 
 
-def test_patch_layers_can_change_the_specific_weight(client):
-    """The other half of the pair, and the one that silently scales every hydrostatic
-    pressure in the deck -- `_water_pressure` and `_normal_load` both read it."""
+def test_patch_materials_can_change_the_waters_unit_weight(client):
+    """The water's unit weight is the water's (`Fluid`), sent with the soils, as the
+    Soil materials window and Water properties both send it. It silently scales every
+    hydrostatic pressure in the deck -- `_water_pressure` and `_normal_load` both read
+    it -- so it must arrive."""
     project = seed_project()
-    water = project.water.model_dump()
-    water.update(specific_weight=9.81)
-
-    assert client.patch("/api/project/layers", json={
-        "layers": [layer.model_dump() for layer in project.layers],
-        "water": water,
+    assert client.patch("/api/project/materials", json={
+        "materials": [m.model_dump() for m in project.materials],
+        "fluid": {"specific_weight": 9.81},
     }).status_code == 200
-    assert client.get("/api/project").json()["water"]["specific_weight"] == 9.81
+    assert client.get("/api/project").json()["fluid"]["specific_weight"] == 9.81
 
     client.put("/api/project", json=seed_project().model_dump())
 
 
-def test_patch_layers_rejects_a_weightless_fluid(client):
+def test_patch_materials_rejects_a_weightless_fluid(client):
     """Zero specific weight is a division by zero waiting in the materials file --
     DENSITY_WATER is derived from it -- and it is not water in any case."""
     project = seed_project()
-    water = project.water.model_dump()
-    water["specific_weight"] = 0.0
-
-    response = client.patch("/api/project/layers", json={
-        "layers": [layer.model_dump() for layer in project.layers],
-        "water": water,
+    response = client.patch("/api/project/materials", json={
+        "materials": [m.model_dump() for m in project.materials],
+        "fluid": {"specific_weight": 0.0},
     })
     assert response.status_code == 422
-    assert client.get("/api/project").json()["water"]["specific_weight"] ==         seed_project().water.specific_weight
+    assert (client.get("/api/project").json()["fluid"]["specific_weight"]
+            == seed_project().fluid.specific_weight)
+
+
+def test_the_water_level_carries_no_specific_weight(client):
+    """A level is a level: what the water weighs is the water's. One sent with it is
+    refused, not quietly dropped."""
+    project = seed_project()
+    response = client.patch("/api/project/layers", json={
+        "layers": [layer.model_dump() for layer in project.layers],
+        "water": {**project.water.model_dump(), "specific_weight": 9.81},
+    })
+    assert response.status_code == 422
 
 
 def test_patch_layers_leaves_the_water_alone_when_it_is_not_sent(client):
@@ -1267,6 +1275,8 @@ def test_the_live_shell_replaces_only_the_viewport_and_the_orbit_controller(clie
                              "structure-glyphs.js",
                              # The water on the ground Staged construction draws.
                              "surface-water.js",
+                             # The lines a load or a boundary condition is drawn on.
+                             "model-lines.js",
                              # The Modify soil layers window, in place of the frozen one in
                              # js/dialogs.js, which drew the stack once per borehole.
                              "soil-layers-dialog.js",
@@ -1877,4 +1887,32 @@ def test_a_project_put_with_phases_is_accepted(client):
     assert [s["id"] for s in client.get("/api/project").json()["stages"]] == [
         "initial", "null_step"]
 
+    client.put("/api/project", json=seed_project().model_dump())
+
+
+def test_post_intersect_splits_two_overlapping_soil_surfaces(client):
+    """Viewport right-click > Intersect with: the part of each outside the other, and the
+    overlap, which takes the material of the surface that was clicked."""
+    from core.model.templates import blank_project
+    project = blank_project().model_dump() | {
+        "materials": seed_project().model_dump()["materials"][:1]}
+    client.put("/api/project", json=project)
+    material = project["materials"][0]["id"]
+
+    def surface(x0, label):
+        return client.post("/api/geometry/create", json={
+            "kind": "polygon_extrude", "label": label, "material": material,
+            "vertices": [[x0, 0, 0], [x0 + 3, 0, 0], [x0 + 3, 3, 0], [x0, 3, 0]],
+            "extrusion": [0, 0, 1]}).json()["parts"][0]["key"]
+
+    first, second = surface(0, "Left"), surface(2, "Right")
+    response = client.post("/api/geometry/intersect", json={"key": first, "other": second})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert "geometry" in body["invalidates"]
+    labels = [part["label"] for part in body["project"]["custom_parts"]]
+    assert labels == ["Left", "Right", "Left & Right"]
+
+    refused = client.post("/api/geometry/intersect", json={"key": first, "other": first})
+    assert refused.status_code == 422 and "itself" in refused.json()["detail"]
     client.put("/api/project", json=seed_project().model_dump())

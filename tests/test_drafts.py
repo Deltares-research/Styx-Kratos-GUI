@@ -454,16 +454,16 @@ def test_a_new_normal_load_is_a_uniform_zero_pressure_down_the_middle():
     assert (load.id, load.name) == ("normalload_1", "Normal load 1")
 
 
-def test_new_loads_are_twenty_kilonewtons_down_in_the_project_s_units():
+def test_new_point_and_line_loads_are_nought_and_surface_loads_twenty_kilonewtons_down():
     project = _plane_strain()
 
     point = drafts.point_load(project, (5.0, 0.0))
     line = drafts.line_load(project, (2.0, 8.0))
     surface = drafts.surface_load(seed_project().model_copy(update={"unit_system": "kN"}))
 
-    assert isinstance(point, PointLoad) and point.components == (0, -20000.0)
+    assert isinstance(point, PointLoad) and point.components == (0, 0)
     assert isinstance(line, LineLoad) and (line.x0, line.x1, line.y) == (2.0, 8.0, 0.0)
-    assert line.components == (0, -20000.0)
+    assert line.components == (0, 0)
     assert isinstance(surface, SurfaceLoad) and surface.components == (0, -20.0, 0)
     assert (point.id, line.id) == ("load_1", "load_1")
     assert (point.name, line.name) == ("PointLoad_1", "LineLoad_1")

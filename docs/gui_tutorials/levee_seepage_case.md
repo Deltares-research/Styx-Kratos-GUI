@@ -182,11 +182,13 @@ right, and then back along the top of the core.
 For each surface:
 
 1. On the tool rail, click **Create soil surface…**.
-2. In **Name**, type the name.
-3. In **Material**, select **Clay**.
-4. Click **Add corner** until the window has as many corners as the table, and type the
-   corners in order. The window opens with an example of four corners: type over them.
-5. Click **Create**.
+2. In the viewport, click three points for a rough outline, then press Enter. The
+   **Create soil surface** window opens on the corners that you clicked.
+3. In **Name**, type the name.
+4. In **Material**, select **Clay**.
+5. Click **Add corner** until the window has as many corners as the table, and type the
+   corners in order over the ones that you clicked.
+6. Click **Create**.
 
 ![The Create soil surface window of the levee core. The Create soil surface tool and the Add corner button are outlined.](images/levee_seepage/04_levee_core.png)
 
@@ -220,7 +222,7 @@ holds the water pressure on its line; it is hydrostatic about its reference leve
 For each condition:
 
 1. Click the **Flow conditions** tab.
-2. On the tool rail, click **Create flow boundary condition…**.
+2. In the **Flow conditions** menu, click **New flow condition…**.
 3. In **Name**, type the name.
 4. In **Condition**, select the condition, and in **Where**, select **Line**.
 5. In **Points**, type the points as in the table: x and y of each point, the points
@@ -231,7 +233,7 @@ For each condition:
 
 The window of the river head:
 
-![The Create boundary condition window of the river head. The Create flow boundary condition tool is outlined.](images/levee_seepage/05_water_river.png)
+![The Create boundary condition window of the river head.](images/levee_seepage/05_water_river.png)
 
 The window of the seepage face:
 

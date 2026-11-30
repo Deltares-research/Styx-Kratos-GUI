@@ -350,14 +350,13 @@ def _soil_entities_under(project: Project, load: LineLoad | SurfaceLoad,
     section, the faces a surface load is applied on in a solid model, and the curve a
     line load imprints at the section plane of a solid model. The same test as
     `loaded_elements`, entity by entity, which the imprint makes exact."""
+    if isinstance(load, LineLoad):
+        cut = project.cut_at() if dim == 3 else None
+        return [tag for tag in _soil_entities(soil, dim, entity_dim)
+                if _curve_on_line_load(tag, load, cut)]
     y = project.elevation_of(load)
     tolerance = solid_model.TOLERANCE
-    if isinstance(load, SurfaceLoad):
-        x0, x1, z0, z1 = load.x0, load.x1, load.z0, load.z1
-    else:
-        x0, x1 = load.x0, load.x1
-        cut = project.cut_at()
-        z0, z1 = (cut, cut) if dim == 3 else (-math.inf, math.inf)
+    x0, x1, z0, z1 = load.x0, load.x1, load.z0, load.z1
     out = []
     for tag in _soil_entities(soil, dim, entity_dim):
         box = gmsh.model.getBoundingBox(entity_dim, tag)
@@ -394,6 +393,30 @@ def _soil_entities_on_face(face: str, soil: list[int], dim: int) -> list[int]:
         if abs(box[axis] - plane) <= tolerance and abs(box[axis + 3] - plane) <= tolerance:
             out.append(tag)
     return out
+
+
+def line_load_tolerance(load: LineLoad) -> float:
+    """How far off a line load's line a node may be and still be under it.
+
+    A level load is at an exact height, so the imprint's own tolerance. A sloping one
+    was drawn on the soil's lines as the GUI shows them, rounded to 4 decimals, and its
+    ends are put onto the soil's line when it is imprinted (`solid_model.ONTO_SOIL`):
+    the soil's nodes are on that line, not on the drawn one."""
+    return solid_model.TOLERANCE if load.level else solid_model.ONTO_SOIL
+
+
+def _curve_on_line_load(tag: int, load: LineLoad, cut: float | None) -> bool:
+    """Whether the curve `tag` lies along `load`: its ends and its middle on the loaded
+    stretch, and in a solid model at the section plane `cut`."""
+    tolerance = line_load_tolerance(load)
+    low, high = gmsh.model.getParametrizationBounds(1, tag)
+    for t in (low[0], (low[0] + high[0]) / 2, high[0]):
+        x, y, z = gmsh.model.getValue(1, tag, [t])
+        if cut is not None and abs(z - cut) > solid_model.TOLERANCE:
+            return False
+        if load.distance_to(x, y) > tolerance:
+            return False
+    return True
 
 
 def _points_of(project: Project, key: str, dim: int) -> list[tuple[float, float, float]]:
@@ -901,11 +924,24 @@ def loaded_elements(project: Project, dim: int,
             )
             out.append((load.id, POINT, [[nearest]]))
             continue
-        elevation = project.elevation_of(load)
+        if load.kind == "line":
+            # Every boundary entity that reaches into the loaded stretch's box, then
+            # element by element whether its nodes are on the stretch (`_under_load`):
+            # a sloping load's box holds edges that are not along it.
+            tolerance = line_load_tolerance(load)
+            low, high = min(load.y, load.end_y), max(load.y, load.end_y)
+            bounds = (load.x0 - tolerance, low - tolerance,
+                      load.x1 + tolerance, high + tolerance)
+        else:
+            elevation = project.elevation_of(load)
         rows_by_type: dict[int, list[list[int]]] = {}
         for _, entity in gmsh.model.getEntities(dim - 1):
             box = gmsh.model.getBoundingBox(dim - 1, entity)
-            if (abs(box[1] - elevation) > solid_model.TOLERANCE
+            if load.kind == "line":
+                if (box[3] < bounds[0] or box[4] < bounds[1]
+                        or box[0] > bounds[2] or box[1] > bounds[3]):
+                    continue
+            elif (abs(box[1] - elevation) > solid_model.TOLERANCE
                     or abs(box[4] - elevation) > solid_model.TOLERANCE):
                 continue
             types, _, connectivity = gmsh.model.mesh.getElements(dim - 1, entity)
@@ -943,7 +979,9 @@ def _under_load(corners: list[int], world: dict[int, tuple[float, float, float]]
         return low - solid_model.TOLERANCE <= value <= high + solid_model.TOLERANCE
 
     if load.kind == "line":
-        return all(inside(world[tag][0], load.x0, load.x1) for tag in corners)
+        tolerance = line_load_tolerance(load)
+        return all(load.distance_to(world[tag][0], world[tag][1]) <= tolerance
+                   for tag in corners)
     return all(inside(world[tag][0], load.x0, load.x1)
                and inside(world[tag][2], load.z0, load.z1) for tag in corners)
 

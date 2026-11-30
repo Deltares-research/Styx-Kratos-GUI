@@ -26,7 +26,7 @@ To learn the GUI by building one model step by step, start with the
 | Model explorer | Right, top | A tree of all the objects in the model. A group, such as **Sheet piles**, shows when the model has one. Clear a check box to hide an object. |
 | Selection explorer | Right, bottom | The properties of the selected object. You can edit most of them here. |
 | Command panel | Bottom | The **Session** log with all messages, the **Model history** tab with the commands that you typed, and the command box |
-| Status bar | Very bottom | The mode, the server status, the cursor coordinates, the unit system, snapping and zoom |
+| Status bar | Very bottom | The mode, the server status, the cursor coordinates, the unit system, snapping and its distance (a clicked point is rounded to a multiple of it, 1 m by default) and zoom |
 
 In Calculation settings mode the **Stages explorer** takes the place of the Model explorer
 and the Selection explorer. Results mode adds a **Results explorer** below the Model
@@ -218,7 +218,9 @@ The preset values are only a start. Check them for your soil.
 ### Soil surfaces and volumes
 
 **Create soil surface…** (in 2D) or **Create soil volume…** (in 3D) adds a body of soil that
-is not a layer, for example an embankment or a lens. Type the corners of its outline and
+is not a layer, for example an embankment or a lens. In 2D, click the corners of its outline
+in the viewport, then right-click or press Enter: the window opens on the corners that you
+clicked, and you can type over any of them. In 3D, type the corners in the window. Then
 select its material. In a terminal, `kratos-cli surface add` makes the same soil surface.
 
 A line splits a soil surface in the same way as a layer (see below). Each part then has its
@@ -227,13 +229,20 @@ own row in the Model explorer, for example *Embankment · Part 1*. Select a part
 surface goes to all of its parts. In 3D, a line splits a soil volume only if the volume is
 a polygon extruded along z, or a box.
 
+Two soil surfaces can overlap. To make the overlap a surface of its own, right-click one
+of them in the viewport and select **Intersect with**, then the other surface. The two
+become the part of each surface outside the other, with its name and material, and the
+overlap, which gets the material of the surface that you right-clicked. You can then give
+the overlap another material. If one surface lies wholly inside the other, the rest of the
+outer surface is split into parts on either side of it, because a soil surface cannot have
+a hole. In a terminal, `kratos-cli surface intersect` does the same.
+
 ### Lines that split the soil
 
 **Structures > Create line** splits soil into parts. Click the points of the line in the
 section, then press Enter or right-click. The Line window opens with the points. Correct
-them there if needed, and select **Save**. The arrow in the corner of the button also has
-**Line by coordinates…**, which opens the same window with no drawing first. While you
-draw, you can also type `x y` in the command box to place a point.
+them there if needed, and select **Save**. While you draw, you can also type `x y` in the
+command box to place a point.
 
 Where a line crosses a soil layer or a soil surface from one edge to another, it becomes
 separate soil parts. A sheet pile splits a layer in the same way. In the Model explorer each part has its
@@ -272,14 +281,36 @@ narrower than the model in z cannot be made of lines, and the project does not o
 
 | Object | How to add it |
 |---|---|
-| Sheet pile (2D) | Click **Create sheet pile…**. Type the two end points and the section properties, then click **Save**. |
+| Sheet pile (2D) | Click **Create sheet pile…** and click the points of the pile in the viewport, then right-click or press <kbd>Enter</kbd>. You can also type each point as `x y` in the command box. The sheet pile window opens on the drawn points: check them, type the section properties, then click **Save**. |
 | Wall panel (3D) | Click **Create wall panel…**. Type the corners of the footprint, the **Top level** and the **Toe level**. |
 | Member (3D): a bored pile, a king post or a strut | Click **Create member…**. |
-| Anchor | Click **Create anchor…** (in 3D: **Create anchor in space…**). A window opens, as for a sheet pile. Type the name, the head, the tail, the prestress and the tendon properties, then click **Save**. An anchor does not need a structure. When the head is less than 1 m from a sheet pile, wall panel or member, Styx moves it onto that structure, and the anchor shares its node. A head further away is a node of the soil mesh, so it must be in the soil. With no structure in the model, a new anchor starts 2 m below the top of the soil, in the middle of the model. **Head end** and **Tail end** set what each end is joined to. **Free (attached to the mesh)** is the default for a new anchor: a free head is a node of the structure it is on, or of the soil mesh; a free tail is a node of the soil mesh, so the anchor pulls on the soil. **Fixed (held in place)** holds the end in place and joins it to nothing, as for a strut to a fixed point. Styx does not move a fixed head onto a structure. A free end on no structure must be in the soil: in the air, or in soil that a stage removes, use **Fixed**. A new anchor goes 8 m across and 6 m down from its head, with the tail on whole metres. To change an anchor later, click **Edit anchor…** in the Selection explorer, or **Properties…** in the Model explorer, or change the values in the Selection explorer. The **Tension limit** and **Compression limit** of the tendon are design values: Kratos does not use them, and the export warns while one is set. A new tendon has a tension limit of 900 kN. Type another value, or click **No tension limit** or **No compression limit** to take a limit away. |
-| Interface (2D only) | Click **Create interface…**. Select the sheet pile in **Along**, or **Own coordinates**, then click **Save**. See [Interfaces](#interfaces). |
-| Point or line load (2D), surface load (3D) | Click **Create load**. Type the position and the load components, or click **Pick on model…** and click in the viewport. |
-| Normal load (2D only) | Click **Create normal load**. Type the points of the line: **Add point** adds one after the last, and **Remove** takes one away. Or click **Pick on model…**, click the points in the viewport and press <kbd>Enter</kbd>. Select **Uniform** and type the pressure, or select **Hydrostatic** and type the **Reference level**, where the pressure is zero. A hydrostatic load does not use a pressure. An empty level takes the water level. The arrows of a hydrostatic load grow with depth below its level. |
-| Support (2D only, along a line or at a point) | Click **Create boundary condition** and select **Line prescribed displacement** or **Point prescribed displacement**. Click the points in the viewport, then select the components to fix. See [Boundary conditions](#boundary-conditions). |
+| Anchor | Click **Create anchor…** and, in 2D, click the head and then the tail in the viewport (or type each as `x y` in the command box). The anchor window opens on the drawn points. In 3D (**Create anchor in space…**), the window opens straight away. Type the name, the head, the tail, the prestress and the tendon properties, then click **Save**. An anchor does not need a structure. When the head is less than 1 m from a sheet pile, wall panel or member, Styx moves it onto that structure, and the anchor shares its node. A head further away is a node of the soil mesh, so it must be in the soil. With no structure in the model, a new anchor starts 2 m below the top of the soil, in the middle of the model. **Head end** and **Tail end** set what each end is joined to. **Free (attached to the mesh)** is the default for a new anchor: a free head is a node of the structure it is on, or of the soil mesh; a free tail is a node of the soil mesh, so the anchor pulls on the soil. **Fixed (held in place)** holds the end in place and joins it to nothing, as for a strut to a fixed point. Styx does not move a fixed head onto a structure. A free end on no structure must be in the soil: in the air, or in soil that a stage removes, use **Fixed**. A new anchor goes 8 m across and 6 m down from its head, with the tail on whole metres. To change an anchor later, click **Edit anchor…** in the Selection explorer, or **Properties…** in the Model explorer, or change the values in the Selection explorer. The **Tension limit** and **Compression limit** of the tendon are design values: Kratos does not use them, and the export warns while one is set. A new tendon has a tension limit of 900 kN. Type another value, or click **No tension limit** or **No compression limit** to take a limit away. |
+| Interface (2D only) | Click **Create interface…** and draw it along a sheet pile, a line or the boundary between two soils. The drawing direction chooses the face: positive or negative. See [Interfaces](#interfaces). |
+| Point load (2D only) | Point at the **Loads** tool on the tool rail: its menu opens without a click. Click **Draw point load** and click a point on a line of the model (see [Drawing on the lines of the model](#drawing-on-the-lines-of-the-model)). A point load can also be on a sheet pile. The window opens on the drawn point: type the load components (a new load starts at 0), then click **Save**. The position can also be changed there, by typing **x** and **y**. |
+| Line load (2D), surface load (3D) | In the **Loads** menu, click **Draw line load (2D section)** and click the two ends of the load on a straight line of the model: the ground, the floor of a pit, a layer boundary or a slope. After the first click, the second end stays on the line of the first. The window opens on the drawn load: type the load components, per metre along the line (a new load starts at 0), then click **Save**. **y** is the height at **x min** and **y at x max** the height at **x max**; the same two heights make a level load. A line load cannot be on a vertical line, and its force is a fixed x-y vector; for a pressure square to the line, or a load on a vertical face, use a normal load. The drawn position can be changed in the window, by typing **x min**, **x max** and the heights. In 3D, click **Surface load (3D)**: its window opens straight away. |
+| Normal load (2D only) | In the **Loads** menu, click **Draw normal load**, click the points along lines of the model, and press <kbd>Enter</kbd> or right-click. Click each bend. The window opens on the drawn points, which can be typed there: **Add point** adds one after the last, and **Remove** takes one away. Select **Uniform** and type the pressure, or select **Hydrostatic** and type the **Reference level**, where the pressure is zero. A hydrostatic load does not use a pressure. An empty level takes the water level. The arrows of a hydrostatic load grow with depth below its level. |
+| Support (2D only, along a line or at a point) | Point at the **Boundary conditions** tool on the tool rail: its menu opens without a click. Click **Line prescribed displacement** or **Point prescribed displacement**. Click the points on lines of the model or on a sheet pile, then select the components to fix. See [Boundary conditions](#boundary-conditions). |
+
+### Drawing on the lines of the model
+
+Loads and supports are always on a line that the model already has: the outer boundary
+of the soil (the ground, and the floor and faces of a pit), a boundary between two soil
+parts (for example between two layers), a line from **Create line**, and, for a point
+load or a support, a sheet pile. Without a built soil and without lines, there is nothing
+to draw on: build the soil or draw a line first.
+
+Each point snaps in two steps:
+
+1. **Onto the line.** Each point that you click, or type as `x y` in the command box, moves
+   onto the nearest line, wherever you click. A marker shows where it lands.
+2. **Along the line.** With snapping on, the point then moves along that line to the
+   nearest corner (where a line turns or meets another) or grid line of the snapping
+   distance, within that distance.
+
+A line between two clicks must stay on the lines of the model. When a drawn line or
+normal load cuts across the soil, Styx does not make it and says so in the command box.
+Click each bend of the line that it follows. **Pick on model…** in the window of a load
+or a support draws it again in the same way, and keeps its name and its values.
 
 To change an object, select it in the viewport or in the Model explorer, then change its
 properties in the Selection explorer. An object that is not **Active** stays in the project,
@@ -301,9 +332,32 @@ values are for each metre of wall, divided by the **Spacing**.
 An interface is a contact with zero thickness between a sheet pile and the soil. It lets the
 wall slide along the soil.
 
-**Create interface…** opens the interface window. Nothing is saved until you click
-**Save**, so **Cancel** leaves the model as it was. **Edit interface…** in the Selection
-explorer, and **Properties…** on the Model explorer row, open the same window.
+**Create interface…** draws an interface in the viewport. You can only draw it along a
+line that the model already has: a sheet pile, a line from **Create line**, or the
+boundary between two soil parts (for example between two layers). Each click is moved
+onto the nearest of these lines. With snapping on, it is also moved to a corner or a grid
+point on the line. Click the points, then right-click or press <kbd>Enter</kbd>. Between
+two clicks on one sheet pile or one line, the interface follows that pile or line,
+around its bends. On a boundary between soils, click each bend.
+
+The drawing direction chooses the face that gets the interface:
+
+- **Positive interface:** the face on the left of the drawing direction. Drawn down a
+  vertical wall, this is the right face (toward +x). Drawn from left to right along a
+  flat line, it is the face above.
+- **Negative interface:** draw the same stretch the other way. Drawn up the wall, the
+  interface is on the left face. Drawn from right to left, it is below.
+
+For a wall with an interface on both faces, draw it twice, once in each direction. Styx
+refuses a second interface on a face that already has one. An interface that runs partly
+along a sheet pile and partly along another line is refused: draw the two parts as two
+interfaces. In the viewport, an interface on its own line is drawn just next to the line,
+on its face, so you can see which face it is on.
+
+After you draw it, the interface window opens on the drawn interface, with a note that
+names the face. Nothing is saved until you click **Save**, so **Cancel** leaves the model
+as it was. **Edit interface…** in the
+Selection explorer, and **Properties…** on the Model explorer row, open the same window.
 
 1. In **Along**, select a sheet pile by its name, or **Own coordinates** for a line through
    the soil.
@@ -311,8 +365,9 @@ explorer, and **Properties…** on the Model explorer row, open the same window.
    puts the interface on the whole pile. To put it on a part of the pile only, for example
    the part below an anchor, type other points. Styx moves a point onto the pile. A point
    more than 0.5 m from the pile is refused.
-3. With **Own coordinates**, type the points of the line, or click **Pick on model…** and
-   click two points in the viewport. **Add point** gives the line a bend.
+3. With **Own coordinates**, type the points of the line. **Add point** gives the line a
+   bend. **Pick on model…** draws the interface again, as **Create interface…** does, and
+   keeps its name and contact.
 4. In **Side**, select the faces that get the interface: **Both sides**, **Left (toward
    -x)** or **Right (toward +x)**, as you see them on the screen. For a line flatter than
    45 degrees, the faces are **Below** and **Above**. **Both sides** is only for a sheet
@@ -354,14 +409,33 @@ See [Boundary conditions](#boundary-conditions).
 
 The model has one horizontal water level. A new hydrostatic water pressure condition or
 normal load takes this level as its own. To change the water level, select **Global water
-level** in the Model explorer. Then change **Level** or **Specific weight** in the Selection
-explorer. You can also type `water -1.5` to set the level to -1.5 m, or `water off` to
-remove the water. A condition keeps its own level when the water level changes.
+level** in the Model explorer. Then change **Level** in the Selection explorer. You can
+also type `water -1.5` to set the level to -1.5 m, or `water off` to remove the water. A
+condition keeps its own level when the water level changes.
 
-**Create flow boundary condition…** opens the window of one new water pressure or seepage
-face. **Create water pressure line** draws a water pressure along a line or at a point
-(2D). **Flow boundary conditions…** opens the window of all water pressures and seepage
-faces.
+The properties of the water itself — its unit weight, bulk modulus and viscosity — are
+one set for the whole project, also when it has no water level. Change them under
+**Water** in the **Soil materials** window, or with **Water properties…** on the tool rail
+of Flow conditions mode. Both edit the same values. Left blank, each is the value of
+water at 20 °C (10 kN/m³ for the unit weight).
+
+The tool rail of Flow conditions mode draws the water on the model (2D):
+
+| Tool | What it does |
+|---|---|
+| **Draw water line** | Click the points of a water line, then right-click or press Enter. The first water line of a project is the phreatic line; every next one is a head line. A water line acts on the whole soil, wherever you draw it, and it may start and end outside the soil. The points are sorted by x. |
+| **Create flow boundary condition** | Click points on a line of the soil, then right-click or press Enter: one point makes a condition at that point, two or more a line through them. A line of the soil is its outer boundary, or a line between two soils: a layer boundary, or a line that splits the soil. Each point that you click or type moves onto the nearest point of such a line, wherever you click; a marker shows where it lands. With snapping on, the point then moves along the line to the nearest corner (where a line turns or meets another) or grid line of the snapping distance, within that distance. Then choose what it is: **Seepage face**, **Flux** (the water that flows in, per m² of boundary, in m/s; negative flows out), **Impermeable** (no water flows through the line), **Hydrostatic** (with its level) or **Uniform** (with its pressure). A point can be Hydrostatic or Uniform only. A line inside the soil can be anything but a seepage face, which is on the outer boundary. |
+| **Uniform soil pressure** | Click a soil and give its water pressure. The soil gets that pressure, fixed, in place of the water it takes (see [The water of each soil](#the-water-of-each-soil)). |
+| **Flow boundary conditions…** | The window of all water pressures, seepage faces, fluxes and impermeable lines. |
+| **Water properties…** | The unit weight, bulk modulus and viscosity of the water in every soil: the same values as **Water** in the **Soil materials** window. |
+
+**Flow conditions > New flow condition…** opens the window of one new condition of any
+kind, on any target: the whole soil, a face, a part, a line or a point.
+
+A drawn water line is a water pressure of the type **Phreatic line** or **Head line** on
+the whole soil. In a groundwater flow project it is **Initial only**, as a water line
+that is fixed on the whole soil leaves no water free to flow; otherwise it is fixed. To
+change this, or its points, edit it in **Flow boundary conditions…**.
 
 ## Boundary conditions
 
@@ -391,11 +465,15 @@ condition, or **Delete** to remove it. **Add condition…** adds a condition of 
 The Model explorer lists all conditions under **Model conditions** → **Boundary
 conditions**. Select one to change it in the Selection explorer.
 
-To add one support, click **Create boundary condition** in the Structures tool rail, or
-select **Create boundary condition…** in the **Structures** menu. To add one water pressure
+To add one support, point at the **Boundary conditions** tool in the Structures tool rail
+and click **Line prescribed displacement** or **Point prescribed displacement** in its
+menu, or click **Add condition…** in the **Mechanical boundary conditions** window. To
+add one water pressure
 or seepage face, click **Create flow boundary condition…** in the Flow conditions tool
 rail or menu. The window asks for the condition and where it acts. For a line, type the points or click **Pick
-on model…** and click them in the viewport; right-click to end the line.
+on model…** and click them in the viewport; right-click to end the line. Each click moves
+onto a line of the model, and a line must stay on the lines of the model (see
+[Drawing on the lines of the model](#drawing-on-the-lines-of-the-model)).
 
 Styx finds a face of the model on the soil: the left face is the soil at the lowest x, and
 the bottom face is the soil at the lowest y. On a slope or a step, the soil can touch such a
@@ -495,14 +573,38 @@ pressure is zero and the water flows out. Make one in one of these ways:
   column of a face.
 - In **Create boundary condition**, select the condition **Seepage face**, on a face or a
   line.
-- In Flow conditions mode, open the water pressure tool of the tool rail, select
-  **Seepage line** and draw the line along the boundary.
+- In Flow conditions mode, click **Create flow boundary condition**, draw the line along
+  the boundary, and choose **Seepage face**.
 
 A seepage line through the soil is refused when you calculate. The viewport shows a seepage
 face as a line with arrows that point out of the soil. Kratos opens or closes one node of
 the face for each iteration, so give the stage enough iterations: the calculation warns
 when the stage allows fewer iterations than the face has nodes. A deformation calculation
 leaves a seepage face out, and warns.
+
+A **flux** is water that flows into the soil through a line at a known rate: rain on the
+crest of a dike, a recharge, a leaking pipe, or a pumped outflow or a drain (negative). The
+value is a discharge per m² of the line, in the project's length over its time (m/s).
+Make one with **Create flow boundary condition** (choose **Flux**), or as a condition of
+the kind **Flux** on a face or a line. A flux line can lie along the soil's outer boundary,
+or anywhere inside the soil: along a line between two soils, or straight across one. Inside
+the soil the water leaves the line to both sides, the given rate per m² of the line in all.
+The viewport shows a flux as a cyan line with arrows into the soil (out of it for a
+negative flux); inside the soil the arrows point away from the line on both sides (towards
+it for a negative flux). A flux acts in a groundwater flow calculation and in a coupled
+one. 3D leaves it out, and warns. A flux of 0 inside the soil does nothing: the water
+flows through the line as if it were not there. To stop the water, use an impermeable
+line.
+
+An **impermeable line** is a screen in the soil that no water flows through: a sealed
+sheet-pile screen, or a clay cut-off. Make one with **Create flow boundary condition**
+(choose **Impermeable**), or as a condition of the kind **Impermeable line** on a line.
+The calculation cuts the mesh along the line, so the water pressure can differ on its two
+sides. Where the line ends inside the soil, the water flows round its end. A stretch of
+the line on the soil's outer boundary does nothing, as no water flows out there anyway.
+The viewport shows the line in dark grey, hatched on both sides. It acts in every stage of
+a groundwater flow calculation, and no stage can switch it off. A coupled or deformation
+calculation leaves it out, and warns: there the cut would let the soil come apart.
 
 ### The water of each soil
 
@@ -516,6 +618,16 @@ one of these:
 | Phreatic line (the default) | Hydrostatic below the phreatic line |
 | Head line | Hydrostatic below the head line, for example the head of an aquifer. A head line acts only on the soils that take it. |
 | Interpolated between the soils above and below | The pressure of the soil above and of the soil below, interpolated over the depth of this soil, for an aquitard. Kratos' `Interpolate_Line` reads the pressures that the other soils set on the edges of this soil. 2D only; a 3D model gives the soil the phreatic line, and the export says so. |
+| Dry | No water: the water pressure of the soil is fixed at zero. In a groundwater flow calculation, a dry soil next to a wet soil is a zone of atmospheric pressure, so water from the wet soil can flow into it. |
+
+A soil can also have a **uniform pressure** of its own: right-click the soil and choose
+**Water > Uniform pressure…**, or use the **Uniform soil pressure** tool. This is a fixed
+Uniform water pressure on that soil part, and it replaces the water the soil takes. Its
+window asks only the name, the value, **Initial only** and **Active**: the soil and the
+type are already known.
+
+To make another water line the phreatic line, right-click the line in Flow conditions
+mode and choose **Make phreatic line**. Every other water line is then a head line.
 
 The phreatic line and the head lines are water pressures of the type **Phreatic line** and
 **Head line**: polylines through points, x increasing, which can slope. Draw one on a line
@@ -541,14 +653,17 @@ about it.
 You can also right-click a soil in Flow conditions mode, in the viewport or in the Model
 explorer, and choose its water under **Water**. The tick shows the water it takes now.
 
-In Flow conditions mode each soil is filled with the colour of the water it takes, and a
-legend in the viewport says which colour is which:
+In Flow conditions and Calculation settings mode each soil is filled with the colour of
+the water it takes in the stage chosen in the Stage list beside the mode tabs, and a legend
+in the viewport says which colour is which:
 
 | Water | Colour | How the line is drawn |
 |---|---|---|
 | Phreatic line | Always blue | A solid line, with the water table mark (▽) near its start |
 | Head line | A colour for each head line: red, purple, teal, pink, brown or olive, in list order | A dashed line, labelled with its name |
 | Interpolated | Always amber | No line of its own |
+| Dry | Always brown-grey | No line of its own |
+| Uniform pressure | Always green, hatched with diagonal stripes | No line of its own |
 | No water line | Grey: a soil on the phreatic line in a project that has none | — |
 
 A project with no phreatic line, no head line and no soil water keeps the soils in their
@@ -712,6 +827,28 @@ water condition on keeps the water pressures that the stage before it ended with
 values: after its stage, the water pressure of a soil that couples it to the deformation is
 free, and the export warns about it. You cannot delete a condition that a stage switches;
 clear its check boxes first. The supports are on in every stage.
+
+### The water of a stage
+
+A stage can change the water. Choose the stage in the Stage list beside the mode tabs, open
+Calculation settings mode, then:
+
+| To change | Do this |
+|---|---|
+| The phreatic line | Right-click a water line and choose **Phreatic line from** *stage*, or choose the line under **Phreatic line** in the stage settings. Every other water line is a head line in that stage. The line is switched on in the stage if it was off. **As the stage before** takes the change back. |
+| The water of a soil | Right-click the soil and choose its water under **Water from** *stage*: the phreatic line, a head line, interpolated or dry. **As the stage before** takes the change back. |
+| The value of a condition | Right-click a water pressure, a water line or a flux and choose **Values in** *stage*…. You can change the value, the level, the points of a line and the tension cut-off. **As the stage before** takes the values back. |
+
+As for a check box, each change applies to the selected stage only: the stages after it
+keep the water they had. A stage that you add later starts with the water of the stage
+before it. For example, to lower the phreatic line from -1 m to -6 m in stage 3, draw both
+lines, select stage 3, right-click the -6 m line and choose **Phreatic line from**
+*stage 3*; then select stage 4 and do the same, if stage 4 must also have the low water.
+Or give the one phreatic line other points in stage 3 under **Values in** *stage 3*….
+
+The deck writes each value a condition has as a process of its own, in the stages that
+have that value. In `kratos-cli` the same changes are `stages water`, `stages soil-water`
+and `stages value` (see [CLI.md](CLI.md)).
 
 ### Stage settings
 
