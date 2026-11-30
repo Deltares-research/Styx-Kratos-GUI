@@ -48,8 +48,10 @@
     /* The camera ones a locked section view cannot do, plus the objects a plane has
        no room for. A sheet pile is not among them: that tool makes the wall of
        whichever dimension is open. */
+    /* And a surface load, which the line load's button makes in the solid model: its
+       own row in that button's flyout is the solid model's only. */
     T.eq(App.LivePatches.THREE_D_ONLY.slice().sort(), [
-      'createMember', 'navRotate', 'toggleProjection',
+      'createMember', 'createSurfaceLoad', 'navRotate', 'toggleProjection',
       'viewFront', 'viewIso', 'viewSide', 'viewTop'
     ]);
     T.eq(App.LivePatches.availableIn2D('zoomFit'), true);
@@ -73,8 +75,8 @@
     /* And a soil surface drawn as an outline: a 3D body has no plane to draw it on,
        so its corners are typed. */
     T.eq(App.LivePatches.TWO_D_ONLY,
-         ['interface', 'createNormalLoad', 'drawLine', 'createLineByCoordinates',
-          'drawSoilSurface', 'toggleRuler', 'createSupportLine',
+         ['interface', 'interfaceByCoordinates', 'createNormalLoad',
+          'createPointLoad', 'drawLine', 'createLineByCoordinates', 'drawSoilSurface', 'toggleRuler', 'createSupportLine',
           'createSupportPoint', 'createWaterPressureLine', 'createWaterPressurePoint',
           'createSeepageLine', 'drawWaterLine', 'createFlowBoundary',
           'createSoilPressure']);
@@ -133,6 +135,57 @@
         T.eq(notes.filter(function (n) { return n === 'frozen:interface'; }), []);
       });
     } finally { App.Interfaces = saved; App.state.modelMode = wasMode; }
+  });
+
+  /* In the section each structure tool draws, and its flyout's "… by coordinates…"
+     opens the window with nothing drawn. */
+  test('the structure tools draw in 2D, and their flyouts type in the window', function () {
+    var saved = { Beams: App.Beams, Anchors: App.Anchors, Interfaces: App.Interfaces,
+                  PROJECT: App.PROJECT };
+    App.state = App.state || {};
+    var wasMode = App.state.modelMode;
+    var calls = [];
+    function module(name) {
+      return { draw: function () { calls.push(name + '.draw'); },
+               start: function (kind) { calls.push(name + '.start' + (kind ? ':' + kind : '')); } };
+    }
+    App.Beams = module('Beams');
+    App.Anchors = module('Anchors');
+    App.Interfaces = module('Interfaces');
+    App.state.modelMode = '2d';
+    App.PROJECT = { dimension: 2 };
+    try {
+      withInstall(function () {
+        var rail = App.RAILS.structures;
+        function flyout(action) {
+          return rail.filter(function (t) { return t && t.action === action; })[0].flyout
+            .map(function (item) { return [item.label, item.action]; });
+        }
+        T.eq(flyout('interface'), [['Draw interface', 'interface'],
+                                   ['Interface by coordinates…', 'interfaceByCoordinates']]);
+        T.eq(flyout('createAnchor'), [['Draw anchor', 'createAnchor'],
+                                      ['Anchor by coordinates…', 'createAnchorByCoordinates']]);
+        T.ok(flyout('createSheetPile').some(function (item) {
+          return item[1] === 'createSheetPileByCoordinates';
+        }));
+        ['createSheetPile', 'createSheetPileByCoordinates', 'createAnchor',
+         'createAnchorByCoordinates', 'interface', 'interfaceByCoordinates']
+          .forEach(function (action) { App.runAction({ action: action }); });
+        App.runAction({ action: 'createSheetPile', beamKind: 'beam' });
+        T.eq(calls, ['Beams.draw', 'Beams.start:beam', 'Anchors.draw', 'Anchors.start',
+                     'Interfaces.draw', 'Interfaces.start', 'Beams.draw']);
+        // A wall panel has no plane to draw on: its window opens.
+        calls.length = 0;
+        App.state.modelMode = '3d';
+        App.PROJECT = { dimension: 3 };
+        App.runAction({ action: 'createSheetPile' });
+        App.runAction({ action: 'createSheetPile', beamKind: 'panel' });
+        T.eq(calls, ['Beams.start', 'Beams.start:panel']);
+      });
+    } finally {
+      Object.assign(App, saved);
+      App.state.modelMode = wasMode;
+    }
   });
 
   test('switching to 2D disables the 3D-only toolbar buttons and re-enables them in 3D', function () {
@@ -424,7 +477,7 @@
       'select',
       '-', 'drawLine',
       '-', 'createSheetPile', 'createMember', 'createAnchor', 'interface',
-      '-', 'createLoad', 'createBoundaryCondition', 'mechanicalConditions'
+      '-', 'loads', 'createBoundaryCondition', 'mechanicalConditions'
     ]);
   });
 

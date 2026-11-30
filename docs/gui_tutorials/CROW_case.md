@@ -197,7 +197,9 @@ wall, close to the mass of a steel sheet pile. The values are those of Kratos' o
 test.
 
 1. Click the **Structures** tab.
-2. On the tool rail, click **Create sheet pile…**.
+2. On the tool rail, click the small arrow in the corner of **Create sheet pile**, then
+   click **Sheet pile by coordinates…**. (A click on the tool itself draws the sheet pile
+   in the model: click its points, then right-click.)
 3. Type the values from the table. Scroll down to see all fields.
 4. Click **Save**.
 
@@ -288,7 +290,9 @@ strut takes compression and an anchor takes tension, but both are the same truss
 Styx makes this element with the **Create anchor** tool, so you make the strut as an
 anchor.
 
-1. On the tool rail, click **Create anchor…**. The **Create anchor** window opens.
+1. On the tool rail, click the small arrow in the corner of **Create anchor**, then click
+   **Anchor by coordinates…**. The **Create anchor** window opens. (A click on the tool
+   itself draws the anchor in the model: click its head, then its tail.)
 2. Type these values:
 
    | Field | Value |
@@ -325,9 +329,16 @@ An interface lets the soil slip along the wall. Here it is on both faces of the 
 part of the interface takes the soil it is against, and reduces the strength of that soil
 by the soil's own **Rinter** from step 2.
 
-1. On the tool rail, click **Create interface…**.
+1. On the tool rail, click the small arrow in the corner of **Create interface**, then
+   click **Interface by coordinates…**.
 2. In **Name**, type `Interface`. **Along** shows **SheetPileWall**.
 3. In **Side**, select **Both sides**.
+
+   A click on the tool itself draws an interface in the model instead, along a line it
+   already has: a sheet pile, a line, or the boundary between two soils. The way you draw
+   it chooses the face. The face on the left of the drawing direction is the positive
+   interface: drawn down the wall, that is its right face. Drawn up the wall, it is the
+   negative interface, on the left face. For both faces you draw it twice, once each way.
 4. Click **Save**.
 
    ![The Create interface window. The Create interface tool is outlined.](images/crow/09_interface_window.png)
@@ -353,20 +364,22 @@ or come away from it. Kratos' reference interface materials use the same factor.
 
 The surcharge is 20 kN/m on the retained ground surface, from the wall to the right edge.
 
-1. On the tool rail, click the small arrow in the corner of **Create load**, then click
-   **Line load**.
-2. Type these values:
+1. On the tool rail, point at **Loads**, then click **Draw line load (2D section)** in the
+   menu that opens.
+2. Click the two ends of the load on the ground surface, at (5, 0) and (80, 0). Or type
+   each end in the command box, `5 0` and then `80 0`, and press <kbd>Enter</kbd> after
+   each. The window opens on the drawn load: check **x min** `5`, **x max** `80` and
+   **y** `0`, and type them if a click missed.
+3. Type these values:
 
    | Field | Value |
    |---|---|
    | **Name** | `Load` |
-   | **x min**, **x max** (m) | `5`, `80` |
-   | **y** (m) | `0` |
    | **qx**, **qy** (N/m) | `0`, `-20000` |
 
-3. Click **Save**.
+4. Click **Save**.
 
-![The Create line load window. The Create load tool is outlined.](images/crow/10_loads_surcharge.png)
+![The Create line load window. The Loads tool is outlined.](images/crow/10_loads_surcharge.png)
 
 In each lift, the water in the pit pushes on the soil. Each water load runs along the
 floor of its lift, from the symmetry plane to the wall, and then up the face of the wall to
@@ -380,15 +393,18 @@ the water table. The pressure is hydrostatic and zero at −1.5 m.
 
 For each water load:
 
-1. On the tool rail, click the small arrow in the corner of **Create load**, then click
-   **Normal load**.
-2. In **Name**, type the name.
-3. Click **Add point** until the window has three points, and type the points in order.
+1. On the tool rail, point at **Loads**, then click **Draw normal load** in the menu that
+   opens.
+2. Click the three points in order, then right-click or press <kbd>Enter</kbd>. Or type
+   each point in the command box (for example `0 -2`), press <kbd>Enter</kbd> after each,
+   and press <kbd>Enter</kbd> once more in the empty box. The window opens on the drawn
+   points: check them, and type a point if a click missed.
+3. In **Name**, type the name.
 4. In **Type**, select **Hydrostatic (from a water level)**.
 5. In **Reference level**, type `-1.5`.
 6. Click **Save**.
 
-![The Create normal load window of the first water load. The Create load tool and the Add point button are outlined.](images/crow/10_loads_water.png)
+![The Create normal load window of the first water load. The Loads tool and the Reference level are outlined.](images/crow/10_loads_water.png)
 
 A normal load pushes on the soil on the right side of its line, in the order of the
 points. Keep the points in the order of the table, so that the load pushes on the soil

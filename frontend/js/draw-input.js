@@ -165,9 +165,10 @@ App.DrawInput = (function () {
   }
 
   /* `p` ({x, y}) moved by the tool's `snapPoint`, with the snapping distance `step`
-     (null with snapping off). */
+     (null with snapping off) and the points already placed: a line load's second end
+     snaps onto the level lines at the height of its first (js/model-lines.js). */
   function onTarget(p, step) {
-    var snapped = activeOptions.snapPoint([p.x, p.y], step);
+    var snapped = activeOptions.snapPoint([p.x, p.y], step, vertices.slice());
     if (snapped) { p.x = snapped[0]; p.y = snapped[1]; }
     return p;
   }
@@ -207,12 +208,15 @@ App.DrawInput = (function () {
         p.z = snapTo(p.z, step);
       }
       if (activeMode === 'load' && project
-          && !(activeOptions && (activeOptions.pointLoad || activeOptions.atPointer))) {
+          && !(activeOptions && (activeOptions.pointLoad || activeOptions.atPointer
+                                 || activeOptions.snapPoint))) {
         // Loads authored in a section belong to its ground boundary. The pointer's
         // vertical position chooses no extra degree of freedom. A point load, and a
         // boundary condition at a point (`atPointer`, js/boundary-conditions.js), is
         // wherever it was clicked: a water pressure or a support deep in the soil
-        // would otherwise land on the ground surface whatever the click said.
+        // would otherwise land on the ground surface whatever the click said. A tool
+        // that snaps onto the model's lines (`snapPoint`) has already put the point
+        // on one -- the floor of a pit is a line too.
         p.y = project.domain.y_top;
       }
       return [p.x, p.y, p.z];

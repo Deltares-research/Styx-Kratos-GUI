@@ -572,8 +572,11 @@ App.Viewport = (function () {
     }
     if (project.dimension === 2) {
       var offset = sectionOffset(project);
-      samples(load.x0, load.x1, 5).forEach(function (x) {
-        spec.anchors.push([x, load.y, offset]);
+      // Along the line, from its left end to its right: level unless `y1` says.
+      var endY = load.y1 === null || load.y1 === undefined ? load.y : load.y1;
+      var ys = samples(load.y, endY, 5);
+      samples(load.x0, load.x1, 5).forEach(function (x, i) {
+        spec.anchors.push([x, ys[i], offset]);
       });
       spec.tails.push(tailsOf(spec, [spec.anchors[0], spec.anchors[4]]));
       return spec;

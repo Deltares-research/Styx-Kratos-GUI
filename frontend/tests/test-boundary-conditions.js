@@ -303,22 +303,29 @@
   /* The rail's draw tools hand DrawInput a line or a one-click point. A point keeps
      the height it was clicked at (`atPointer`): without it DrawInput puts a 'load'
      on the ground surface, and a water pressure point deep in the soil with it.
-     Where the clicks land is test-draw-pointer.js's. */
+     Where the clicks land is test-draw-pointer.js's. Each is moved onto a line of the
+     model -- here the one drawn line -- by the `snapPoint` it is handed. */
   test('the rail tools draw a line, or a point where it was clicked', function () {
-    var savedDraw = App.DrawInput, savedProject = App.PROJECT;
+    var savedDraw = App.DrawInput, savedProject = App.PROJECT, savedViewport = App.Viewport;
     var started = [];
     App.DrawInput = { start: function (mode, options) { started.push([mode, options]); } };
-    App.PROJECT = section();
+    App.Viewport = Object.assign({}, savedViewport, {
+      builtSections: function () { return null; } });
+    App.PROJECT = Object.assign(section(), {
+      lines: [{ id: 'line_1', name: 'Line 1', points: [[0, -5], [10, -5]] }] });
     try {
       BC().draw('water_pressure', 'line');
       BC().draw('seepage', 'line');
       BC().draw('water_pressure', 'point');
       BC().draw('displacement', 'point');
-    } finally { App.DrawInput = savedDraw; App.PROJECT = savedProject; }
+    } finally {
+      App.DrawInput = savedDraw; App.PROJECT = savedProject; App.Viewport = savedViewport;
+    }
     T.eq(started.map(function (s) { return s[0]; }), ['line', 'line', 'load', 'load']);
     started.forEach(function (s) {
       T.ok(s[1].atPointer, s[0] + ': where the pointer is, not on the ground');
       T.eq(typeof s[1].onComplete, 'function');
+      T.eq(s[1].snapPoint([4, -3]), [4, -5], s[0] + ': onto the line');
     });
   });
 

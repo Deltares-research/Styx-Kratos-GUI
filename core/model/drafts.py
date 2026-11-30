@@ -294,7 +294,11 @@ ANCHOR_DROP = 6.0
 the usual ground anchor -- with its tail on whole metres."""
 
 LOAD_SI = 20000.0
-"""A new load: 20 kN down -- per point, per metre or per square metre -- in SI."""
+"""A new surface load: 20 kN/m2 down, in SI. A new point or line load has no force
+until one is given (`NO_LOAD`)."""
+
+NO_LOAD = (0.0, 0.0)
+"""A new point or line load's force: nought, for the user to give (`App.Loads`)."""
 
 
 def section(project: Project, kind: str, id: str, *, name: str | None = None):
@@ -1032,31 +1036,35 @@ def point_load(project: Project, at=None, *, id: str | None = None,
     id, default_name = _load_id(project, id, "PointLoad")
     return PointLoad(id=id, name=name or default_name, kind="point", x=at[0], y=at[1],
                      thickness=0.25,
-                     components=components or (0, -units.from_si(LOAD_SI, units.FORCE,
-                                                                  project.unit_system)),
+                     components=components or NO_LOAD,
                      distribution="Uniform", active=True)
 
 
-def line_load(project: Project, x=None, *, y: float | None = None, id: str | None = None,
+def line_load(project: Project, x=None, *, y: float | None = None,
+              y1: float | None = None, id: str | None = None,
               name: str | None = None, components=None) -> LineLoad:
     """A new 2D line load over `x` (from, to) -- the middle fifth of the section by
-    default -- on the top of the model (`App.Loads.draftFromPoints`)."""
+    default -- on the top of the model (`App.Loads.draftFromPoints`), or at `y`. With
+    `y1` it slopes, from `y` at the first `x` to `y1` at the second."""
     if project.dimension != 2:
         raise DraftError("Point and line loads are available only in 2D mode.")
     d = project.domain
     if x is None:
         x = (d.x0 + (d.x1 - d.x0) * 0.4, d.x0 + (d.x1 - d.x0) * 0.6)
-    x0, x1 = min(x[0], x[1]), max(x[0], x[1])
+    span = project.extent()
+    y = span.y_top if y is None else y
+    end_y = y if y1 is None else y1
+    if x[1] < x[0]:
+        x, (y, end_y) = (x[1], x[0]), (end_y, y)
+    x0, x1 = x
     if not x1 > x0:
         raise DraftError("The load must have a non-zero width.")
-    span = project.extent()
     if x0 < span.x0 or x1 > span.x1:
         raise DraftError("The load interval must stay inside the model domain.")
     id, default_name = _load_id(project, id, "LineLoad")
     return LineLoad(id=id, name=name or default_name, kind="line", x0=x0, x1=x1,
-                    y=span.y_top if y is None else y, thickness=0.15,
-                    components=components or (0, -units.from_si(
-                        LOAD_SI, units.LINE_FORCE, project.unit_system)),
+                    y=y, **({} if end_y == y else {"y1": end_y}), thickness=0.15,
+                    components=components or NO_LOAD,
                     distribution="Uniform", active=True)
 
 

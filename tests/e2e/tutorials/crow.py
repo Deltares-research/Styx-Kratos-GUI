@@ -189,7 +189,7 @@ WALL_SECTION = _by_id(MODEL.beam_sections, WALL.section)
 def wall(tour: Tour) -> None:
     page = tour.page
     mode(tour, "structures")
-    rail(tour, "createSheetPile")
+    rail(tour, "createSheetPile", "Sheet pile by coordinates…")
     (x1, y1), (x2, y2) = WALL.points
     for label, value in [("Name", WALL.name), ("x1", x1), ("y1", y1), ("x2", x2),
                          ("y2", y2), *WALL_SECTION.variables.items(),
@@ -278,7 +278,7 @@ STRUT_SECTION = _by_id(MODEL.anchor_sections, STRUT.section)
 
 def strut(tour: Tour) -> None:
     page = tour.page
-    rail(tour, "createAnchor")
+    rail(tour, "createAnchor", "Anchor by coordinates…")
     typed = [("Name", STRUT.name),
              ("Head x", STRUT.head[0]), ("Head y", STRUT.head[1]),
              ("Tail x", STRUT.tail[0]), ("Tail y", STRUT.tail[1]),
@@ -319,7 +319,7 @@ CONTACT_SECTION = _by_id(MODEL.interface_sections, CONTACT.section)
 
 def interface(tour: Tour) -> None:
     page = tour.page
-    rail(tour, "interface")
+    rail(tour, "interface", "Interface by coordinates…")
     field(page, "Name").fill(CONTACT.name)
     field(page, "Side").select_option("both")
     window_fits(tour)
@@ -354,31 +354,32 @@ SURCHARGE = MODEL.loads[0]
 
 def loads(tour: Tour) -> None:
     page = tour.page
-    rail(tour, "createLoad", "Line load")
-    for label, value in [("Name", SURCHARGE.name), ("x min", SURCHARGE.x0),
-                         ("x max", SURCHARGE.x1), ("y", SURCHARGE.y),
+    # Drawn: each end typed in the command box. The window opens on the drawn load once
+    # its second end is placed.
+    rail(tour, "loads", "Draw line load (2D section)")
+    type_command(tour, f"{SURCHARGE.x0:g} {SURCHARGE.y:g}")
+    type_command(tour, f"{SURCHARGE.x1:g} {SURCHARGE.y:g}")
+    field(page, "Name").wait_for()
+    for label, value in [("Name", SURCHARGE.name),
                          ("qx", SURCHARGE.components[0]), ("qy", SURCHARGE.components[1])]:
         field(page, label).fill(value if isinstance(value, str) else f"{value:g}")
     window_fits(tour)
-    tour.picture("surcharge", mark=rail_tool("createLoad"))
+    tour.picture("surcharge", mark=rail_tool("loads"))
     window(page).get_by_role("button", name="Save").click()
     tour.until("(App.PROJECT.loads || []).length === 1")
     for index, load in enumerate(MODEL.normal_loads, start=1):
-        rail(tour, "createLoad", "Normal load")
+        # Drawn too: each point typed, then Enter in the empty box.
+        rail(tour, "loads", "Draw normal load")
+        for x, y in load.points:
+            type_command(tour, f"{x:g} {y:g}")
+        type_command(tour, "")
+        field(page, "Name").wait_for()
         field(page, "Name").fill(load.name)
-        rows = window(page).locator(".line-point")
-        while rows.count() < len(load.points):
-            window(page).get_by_role("button", name="Add point").click()
-        for row, (x, y) in enumerate(load.points):
-            rows.nth(row).locator("input").nth(0).fill(f"{x:g}")
-            rows.nth(row).locator("input").nth(1).fill(f"{y:g}")
         field(page, "Type").select_option(load.fluid_pressure_type)
         field(page, "Reference level").fill(f"{load.reference_coordinate:g}")
         window_fits(tour)
         if index == 1:
-            tour.picture("water", mark=[
-                rail_tool("createLoad"),
-                window(page).get_by_role("button", name="Add point")])
+            tour.picture("water", mark=[rail_tool("loads"), field(page, "Reference level")])
         window(page).get_by_role("button", name="Save").click()
         tour.until(f"(App.PROJECT.normal_loads || []).length === {index}")
 

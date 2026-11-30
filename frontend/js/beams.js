@@ -518,6 +518,38 @@ App.Beams = (function () {
     return open(draft(App.PROJECT, wanted), wanted);
   }
 
+  /* The Create sheet pile tool in the 2D section: click the pile's points, then
+     right-click or Enter; "x y" in the command box places one too (App.DrawInput).
+     The window opens on what was drawn, to read and correct, as a drawn line's does.
+     Its flyout's "Sheet pile by coordinates…" is `start('beam')`. */
+  function draw() {
+    var project = App.PROJECT;
+    if (!project) return;
+    if (!available(project, 'beam')) {
+      if (App.Command) App.Command.note(unavailableMessage(project, 'beam'));
+      return;
+    }
+    if (!App.DrawInput || !App.DrawInput.start) return start('beam');
+    App.DrawInput.start('line', {
+      noun: 'sheet pile',
+      onComplete: function (points) {
+        // A double click lands twice on one spot: one point, not a repeated one.
+        var drawn = points.map(function (p) { return [p[0], p[1]]; })
+          .filter(function (p, i, all) {
+            return i === 0 || p[0] !== all[i - 1][0] || p[1] !== all[i - 1][1];
+          });
+        var beam;
+        try {
+          beam = draftFromPoints(App.PROJECT, drawn);
+        } catch (error) {
+          if (App.Command) App.Command.err(error.message);
+          return null;
+        }
+        return open(beam, 'beam');
+      }
+    });
+  }
+
   function edit(id) {
     var beam = collection().filter(function (item) { return item.id === id; })[0];
     if (!beam) return;
@@ -535,7 +567,7 @@ App.Beams = (function () {
     kindsFor: kindsFor, kindOf: kindOf, unavailableMessage: unavailableMessage,
     sectionsFor: sectionsFor, sectionOf: sectionOf,
     validate: validate, validateSection: validateSection,
-    save: save, remove: remove, start: start, edit: edit, open: open,
+    save: save, remove: remove, start: start, draw: draw, edit: edit, open: open,
     defaultSection: defaultSection, defaultPanelSection: defaultPanelSection
   };
 })();

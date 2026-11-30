@@ -274,14 +274,36 @@ narrower than the model in z cannot be made of lines, and the project does not o
 
 | Object | How to add it |
 |---|---|
-| Sheet pile (2D) | Click **Create sheet pile…**. Type the two end points and the section properties, then click **Save**. |
+| Sheet pile (2D) | Click **Create sheet pile…** and click the points of the pile in the viewport, then right-click or press <kbd>Enter</kbd>. You can also type each point as `x y` in the command box. The sheet pile window opens on the drawn points: check them, type the section properties, then click **Save**. To type the points in the window instead, click the small arrow in the corner of the tool, then **Sheet pile by coordinates…**. |
 | Wall panel (3D) | Click **Create wall panel…**. Type the corners of the footprint, the **Top level** and the **Toe level**. |
 | Member (3D): a bored pile, a king post or a strut | Click **Create member…**. |
-| Anchor | Click **Create anchor…** (in 3D: **Create anchor in space…**). A window opens, as for a sheet pile. Type the name, the head, the tail, the prestress and the tendon properties, then click **Save**. An anchor does not need a structure. When the head is less than 1 m from a sheet pile, wall panel or member, Styx moves it onto that structure, and the anchor shares its node. A head further away is a node of the soil mesh, so it must be in the soil. With no structure in the model, a new anchor starts 2 m below the top of the soil, in the middle of the model. **Head end** and **Tail end** set what each end is joined to. **Free (attached to the mesh)** is the default for a new anchor: a free head is a node of the structure it is on, or of the soil mesh; a free tail is a node of the soil mesh, so the anchor pulls on the soil. **Fixed (held in place)** holds the end in place and joins it to nothing, as for a strut to a fixed point. Styx does not move a fixed head onto a structure. A free end on no structure must be in the soil: in the air, or in soil that a stage removes, use **Fixed**. A new anchor goes 8 m across and 6 m down from its head, with the tail on whole metres. To change an anchor later, click **Edit anchor…** in the Selection explorer, or **Properties…** in the Model explorer, or change the values in the Selection explorer. The **Tension limit** and **Compression limit** of the tendon are design values: Kratos does not use them, and the export warns while one is set. A new tendon has a tension limit of 900 kN. Type another value, or click **No tension limit** or **No compression limit** to take a limit away. |
-| Interface (2D only) | Click **Create interface…**. Select the sheet pile in **Along**, or **Own coordinates**, then click **Save**. See [Interfaces](#interfaces). |
-| Point or line load (2D), surface load (3D) | Click **Create load**. Type the position and the load components, or click **Pick on model…** and click in the viewport. |
-| Normal load (2D only) | Click **Create normal load**. Type the points of the line: **Add point** adds one after the last, and **Remove** takes one away. Or click **Pick on model…**, click the points in the viewport and press <kbd>Enter</kbd>. Select **Uniform** and type the pressure, or select **Hydrostatic** and type the **Reference level**, where the pressure is zero. A hydrostatic load does not use a pressure. An empty level takes the water level. The arrows of a hydrostatic load grow with depth below its level. |
-| Support (2D only, along a line or at a point) | Click **Create boundary condition** and select **Line prescribed displacement** or **Point prescribed displacement**. Click the points in the viewport, then select the components to fix. See [Boundary conditions](#boundary-conditions). |
+| Anchor | Click **Create anchor…** and, in 2D, click the head and then the tail in the viewport (or type each as `x y` in the command box). The anchor window opens on the drawn points. In 3D (**Create anchor in space…**), and with **Anchor by coordinates…** in the tool's flyout, the window opens straight away. Type the name, the head, the tail, the prestress and the tendon properties, then click **Save**. An anchor does not need a structure. When the head is less than 1 m from a sheet pile, wall panel or member, Styx moves it onto that structure, and the anchor shares its node. A head further away is a node of the soil mesh, so it must be in the soil. With no structure in the model, a new anchor starts 2 m below the top of the soil, in the middle of the model. **Head end** and **Tail end** set what each end is joined to. **Free (attached to the mesh)** is the default for a new anchor: a free head is a node of the structure it is on, or of the soil mesh; a free tail is a node of the soil mesh, so the anchor pulls on the soil. **Fixed (held in place)** holds the end in place and joins it to nothing, as for a strut to a fixed point. Styx does not move a fixed head onto a structure. A free end on no structure must be in the soil: in the air, or in soil that a stage removes, use **Fixed**. A new anchor goes 8 m across and 6 m down from its head, with the tail on whole metres. To change an anchor later, click **Edit anchor…** in the Selection explorer, or **Properties…** in the Model explorer, or change the values in the Selection explorer. The **Tension limit** and **Compression limit** of the tendon are design values: Kratos does not use them, and the export warns while one is set. A new tendon has a tension limit of 900 kN. Type another value, or click **No tension limit** or **No compression limit** to take a limit away. |
+| Interface (2D only) | Click **Create interface…** and draw it along a sheet pile, a line or the boundary between two soils. The drawing direction chooses the face: positive or negative. See [Interfaces](#interfaces). |
+| Point load (2D only) | Point at the **Loads** tool on the tool rail: its menu opens without a click. Click **Draw point load** and click a point on a line of the model (see [Drawing on the lines of the model](#drawing-on-the-lines-of-the-model)). A point load can also be on a sheet pile. The window opens on the drawn point: type the load components (a new load starts at 0), then click **Save**. The position can also be changed there, by typing **x** and **y**. |
+| Line load (2D), surface load (3D) | In the **Loads** menu, click **Draw line load (2D section)** and click the two ends of the load on a straight line of the model: the ground, the floor of a pit, a layer boundary or a slope. After the first click, the second end stays on the line of the first. The window opens on the drawn load: type the load components, per metre along the line (a new load starts at 0), then click **Save**. **y** is the height at **x min** and **y at x max** the height at **x max**; the same two heights make a level load. A line load cannot be on a vertical line, and its force is a fixed x-y vector; for a pressure square to the line, or a load on a vertical face, use a normal load. The drawn position can be changed in the window, by typing **x min**, **x max** and the heights. In 3D, click **Surface load (3D)**: its window opens straight away. |
+| Normal load (2D only) | In the **Loads** menu, click **Draw normal load**, click the points along lines of the model, and press <kbd>Enter</kbd> or right-click. Click each bend. The window opens on the drawn points, which can be typed there: **Add point** adds one after the last, and **Remove** takes one away. Select **Uniform** and type the pressure, or select **Hydrostatic** and type the **Reference level**, where the pressure is zero. A hydrostatic load does not use a pressure. An empty level takes the water level. The arrows of a hydrostatic load grow with depth below its level. |
+| Support (2D only, along a line or at a point) | Click **Create boundary condition** and select **Line prescribed displacement** or **Point prescribed displacement**. Click the points on lines of the model or on a sheet pile, then select the components to fix. See [Boundary conditions](#boundary-conditions). |
+
+### Drawing on the lines of the model
+
+Loads and supports are always on a line that the model already has: the outer boundary
+of the soil (the ground, and the floor and faces of a pit), a boundary between two soil
+parts (for example between two layers), a line from **Create line**, and, for a point
+load or a support, a sheet pile. Without a built soil and without lines, there is nothing
+to draw on: use **… by coordinates…** in the tool's flyout instead.
+
+Each point snaps in two steps:
+
+1. **Onto the line.** Each point that you click, or type as `x y` in the command box, moves
+   onto the nearest line, wherever you click. A marker shows where it lands.
+2. **Along the line.** With snapping on, the point then moves along that line to the
+   nearest corner (where a line turns or meets another) or grid line of the snapping
+   distance, within that distance.
+
+A line between two clicks must stay on the lines of the model. When a drawn line or
+normal load cuts across the soil, Styx does not make it and says so in the command box.
+Click each bend of the line that it follows. **Pick on model…** in the window of a load
+or a support draws it again in the same way, and keeps its name and its values.
 
 To change an object, select it in the viewport or in the Model explorer, then change its
 properties in the Selection explorer. An object that is not **Active** stays in the project,
@@ -303,9 +325,33 @@ values are for each metre of wall, divided by the **Spacing**.
 An interface is a contact with zero thickness between a sheet pile and the soil. It lets the
 wall slide along the soil.
 
-**Create interface…** opens the interface window. Nothing is saved until you click
-**Save**, so **Cancel** leaves the model as it was. **Edit interface…** in the Selection
-explorer, and **Properties…** on the Model explorer row, open the same window.
+**Create interface…** draws an interface in the viewport. You can only draw it along a
+line that the model already has: a sheet pile, a line from **Create line**, or the
+boundary between two soil parts (for example between two layers). Each click is moved
+onto the nearest of these lines. With snapping on, it is also moved to a corner or a grid
+point on the line. Click the points, then right-click or press <kbd>Enter</kbd>. Between
+two clicks on one sheet pile or one line, the interface follows that pile or line,
+around its bends. On a boundary between soils, click each bend.
+
+The drawing direction chooses the face that gets the interface:
+
+- **Positive interface:** the face on the left of the drawing direction. Drawn down a
+  vertical wall, this is the right face (toward +x). Drawn from left to right along a
+  flat line, it is the face above.
+- **Negative interface:** draw the same stretch the other way. Drawn up the wall, the
+  interface is on the left face. Drawn from right to left, it is below.
+
+For a wall with an interface on both faces, draw it twice, once in each direction. Styx
+refuses a second interface on a face that already has one. An interface that runs partly
+along a sheet pile and partly along another line is refused: draw the two parts as two
+interfaces. In the viewport, an interface on its own line is drawn just next to the line,
+on its face, so you can see which face it is on.
+
+After you draw it, the interface window opens on the drawn interface, with a note that
+names the face. Nothing is saved until you click **Save**, so **Cancel** leaves the model
+as it was. To type an interface in the window without drawing, click the small arrow in
+the corner of the tool, then **Interface by coordinates…**. **Edit interface…** in the
+Selection explorer, and **Properties…** on the Model explorer row, open the same window.
 
 1. In **Along**, select a sheet pile by its name, or **Own coordinates** for a line through
    the soil.
@@ -313,8 +359,9 @@ explorer, and **Properties…** on the Model explorer row, open the same window.
    puts the interface on the whole pile. To put it on a part of the pile only, for example
    the part below an anchor, type other points. Styx moves a point onto the pile. A point
    more than 0.5 m from the pile is refused.
-3. With **Own coordinates**, type the points of the line, or click **Pick on model…** and
-   click two points in the viewport. **Add point** gives the line a bend.
+3. With **Own coordinates**, type the points of the line. **Add point** gives the line a
+   bend. **Pick on model…** draws the interface again, as **Create interface…** does, and
+   keeps its name and contact.
 4. In **Side**, select the faces that get the interface: **Both sides**, **Left (toward
    -x)** or **Right (toward +x)**, as you see them on the screen. For a line flatter than
    45 degrees, the faces are **Below** and **Above**. **Both sides** is only for a sheet
@@ -416,7 +463,9 @@ To add one support, click **Create boundary condition** in the Structures tool r
 select **Create boundary condition…** in the **Structures** menu. To add one water pressure
 or seepage face, click **Create flow boundary condition…** in the Flow conditions tool
 rail or menu. The window asks for the condition and where it acts. For a line, type the points or click **Pick
-on model…** and click them in the viewport; right-click to end the line.
+on model…** and click them in the viewport; right-click to end the line. Each click moves
+onto a line of the model, and a line must stay on the lines of the model (see
+[Drawing on the lines of the model](#drawing-on-the-lines-of-the-model)).
 
 Styx finds a face of the model on the soil: the left face is the soil at the lowest x, and
 the bottom face is the soil at the lowest y. On a slope or a step, the soil can touch such a

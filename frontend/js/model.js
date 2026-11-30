@@ -998,6 +998,25 @@ App.Model = (function () {
     };
   }
 
+  /* A line load's elevation at x1: its own `y1`, or `y` when it is level. */
+  function lineEndY(load) {
+    return load.y1 === null || load.y1 === undefined ? load.y : load.y1;
+  }
+
+  /* The elevation of a line load at x max. Set to its `y`, the load is level again
+     (`y1` null), and moves with `y`. */
+  function lineEndEditor(load) {
+    return {
+      kind: 'number', decimals: 3, unit: 'm',
+      get: function () { return lineEndY(load); },
+      set: function (value) {
+        if (!Number.isFinite(value)) return 'y at x max must be a finite number.';
+        load.y1 = value === load.y ? null : value;
+        return null;
+      }
+    };
+  }
+
   function beamNumberEditor(beam, index, axis) {
     return {
       kind: 'number', decimals: 3, unit: 'm',
@@ -2004,7 +2023,9 @@ App.Model = (function () {
       ['x min', fixed(load.x0), 'm', false, loadNumberEditor(load, 'x0')],
       ['x max', fixed(load.x1), 'm', false, loadNumberEditor(load, 'x1')],
       ['y', fixed(load.y), 'm', false, loadNumberEditor(load, 'y')],
-      ['Length', fixed(load.x1 - load.x0), 'm', true]
+      ['y at x max', fixed(lineEndY(load)), 'm', false, lineEndEditor(load)],
+      ['Length', fixed(Math.sqrt(Math.pow(load.x1 - load.x0, 2)
+                                 + Math.pow(lineEndY(load) - load.y, 2))), 'm', true]
     ] : [
       ['x min', fixed(load.x0), 'm', false, loadNumberEditor(load, 'x0')],
       ['x max', fixed(load.x1), 'm', false, loadNumberEditor(load, 'x1')],
