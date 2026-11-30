@@ -1077,8 +1077,8 @@ def test_patch_materials_accepts_the_empty_library_of_a_blank_project(client):
 EMBANKMENT = {
     "kind": "polygon_extrude",
     "label": "Embankment",
-    "vertices": [[0, 0, 0], [3, 0, 3], [9, 0, 3], [12, 0, 0]],
-    "extrusion": [0, 30, 0],
+    "vertices": [[0, 0, 0], [3, 3, 0], [9, 3, 0], [12, 0, 0]],
+    "extrusion": [0, 0, 30],
 }
 
 
