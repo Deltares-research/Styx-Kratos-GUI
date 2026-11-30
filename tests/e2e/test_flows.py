@@ -662,7 +662,7 @@ def test_a_saved_line_and_a_renamed_part_are_undone_and_redone(app_page, live_se
     url = live_server["url"]
     open_project(app_page, url, soil_lines.model())
     app_page.evaluate("App.setMode('structures');"
-                      " App.runAction({action: 'createLineByCoordinates'})")
+                      " App.Lines.typed()")
     rows = app_page.locator(".dialog .line-point")
     rows.first.wait_for(state="visible")
     for row, (x, y) in zip((rows.nth(0), rows.nth(1)), ((5, 0), (5, -4))):

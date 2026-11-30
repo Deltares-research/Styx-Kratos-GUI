@@ -463,6 +463,63 @@
     });
   });
 
+  /* The boundary condition button works as the Loads button does: the condition is
+     picked from a menu that opens on hover, and a click opens that menu rather than a
+     window. */
+  test('hovering the boundary condition button opens its menu, as the Loads one', function () {
+    var savedState = App.state;
+    var savedRun = App.runAction;
+    var ran = [];
+    App.state = Object.assign({}, savedState, { mode: 'structures', modelMode: '2d' });
+    function mouse(target, type) {
+      target.dispatchEvent(new MouseEvent(type, { bubbles: false, cancelable: true }));
+    }
+    function menus() { return document.querySelectorAll('#menu-layer .menu'); }
+    function wait(ms) { return new Promise(function (done) { setTimeout(done, ms); }); }
+    function restore() {
+      App.UI.closePopups(0);
+      App.state = savedState;
+      App.runAction = savedRun;
+      App.UI.clear(document.getElementById('toolrail'));
+    }
+    if (!document.getElementById('menu-layer')) {
+      var layer = document.createElement('div');
+      layer.id = 'menu-layer';
+      document.body.appendChild(layer);
+    }
+    T.eq(railTool('createBoundaryCondition').hoverFlyout, true, 'its menu opens on hover');
+    App.Toolbars.mountRail('structures');
+    var button = document.querySelector(
+      '#toolrail .rail-btn[data-action="createBoundaryCondition"]');
+    return Promise.resolve().then(function () {
+      T.ok(button, 'a boundary condition button on the rail');
+      T.eq(menus().length, 0);
+      mouse(button, 'mouseenter');
+      T.eq(menus().length, 1, 'open on hover, no click');
+      var labels = Array.prototype.map.call(menus()[0].querySelectorAll('.menu-item'),
+        function (row) { return row.textContent; });
+      T.ok(labels.some(function (l) { return /Line prescribed displacement/.test(l); }));
+      T.ok(labels.some(function (l) { return /Point prescribed displacement/.test(l); }));
+      App.runAction = function (item) { ran.push(item.action); };
+      button.click();
+      T.eq(ran, [], 'a click on the button opens no window of its own');
+      T.eq(menus().length, 1, 'a click keeps the one menu');
+      var rows = menus()[0].querySelectorAll('.menu-item');
+      Array.prototype.filter.call(rows, function (row) {
+        return /Line prescribed displacement/.test(row.textContent);
+      })[0].click();
+      T.eq(ran, ['createSupportLine']);
+      T.eq(menus().length, 0, 'a pick closes it');
+      App.runAction = savedRun;
+      mouse(button, 'mouseenter');
+      mouse(button, 'mouseleave');
+      return wait(400);
+    }).then(function () {
+      T.eq(menus().length, 0, 'closed once the pointer has left');
+      restore();
+    }, function (err) { restore(); throw err; });
+  });
+
   test('the load tools draw in 2D; the surface load opens its window in 3D', function () {
     // The test page loads no js/app.js: a frozen App.runAction for the overlay to wrap,
     // as test-toolbar.js's `withInstall` gives it.

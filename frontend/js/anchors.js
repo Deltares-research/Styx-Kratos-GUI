@@ -614,8 +614,8 @@ App.Anchors = (function () {
   /* The Create anchor tool in the 2D section: click the head, then the tail; "x y" in
      the command box places each too (App.DrawInput). A head within SNAP_DISTANCE of a
      sheet pile lands on it (`draftFromPoints`). The window opens on what was drawn. In
-     the solid model there is no plane to click on, so the window opens straight away;
-     the flyout's "Anchor by coordinates…" is `start`. */
+     the solid model there is no plane to click on, so the window opens straight away
+     (`start`). */
   function draw() {
     var project = App.PROJECT;
     if (!project) return;

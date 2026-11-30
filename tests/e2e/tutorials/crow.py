@@ -189,10 +189,14 @@ WALL_SECTION = _by_id(MODEL.beam_sections, WALL.section)
 def wall(tour: Tour) -> None:
     page = tour.page
     mode(tour, "structures")
-    rail(tour, "createSheetPile", "Sheet pile by coordinates…")
-    (x1, y1), (x2, y2) = WALL.points
-    for label, value in [("Name", WALL.name), ("x1", x1), ("y1", y1), ("x2", x2),
-                         ("y2", y2), *WALL_SECTION.variables.items(),
+    # Drawn: each point typed in the command box, then Enter in the empty box. The
+    # window opens on the drawn points.
+    rail(tour, "createSheetPile")
+    for x, y in WALL.points:
+        type_command(tour, f"{x:g} {y:g}")
+    type_command(tour, "")
+    field(page, "Name").wait_for()
+    for label, value in [("Name", WALL.name), *WALL_SECTION.variables.items(),
                          ("Spacing", WALL_SECTION.spacing)]:
         field(page, label).fill(repr(value) if isinstance(value, float) else str(value))
     window_fits(tour)
@@ -211,32 +215,22 @@ def one_wall(tour: Tour) -> None:
 
 # ── 6. The lines, and the soil bodies they make ────────────────────────────
 
-FLOOR_1, FLOOR_2 = MODEL.lines
-
-
 def lines(tour: Tour) -> None:
     page = tour.page
-    # One drawn: each point typed in the command box, then Enter in the empty box.
-    rail(tour, "drawLine", "Draw line")
-    for x, y in FLOOR_1.points:
-        type_command(tour, f"{x:g} {y:g}")
-    tour.picture("drawn", mark=[rail_tool("drawLine"), "#cmd-entry"])
-    type_command(tour, "")
-    field(page, "Name").wait_for()
-    field(page, "Name").fill(FLOOR_1.name)
-    tour.picture("drawn_window", of=window(page))
-    window(page).get_by_role("button", name="Save").click()
-    tour.until("(App.PROJECT.lines || []).length === 1")
-    # One typed in a window.
-    rail(tour, "drawLine", "Line by coordinates…")
-    field(page, "Name").fill(FLOOR_2.name)
-    points = window(page).locator(".line-point")
-    for index, (x, y) in enumerate(FLOOR_2.points):
-        points.nth(index).locator("input").nth(0).fill(f"{x:g}")
-        points.nth(index).locator("input").nth(1).fill(f"{y:g}")
-    tour.picture("typed", mark=rail_tool("drawLine"))
-    window(page).get_by_role("button", name="Save").click()
-    tour.until("(App.PROJECT.lines || []).length === 2")
+    # Each drawn: each point typed in the command box, then Enter in the empty box.
+    for index, line in enumerate(MODEL.lines, start=1):
+        rail(tour, "drawLine")
+        for x, y in line.points:
+            type_command(tour, f"{x:g} {y:g}")
+        if index == 1:
+            tour.picture("drawn", mark=[rail_tool("drawLine"), "#cmd-entry"])
+        type_command(tour, "")
+        field(page, "Name").wait_for()
+        field(page, "Name").fill(line.name)
+        if index == 1:
+            tour.picture("drawn_window", of=window(page))
+        window(page).get_by_role("button", name="Save").click()
+        tour.until(f"(App.PROJECT.lines || []).length === {index}")
 
 
 BODY_NAMES = [
@@ -278,10 +272,13 @@ STRUT_SECTION = _by_id(MODEL.anchor_sections, STRUT.section)
 
 def strut(tour: Tour) -> None:
     page = tour.page
-    rail(tour, "createAnchor", "Anchor by coordinates…")
+    # Drawn: the head typed in the command box, then the tail. The window opens on the
+    # drawn strut once its tail is placed.
+    rail(tour, "createAnchor")
+    for x, y in (STRUT.head, STRUT.tail):
+        type_command(tour, f"{x:g} {y:g}")
+    field(page, "Name").wait_for()
     typed = [("Name", STRUT.name),
-             ("Head x", STRUT.head[0]), ("Head y", STRUT.head[1]),
-             ("Tail x", STRUT.tail[0]), ("Tail y", STRUT.tail[1]),
              *STRUT_SECTION.variables.items(), ("Spacing", STRUT_SECTION.spacing)]
     for label, value in typed:
         field(page, label).fill(value if isinstance(value, str) else f"{value:g}")
@@ -319,7 +316,13 @@ CONTACT_SECTION = _by_id(MODEL.interface_sections, CONTACT.section)
 
 def interface(tour: Tour) -> None:
     page = tour.page
-    rail(tour, "interface", "Interface by coordinates…")
+    # Drawn down the wall: its top, then its toe, typed in the command box, then Enter in
+    # the empty box. Drawn down, it is the positive interface; Side makes it both.
+    rail(tour, "interface")
+    for x, y in WALL.points:
+        type_command(tour, f"{x:g} {y:g}")
+    type_command(tour, "")
+    field(page, "Name").wait_for()
     field(page, "Name").fill(CONTACT.name)
     field(page, "Side").select_option("both")
     window_fits(tour)

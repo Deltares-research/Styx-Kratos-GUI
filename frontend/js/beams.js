@@ -520,8 +520,7 @@ App.Beams = (function () {
 
   /* The Create sheet pile tool in the 2D section: click the pile's points, then
      right-click or Enter; "x y" in the command box places one too (App.DrawInput).
-     The window opens on what was drawn, to read and correct, as a drawn line's does.
-     Its flyout's "Sheet pile by coordinates…" is `start('beam')`. */
+     The window opens on what was drawn, to read and correct, as a drawn line's does. */
   function draw() {
     var project = App.PROJECT;
     if (!project) return;

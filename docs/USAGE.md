@@ -233,9 +233,8 @@ a hole. In a terminal, `kratos-cli surface intersect` does the same.
 
 **Structures > Create line** splits soil into parts. Click the points of the line in the
 section, then press Enter or right-click. The Line window opens with the points. Correct
-them there if needed, and select **Save**. The arrow in the corner of the button also has
-**Line by coordinates…**, which opens the same window with no drawing first. While you
-draw, you can also type `x y` in the command box to place a point.
+them there if needed, and select **Save**. While you draw, you can also type `x y` in the
+command box to place a point.
 
 Where a line crosses a soil layer or a soil surface from one edge to another, it becomes
 separate soil parts. A sheet pile splits a layer in the same way. In the Model explorer each part has its
@@ -274,15 +273,15 @@ narrower than the model in z cannot be made of lines, and the project does not o
 
 | Object | How to add it |
 |---|---|
-| Sheet pile (2D) | Click **Create sheet pile…** and click the points of the pile in the viewport, then right-click or press <kbd>Enter</kbd>. You can also type each point as `x y` in the command box. The sheet pile window opens on the drawn points: check them, type the section properties, then click **Save**. To type the points in the window instead, click the small arrow in the corner of the tool, then **Sheet pile by coordinates…**. |
+| Sheet pile (2D) | Click **Create sheet pile…** and click the points of the pile in the viewport, then right-click or press <kbd>Enter</kbd>. You can also type each point as `x y` in the command box. The sheet pile window opens on the drawn points: check them, type the section properties, then click **Save**. |
 | Wall panel (3D) | Click **Create wall panel…**. Type the corners of the footprint, the **Top level** and the **Toe level**. |
 | Member (3D): a bored pile, a king post or a strut | Click **Create member…**. |
-| Anchor | Click **Create anchor…** and, in 2D, click the head and then the tail in the viewport (or type each as `x y` in the command box). The anchor window opens on the drawn points. In 3D (**Create anchor in space…**), and with **Anchor by coordinates…** in the tool's flyout, the window opens straight away. Type the name, the head, the tail, the prestress and the tendon properties, then click **Save**. An anchor does not need a structure. When the head is less than 1 m from a sheet pile, wall panel or member, Styx moves it onto that structure, and the anchor shares its node. A head further away is a node of the soil mesh, so it must be in the soil. With no structure in the model, a new anchor starts 2 m below the top of the soil, in the middle of the model. **Head end** and **Tail end** set what each end is joined to. **Free (attached to the mesh)** is the default for a new anchor: a free head is a node of the structure it is on, or of the soil mesh; a free tail is a node of the soil mesh, so the anchor pulls on the soil. **Fixed (held in place)** holds the end in place and joins it to nothing, as for a strut to a fixed point. Styx does not move a fixed head onto a structure. A free end on no structure must be in the soil: in the air, or in soil that a stage removes, use **Fixed**. A new anchor goes 8 m across and 6 m down from its head, with the tail on whole metres. To change an anchor later, click **Edit anchor…** in the Selection explorer, or **Properties…** in the Model explorer, or change the values in the Selection explorer. The **Tension limit** and **Compression limit** of the tendon are design values: Kratos does not use them, and the export warns while one is set. A new tendon has a tension limit of 900 kN. Type another value, or click **No tension limit** or **No compression limit** to take a limit away. |
+| Anchor | Click **Create anchor…** and, in 2D, click the head and then the tail in the viewport (or type each as `x y` in the command box). The anchor window opens on the drawn points. In 3D (**Create anchor in space…**), the window opens straight away. Type the name, the head, the tail, the prestress and the tendon properties, then click **Save**. An anchor does not need a structure. When the head is less than 1 m from a sheet pile, wall panel or member, Styx moves it onto that structure, and the anchor shares its node. A head further away is a node of the soil mesh, so it must be in the soil. With no structure in the model, a new anchor starts 2 m below the top of the soil, in the middle of the model. **Head end** and **Tail end** set what each end is joined to. **Free (attached to the mesh)** is the default for a new anchor: a free head is a node of the structure it is on, or of the soil mesh; a free tail is a node of the soil mesh, so the anchor pulls on the soil. **Fixed (held in place)** holds the end in place and joins it to nothing, as for a strut to a fixed point. Styx does not move a fixed head onto a structure. A free end on no structure must be in the soil: in the air, or in soil that a stage removes, use **Fixed**. A new anchor goes 8 m across and 6 m down from its head, with the tail on whole metres. To change an anchor later, click **Edit anchor…** in the Selection explorer, or **Properties…** in the Model explorer, or change the values in the Selection explorer. The **Tension limit** and **Compression limit** of the tendon are design values: Kratos does not use them, and the export warns while one is set. A new tendon has a tension limit of 900 kN. Type another value, or click **No tension limit** or **No compression limit** to take a limit away. |
 | Interface (2D only) | Click **Create interface…** and draw it along a sheet pile, a line or the boundary between two soils. The drawing direction chooses the face: positive or negative. See [Interfaces](#interfaces). |
 | Point load (2D only) | Point at the **Loads** tool on the tool rail: its menu opens without a click. Click **Draw point load** and click a point on a line of the model (see [Drawing on the lines of the model](#drawing-on-the-lines-of-the-model)). A point load can also be on a sheet pile. The window opens on the drawn point: type the load components (a new load starts at 0), then click **Save**. The position can also be changed there, by typing **x** and **y**. |
 | Line load (2D), surface load (3D) | In the **Loads** menu, click **Draw line load (2D section)** and click the two ends of the load on a straight line of the model: the ground, the floor of a pit, a layer boundary or a slope. After the first click, the second end stays on the line of the first. The window opens on the drawn load: type the load components, per metre along the line (a new load starts at 0), then click **Save**. **y** is the height at **x min** and **y at x max** the height at **x max**; the same two heights make a level load. A line load cannot be on a vertical line, and its force is a fixed x-y vector; for a pressure square to the line, or a load on a vertical face, use a normal load. The drawn position can be changed in the window, by typing **x min**, **x max** and the heights. In 3D, click **Surface load (3D)**: its window opens straight away. |
 | Normal load (2D only) | In the **Loads** menu, click **Draw normal load**, click the points along lines of the model, and press <kbd>Enter</kbd> or right-click. Click each bend. The window opens on the drawn points, which can be typed there: **Add point** adds one after the last, and **Remove** takes one away. Select **Uniform** and type the pressure, or select **Hydrostatic** and type the **Reference level**, where the pressure is zero. A hydrostatic load does not use a pressure. An empty level takes the water level. The arrows of a hydrostatic load grow with depth below its level. |
-| Support (2D only, along a line or at a point) | Click **Create boundary condition** and select **Line prescribed displacement** or **Point prescribed displacement**. Click the points on lines of the model or on a sheet pile, then select the components to fix. See [Boundary conditions](#boundary-conditions). |
+| Support (2D only, along a line or at a point) | Point at the **Boundary conditions** tool on the tool rail: its menu opens without a click. Click **Line prescribed displacement** or **Point prescribed displacement**. Click the points on lines of the model or on a sheet pile, then select the components to fix. See [Boundary conditions](#boundary-conditions). |
 
 ### Drawing on the lines of the model
 
@@ -290,7 +289,7 @@ Loads and supports are always on a line that the model already has: the outer bo
 of the soil (the ground, and the floor and faces of a pit), a boundary between two soil
 parts (for example between two layers), a line from **Create line**, and, for a point
 load or a support, a sheet pile. Without a built soil and without lines, there is nothing
-to draw on: use **… by coordinates…** in the tool's flyout instead.
+to draw on: build the soil or draw a line first.
 
 Each point snaps in two steps:
 
@@ -349,8 +348,7 @@ on its face, so you can see which face it is on.
 
 After you draw it, the interface window opens on the drawn interface, with a note that
 names the face. Nothing is saved until you click **Save**, so **Cancel** leaves the model
-as it was. To type an interface in the window without drawing, click the small arrow in
-the corner of the tool, then **Interface by coordinates…**. **Edit interface…** in the
+as it was. **Edit interface…** in the
 Selection explorer, and **Properties…** on the Model explorer row, open the same window.
 
 1. In **Along**, select a sheet pile by its name, or **Own coordinates** for a line through
@@ -459,8 +457,10 @@ condition, or **Delete** to remove it. **Add condition…** adds a condition of 
 The Model explorer lists all conditions under **Model conditions** → **Boundary
 conditions**. Select one to change it in the Selection explorer.
 
-To add one support, click **Create boundary condition** in the Structures tool rail, or
-select **Create boundary condition…** in the **Structures** menu. To add one water pressure
+To add one support, point at the **Boundary conditions** tool in the Structures tool rail
+and click **Line prescribed displacement** or **Point prescribed displacement** in its
+menu, or click **Add condition…** in the **Mechanical boundary conditions** window. To
+add one water pressure
 or seepage face, click **Create flow boundary condition…** in the Flow conditions tool
 rail or menu. The window asks for the condition and where it acts. For a line, type the points or click **Pick
 on model…** and click them in the viewport; right-click to end the line. Each click moves

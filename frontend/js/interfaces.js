@@ -29,8 +29,7 @@
    already has: a sheet pile, a line, or a boundary between soil bodies. The way it
    is drawn picks the face: the face on the left of the drawing direction is the
    positive interface, and drawing the same stretch the other way gives the negative
-   one (`fromDrawing`). Its flyout's "Interface by coordinates…" opens the window
-   with nothing drawn (`start`).
+   one (`fromDrawing`). `start` opens the window with nothing drawn.
 
    Plane strain only. Every reference deck is a section, and a 3D
    interface is a different element with a different node layout and no fixture

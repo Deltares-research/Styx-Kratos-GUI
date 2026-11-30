@@ -870,20 +870,18 @@ App.LivePatches = (function () {
 
   /* The boundary conditions come in two groups, each in its own mode: the
      mechanical ones (supports) in Structures, the flow ones (water pressure, seepage
-     face) in Flow conditions. Each mode has a button that opens the window of one new
-     condition of its group, and one that opens the window of all of its group.
-     The rail button of the boundary conditions, in Structures mode. A new
-     object each call: a rail item is one button, and the dimension gate below sets each
-     flyout's items on their own. */
+     face) in Flow conditions. Each mode has a button that opens the window of all of
+     its group.
+     The rail button of the boundary conditions, in Structures mode. Like the Loads
+     button, its menu opens while the pointer rests on it (`hoverFlyout`), and a click
+     opens that menu too: the condition is always picked from it. A new object each
+     call: a rail item is one button, and the dimension gate below sets each flyout's
+     items on their own. */
   function conditionTool() {
     return {
       icon: 'prescribed', action: 'createBoundaryCondition',
-      tip: 'Create boundary condition',
+      tip: 'Boundary conditions', hoverFlyout: true,
       flyout: [
-        { icon: 'prescribed', label: 'Create boundary condition…',
-          action: 'createBoundaryCondition' },
-        { icon: 'conditionlist', label: 'Mechanical boundary conditions…',
-          action: 'mechanicalConditions' },
         { icon: 'prescribed', label: 'Line prescribed displacement',
           action: 'createSupportLine' },
         { icon: 'prescribed', label: 'Point prescribed displacement',
@@ -916,7 +914,8 @@ App.LivePatches = (function () {
      frozen rail (js/toolbars.js) opens a flyout only from the button's corner or on a
      long press; this is added after each mount, the buttons matched positionally as
      gateRail matches them. A click on the button, or the `loads` action, opens the same
-     menu, for a pointer or a keyboard that did not hover first. */
+     menu, for a pointer or a keyboard that did not hover first. The Loads and the
+     boundary condition buttons are such tools. */
   var HOVER_CLOSE_MS = 250;
   var railFlyout = { menu: null, button: null, timer: null };
 
@@ -1057,9 +1056,6 @@ App.LivePatches = (function () {
         item.icon = 'conditionlist';
         item.action = 'mechanicalConditions';
         item.sub = false;
-        items.splice(items.indexOf(item), 0, { label: 'Create boundary condition…',
-                                               icon: 'prescribed',
-                                               action: 'createBoundaryCondition' });
       }
     });
   }
@@ -1312,9 +1308,9 @@ App.LivePatches = (function () {
      axes mixed by the orbit, so a number on an edge would be a number for nothing. */
   /* A point load and a normal load are plane strain; a line load is too, but its tool
      makes a surface load in the solid model (`createLineLoad`), so it is not gated. */
-  var TWO_D_ONLY = ['interface', 'interfaceByCoordinates', 'createNormalLoad',
+  var TWO_D_ONLY = ['interface', 'createNormalLoad',
                     'createPointLoad',
-                    'drawLine', 'createLineByCoordinates',
+                    'drawLine',
                     'drawSoilSurface',
                     'toggleRuler', 'createSupportLine',
                     'createSupportPoint', 'createWaterPressureLine',
@@ -3780,10 +3776,6 @@ App.LivePatches = (function () {
         if (App.Lines) App.Lines.start();
         return;
       }
-      if (item && item.action === 'createLineByCoordinates') {
-        if (App.Lines) App.Lines.typed();
-        return;
-      }
       if (item && item.action === 'clearMesh') {
         clearMesh();
         return;
@@ -3830,18 +3822,14 @@ App.LivePatches = (function () {
         if (App.Loads) loadTools[item.action](App.Loads);
         return;
       }
-      // The structure tools draw in the 2D section; their flyouts' "… by coordinates…"
-      // open the window with nothing drawn. A wall panel and a member have no plane to
-      // draw on, so their windows open straight away.
+      // The structure tools draw in the 2D section; the window then opens on what was
+      // drawn. A wall panel and a member have no plane to draw on, so their windows open
+      // straight away.
       if (item && item.action === 'createSheetPile') {
         var pile = item.beamKind ? item.beamKind === 'beam'
           : !!(App.PROJECT && App.PROJECT.dimension === 2);
         if (App.Beams && pile && App.Beams.draw) App.Beams.draw();
         else if (App.Beams) App.Beams.start(item.beamKind);
-        return;
-      }
-      if (item && item.action === 'createSheetPileByCoordinates') {
-        if (App.Beams) App.Beams.start('beam');
         return;
       }
       if (item && item.action === 'createMember') {
@@ -3853,17 +3841,9 @@ App.LivePatches = (function () {
         else if (App.Anchors) App.Anchors.start();
         return;
       }
-      if (item && item.action === 'createAnchorByCoordinates') {
-        if (App.Anchors) App.Anchors.start();
-        return;
-      }
       if (item && item.action === 'interface') {
         if (App.Interfaces && App.Interfaces.draw) App.Interfaces.draw();
         else if (App.Interfaces) App.Interfaces.start();
-        return;
-      }
-      if (item && item.action === 'interfaceByCoordinates') {
-        if (App.Interfaces) App.Interfaces.start();
         return;
       }
       if (item && item.action === 'createNormalLoad') {
@@ -4313,28 +4293,21 @@ App.LivePatches = (function () {
       App.RAILS.structures.forEach(function(tool) {
         if (!tool || !tool.icon) return;
         if (tool.icon === 'point') tool.action = 'drawPoint';
-        // A line that splits the soil: drawn, or typed in its window.
+        // A line that splits the soil, drawn; its window opens on what was drawn.
         if (tool.icon === 'line') {
           tool.action = 'drawLine';
-          tool.flyout = [
-            { icon: 'line', label: 'Draw line', action: 'drawLine' },
-            { icon: 'line', label: 'Line by coordinates…', action: 'createLineByCoordinates' }
-          ];
+          delete tool.flyout;
         }
         if (tool.icon === 'polygon') tool.action = 'drawPolygon';
         // The frozen rail drew an interface button but had nothing to hang on it. It
-        // draws one along a line of the model; the flyout also types one in its window.
+        // draws one along a line of the model.
         if (tool.icon === 'interface') {
           tool.action = 'interface';
-          tool.flyout = [
-            { icon: 'interface', label: 'Draw interface', action: 'interface' },
-            { icon: 'interface', label: 'Interface by coordinates…',
-              action: 'interfaceByCoordinates' }
-          ];
+          delete tool.flyout;
         }
-        // And a prescribed displacement tool, which is a boundary condition: the button
-        // opens the window of one new condition, the flyout the window of them all, or
-        // draws one along a line or at a point.
+        // And a prescribed displacement tool, which is a boundary condition: its menu
+        // opens on hover, as the Loads tool's, and offers one drawn along a line or at
+        // a point. The window of them all is the rail button beside it.
         if (tool.icon === 'prescribed') Object.assign(tool, conditionTool());
         // The frozen load button is the Loads tool: every load in a menu that opens on
         // hover.
@@ -4355,8 +4328,6 @@ App.LivePatches = (function () {
                                     action: 'createSheetPile', flyout: [
           { icon: 'wall', label: 'Draw sheet pile (2D section)',
             action: 'createSheetPile', beamKind: 'beam' },
-          { icon: 'wall', label: 'Sheet pile by coordinates…',
-            action: 'createSheetPileByCoordinates', beamKind: 'beam' },
           { icon: 'wall', label: 'Wall panel (3D)',
             action: 'createSheetPile', beamKind: 'panel' },
           { icon: 'beam', label: 'Member (3D)', action: 'createMember' } ] });
@@ -4373,10 +4344,7 @@ App.LivePatches = (function () {
         return tool && tool.action === 'createAnchor';
       })) {
         App.RAILS.structures.push({ icon: 'anchor', tip: 'Create anchor…',
-                                    action: 'createAnchor', flyout: [
-          { icon: 'anchor', label: 'Draw anchor', action: 'createAnchor' },
-          { icon: 'anchor', label: 'Anchor by coordinates…',
-            action: 'createAnchorByCoordinates' } ] });
+                                    action: 'createAnchor' });
       }
 
       if (!App.RAILS.structures.some(function (tool) { return tool && tool.action === 'importModel'; })) {
