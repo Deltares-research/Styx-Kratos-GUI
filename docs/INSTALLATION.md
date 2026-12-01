@@ -5,28 +5,6 @@ first time it runs. You only need Python and an internet connection. Kratos, the
 separate install. You only need it for **Calculate**: you can build, mesh and export models
 without it. [KRATOS_SETUP.md](KRATOS_SETUP.md) explains how to set it up.
 
-## Install from the Deltares package server
-
-With a Deltares account, you can install Styx and Kratos together from the Deltares
-package server (Nexus), without a copy of the repository. The Kratos and Styx release
-guide gives the steps: `release/README.md` in the Deltares FEA-Tools repository, which only
-Deltares accounts can open. The guide makes a uv project, connects it to the package server
-and adds the two packages:
-
-```powershell
-uv add deltaresreleasegeomechanicsapplication
-uv add deltaresstyx
-```
-
-Start the app in that project with `uv run deltaresstyx`, then open the address that it
-prints, <http://127.0.0.1:8000/>. The terminal commands are `uv run kratos-cli`. The
-[launcher options](#launcher-options) work the same, for example
-`uv run deltaresstyx --port 8080`. Styx uses the Kratos of the same project, so you do not
-need [KRATOS_SETUP.md](KRATOS_SETUP.md).
-
-The rest of this page installs Styx from a copy of the repository. Use it if you do not
-have a Deltares account, or if you want to change the code.
-
 ## Prerequisites
 
 You need **Python 3.10 or newer, 64-bit**, and an internet connection for the first run.
@@ -147,10 +125,50 @@ app, and it gives the commands `deltaresstyx` and `kratos-cli`. Kratos is a pack
 own, and since the names of the packages on Nexus and PyPI are not consistent yet, it is not
 added as a dependency in the wheel.
 
+## Prepare PowerShell for the tutorials
+
+The `kratos-cli` tutorials type their commands in PowerShell. Prepare PowerShell as shown
+below before you start a tutorial.
+
+> [!IMPORTANT]
+> PowerShell forgets these settings when you close the window. Do these steps again each
+> time you open a new PowerShell window.
+
+1. Make a folder for your work and go into it. The commands write their files into the
+   folder where you run them, so run every command of the tutorial in this folder. This
+   keeps the files out of the repository.
+
+   ```powershell
+   mkdir $HOME\styx-work
+   cd $HOME\styx-work
+   ```
+
+2. Make `kratos-cli` a command in this window, and tell Styx to write the Kratos runs into
+   this folder too. Use the lines that fit how you installed Styx.
+
+   - With a copy of the repository, where `<repo>` is the folder you cloned it into:
+
+     ```powershell
+     Set-Alias kratos-cli <repo>\kratos-cli.bat
+     $env:KRATOS_GUI_RUNS = (Get-Location)
+     ```
+
+   - With the install from the Deltares package server, where `<uv-project>` is the
+     folder of the uv project you made:
+
+     ```powershell
+     function kratos-cli { uv run --project <uv-project> kratos-cli @args }
+     $env:KRATOS_GUI_RUNS = (Get-Location)
+     ```
+
+You can now paste the commands of the tutorial as they are. To calculate, Kratos must be
+set up: see [KRATOS_SETUP.md](KRATOS_SETUP.md). The install from the package server
+already includes Kratos.
+
 ## Next steps
 
 - To run models with **Calculate**, install Kratos and connect it to Styx:
   [KRATOS_SETUP.md](KRATOS_SETUP.md).
 - To learn how to build a model and read its results in the app: [USAGE.md](USAGE.md).
 - To use Styx in a terminal, without the browser: [CLI.md](CLI.md) lists the commands, and
-  the [CLI tutorial](cli_tutorials/README.md) builds a full model.
+  the [CLI tutorials](cli_tutorials/README.md) build full models.
