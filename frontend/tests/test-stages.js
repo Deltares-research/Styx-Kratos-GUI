@@ -558,7 +558,18 @@
          order.map(function (stage) { return stage.id; }));
     T.eq(picker.options[0].label, '1  ' + order[0].name, 'numbered as they run');
     T.eq(picker.value, order[1].id);
+    T.eq(picker.label, '2  ' + order[1].name, 'the closed list shows the stage chosen');
     T.ok(!picker.disabled);
+  });
+
+  test('the stage list adds and deletes stages in every tab that follows the stage', function () {
+    var p = project();
+    App.Stages.STAGE_MODES.forEach(function (mode) {
+      var picker = App.Stages.picker(p, mode, 'prop', null);
+      T.ok(picker.add && picker.edit, mode);
+    });
+    var mesh = App.Stages.picker(p, 'mesh', 'prop', null);
+    T.ok(!mesh.add && !mesh.edit, 'not in the Mesh tab, where the list is greyed');
   });
 
   test('the stage list falls back to the first stage, as the stage panel does', function () {
@@ -575,14 +586,17 @@
     T.ok(/mesh/i.test(picker.title), 'the tooltip says why');
   });
 
-  test('a project with no stages has nothing to choose', function () {
+  test('a project with no stages offers only to add the initial stage', function () {
     var p = project();
     p.stages = [];
     var picker = App.Stages.picker(p, 'soil', null, null);
-    T.ok(picker.disabled);
-    T.eq(picker.options.length, 1);
+    T.ok(!picker.disabled, 'open, for "+ New stage"');
+    T.ok(picker.add, 'which adds the initial stage');
+    T.eq(picker.options, []);
+    T.eq(picker.label, 'No stages');
     T.eq(picker.value, '');
-    T.ok(/Calculation settings/.test(picker.title), 'the tooltip says where stages are added');
+    T.ok(/New stage/.test(picker.title), 'the tooltip says how to add one');
+    T.ok(App.Stages.picker(p, 'mesh', null, null).disabled, 'greyed in the Mesh tab');
   });
 
   test('in Results the stage list is the open run\'s stages', function () {
@@ -599,6 +613,7 @@
     T.eq(picker.options.map(function (o) { return !!o.disabled; }), [false, false, true]);
     T.eq(picker.value, '2');
     T.ok(!picker.disabled);
+    T.ok(!picker.add && !picker.edit, 'the run\'s stages are not the project\'s to change');
   });
 
   test('in Results with no run open the stage list is greyed', function () {

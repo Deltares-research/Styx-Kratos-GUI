@@ -751,14 +751,24 @@ input.mesh-setting-control[type="checkbox"] { width: 16px; height: 16px; justify
    a group of its own, labelled like the tab groups, its list as tall as a tab. */
 .stage-picker-group .mode-group-tabs { align-items: flex-end; }
 .stage-picker {
+  display: flex; align-items: center; gap: 6px;
   height: calc(var(--h-modetabs) - 22px);
   min-width: 170px; max-width: 280px;
   margin-bottom: 3px; padding: 0 6px;
   border: 1px solid var(--c-border); border-radius: var(--radius);
   background: #fff; color: var(--c-ink);
-  font: inherit; font-size: var(--fs-md);
+  font: inherit; font-size: var(--fs-md); text-align: left;
   cursor: pointer;
 }
-.stage-picker:focus { outline: 2px solid var(--brand-primary-2); outline-offset: -1px; }
+.stage-picker-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+                      white-space: nowrap; }
+.stage-picker-caret { color: var(--c-ink-faint); font-size: 10px; }
+.stage-picker:focus-visible, .stage-picker.open {
+  outline: 2px solid var(--brand-primary-2); outline-offset: -1px;
+}
 .stage-picker:disabled { color: var(--c-ink-faint); background: #f2f4f7; cursor: default; }
 .stage-picker-group.disabled .mode-group-label { opacity: .6; }
+/* The open list: the stages, then "+ New stage" (openStagePicker in patches.js). */
+.stage-picker-menu { max-height: 60vh; overflow-y: auto; }
+.stage-picker-foot { padding: 4px 8px 2px 30px; }
+.stage-picker-add { width: 100%; }

@@ -591,7 +591,9 @@
 
   test('a water line right-clicked in Flow conditions can be made the phreatic line',
        function () {
-    withWater(waterProject(), { mode: 'flow' }, function (calls) {
+    var unstaged = waterProject();
+    unstaged.stages = [];
+    withWater(unstaged, { mode: 'flow' }, function (calls) {
       var P = App.LivePatches;
       var rows = P.withSoilWaterRows([], 'low');
       T.eq([rows[0].label, rows[0].action, !!rows[0].disabled],
@@ -607,6 +609,39 @@
       T.eq(P.runWaterItem(null), false);
       T.eq(calls, [['makePhreatic', 'low'], ['setSoilWater', 'soil_L1', 'dry'],
                    ['openSoilPressure', 'soil_L1']]);
+    });
+  });
+
+  test('in a staged project, Flow conditions picks the selected stage\'s phreatic line',
+       function () {
+    withWater(waterProject(), { mode: 'flow', phase: 's2' }, function (calls) {
+      var P = App.LivePatches;
+      var row = P.withSoilWaterRows([], 'high')[0];
+      T.eq([row.label, row.action, row.stageId, !!row.disabled],
+           ['Phreatic line from Second', 'stagePhreatic', 's2', false]);
+      // Second already has Low as its phreatic line.
+      T.eq(P.withSoilWaterRows([], 'low')[0].disabled, true);
+      P.runWaterItem(row);
+      T.eq(calls, [['setStagePhreatic', 's2', 'high']]);
+    });
+  });
+
+  test('in a staged project, Flow conditions gives a soil its water in the selected stage',
+       function () {
+    withWater(waterProject(), { mode: 'flow', phase: 's2' }, function (calls) {
+      var P = App.LivePatches;
+      var soil = P.withSoilWaterRows([], 'soil_L1')[0];
+      T.eq(soil.label.indexOf('Water from Second: '), 0);
+      var actions = soil.sub.filter(function (row) { return row !== '-'; })
+        .map(function (row) { return row.action; });
+      T.ok(actions.indexOf('soilWater') < 0, 'no model-wide soil water in a staged project');
+      T.ok(actions.indexOf('stageSoilWater') >= 0);
+      T.ok(actions.indexOf('soilPressure') >= 0, 'a uniform pressure is still offered');
+      var dry = soil.sub.filter(function (row) {
+        return row !== '-' && row.soilWater === 'dry';
+      })[0];
+      P.runWaterItem(dry);
+      T.eq(calls, [['setStageSoilWater', 's2', 'soil_L1', 'dry']]);
     });
   });
 

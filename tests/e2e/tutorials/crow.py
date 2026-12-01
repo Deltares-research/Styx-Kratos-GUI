@@ -451,7 +451,8 @@ STAGE_LIST = "#stage-picker"
 def _choose_stage(tour: Tour, name: str) -> None:
     """Choose the stage `name` in the stage list beside the mode tabs."""
     stage = next(s for s in project(tour)["stages"] if s["name"] == name)
-    tour.page.locator(STAGE_LIST).select_option(stage["id"])
+    tour.page.locator(STAGE_LIST).click()
+    tour.page.locator(f".stage-picker-option[data-value={stage['id']!r}]").click()
     tour.until(f"App.state.phase === {stage['id']!r}")
     tour.settle()
 

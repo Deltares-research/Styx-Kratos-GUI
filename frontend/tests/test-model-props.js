@@ -401,6 +401,15 @@
             };
           });
         });
+        // A record shown as it is in the tab's stage has the button to its window of
+        // values in that stage (model.js `stagedProps`).
+        saved.LivePatches = App.LivePatches;
+        App.LivePatches = Object.assign({}, App.LivePatches, {
+          openStageValues: function () {
+            reached.push({ method: 'LivePatches.openStageValues',
+                           args: Array.prototype.slice.call(arguments) });
+          }
+        });
         try {
           var broken = [];
           var buttons = 0;
@@ -421,6 +430,10 @@
                 expected = { method: 'MeshSettings.saveLocalSize', args: [key, null, null] };
               }
               else if (part) expected = { method: 'SoilVolumeDialog.open', args: [part] };
+              else if (label === 'Stage') {
+                expected = { method: 'LivePatches.openStageValues',
+                             args: [key, App.Stages.selectedId(App.PROJECT, App.state.phase)] };
+              }
               else if (label === 'Stiffness' || label === 'Limit' || label === 'Strength') {
                 expected = { method: 'commitSelectionEdit', args: [key] };
               }

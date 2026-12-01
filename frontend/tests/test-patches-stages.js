@@ -548,6 +548,155 @@
     } finally { ctx.restore(); }
   });
 
+  /* ── The Selection explorer, in the stage on screen ────────────────────
+     A load, a normal load and a support are shown with the values the stage chosen
+     beside the tabs gives them -- what their "Values in <stage>…" window edits -- and
+     an edit of one of those values there is that stage's own. */
+
+  /* The rig, with the docked Selection explorer and Model explorer on the page, the
+     recorded model's surcharge given a force of its own in Second excavation, and a
+     support and a normal load given values in First excavation. */
+  function gridRig() {
+    var project = JSON.parse(JSON.stringify(model()));
+    project.boundary_conditions = [{
+      id: 'roller', name: 'Roller', kind: 'displacement', on: 'face', face: 'left',
+      fixed: [true, false, false], active: true, part: null, points: null
+    }];
+    project.stages.forEach(function (stage) {
+      if (stage.id === 'dig_1') {
+        stage.condition_values = { roller: { fixed: [true, true, false] },
+                                   water_1: { pressure: -123 } };
+      }
+      if (stage.id === 'dig_2') {
+        stage.condition_values = { surcharge: { components: [0, -30000] } };
+      }
+    });
+    var ctx = rig(project);
+    ['grid-selection', 'tree-model'].forEach(function (id) {
+      var node = document.createElement('div');
+      node.id = id;
+      document.body.appendChild(node);
+      ctx[id] = node;
+    });
+    var restore = ctx.restore;
+    ctx.restore = function () {
+      ctx['grid-selection'].remove();
+      ctx['tree-model'].remove();
+      restore();
+    };
+    return ctx;
+  }
+
+  /* `key` shown in the Selection explorer in tab `mode` with stage `phase` chosen. */
+  function showIn(key, mode, phase) {
+    App.state.mode = mode;
+    App.state.phase = phase;
+    App.state.selection = key;
+    App.Explorer.mountSelection(key);
+  }
+
+  function gridRow(key, group, label) {
+    return ((App.OBJECT_PROPS[key].groups[group]) || []).filter(function (row) {
+      return row[0] === label;
+    })[0];
+  }
+
+  /* What the docked grid shows on the row `label`: its field's value, or its text. */
+  function shown(ctx, label) {
+    var row = Array.prototype.slice.call(ctx['grid-selection'].querySelectorAll('.pgrid-row'))
+      .filter(function (each) { return each.querySelector('.pgrid-key').textContent === label; })[0];
+    if (!row) return null;
+    var input = row.querySelector('input, select');
+    return input ? input.value : row.querySelector('.pgrid-val').textContent;
+  }
+
+  test('selection explorer: a load shows the force it has in the stage on screen', function () {
+    var ctx = gridRig();
+    try {
+      showIn('surcharge', 'structures', 'dig_2');
+      T.eq(shown(ctx, 'qy'), '-30000.000', 'the force Second excavation gives it');
+      T.ok(gridRow('surcharge', 'General', 'Stage'), 'the stage is named, with its window');
+      showIn('surcharge', 'structures', 'dig_3');
+      T.eq(shown(ctx, 'qy'), '-30000.000', 'and the stages after it');
+      showIn('surcharge', 'structures', 'dig_1');
+      T.eq(shown(ctx, 'qy'), '-10000.000', 'the stages before it have the force as built');
+      showIn('surcharge', 'mesh', 'dig_2');
+      T.eq(shown(ctx, 'qy'), '-10000.000', 'the Mesh tab shows the model as built');
+      T.eq(gridRow('surcharge', 'General', 'Stage'), undefined);
+    } finally { ctx.restore(); }
+  });
+
+  test('selection explorer: a support and a normal load show their values in the stage',
+       function () {
+    var ctx = gridRig();
+    try {
+      showIn('roller', 'flow', 'dig_1');
+      T.eq(shown(ctx, 'Fixed y'), 'yes', 'First excavation holds it in y');
+      showIn('roller', 'flow', 'initial');
+      T.eq(shown(ctx, 'Fixed y'), 'no');
+      showIn('water_1', 'structures', 'dig_1');
+      T.eq(Number(shown(ctx, 'Pressure')), -123);
+      showIn('water_1', 'mesh', 'dig_1');
+      T.ok(Number(shown(ctx, 'Pressure')) !== -123, 'as built in the Mesh tab');
+    } finally { ctx.restore(); }
+  });
+
+  test('selection explorer: choosing another stage shows the values of that one', function () {
+    var ctx = gridRig();
+    try {
+      showIn('surcharge', 'structures', 'dig_1');
+      T.eq(shown(ctx, 'qy'), '-10000.000');
+      App.LivePatches.selectStage('dig_2');
+      T.eq(shown(ctx, 'qy'), '-30000.000');
+    } finally { ctx.restore(); }
+  });
+
+  test("selection explorer: an edit of a load's force in a stage is that stage's own, as " +
+       'its "Values in" window saves it', function () {
+    var ctx = gridRig();
+    showIn('surcharge', 'structures', 'dig_1');
+    T.eq(gridRow('surcharge', 'Components', 'qy')[4].set(-20000), null);
+    return done(ctx, App.commitSelectionEdit('surcharge').then(function () {
+      T.eq(ctx.patches.map(function (each) { return each.path; }), ['/api/project/stages'],
+           'the stages are written, not the load');
+      var stages = {};
+      ctx.patches[0].body.stages.forEach(function (stage) { stages[stage.id] = stage; });
+      T.eq(stages.dig_1.condition_values.surcharge, { components: [0, -20000] });
+      // The edit is First excavation's alone, as every edit of a stage is.
+      T.eq(stages.install_strut.condition_values.surcharge, { components: [0, -10000] });
+      T.eq(App.PROJECT.loads[0].components, [0, -10000], 'the load as built is the same');
+      T.eq(shown(ctx, 'qy'), '-20000.000', 'the grid shows what was saved');
+      T.ok(ctx.lines.some(function (line) {
+        return /has its values in First excavation\./.test(line);
+      }), ctx.lines.join('\n'));
+    }));
+  });
+
+  test("selection explorer: in a stage, a load's place is still the load's own", function () {
+    var ctx = gridRig();
+    showIn('surcharge', 'structures', 'dig_2');
+    T.eq(gridRow('surcharge', 'Geometry', 'x max')[4].set(7), null);
+    return done(ctx, App.commitSelectionEdit('surcharge').then(function () {
+      T.eq(ctx.patches.map(function (each) { return each.path; }),
+           ['/api/project/structures']);
+      var load = ctx.patches[0].body.loads[0];
+      T.eq(load.x1, 7);
+      T.eq(load.components, [0, -10000], 'not the force the stage gives it');
+    }));
+  });
+
+  test("selection explorer: a stage's values saved from the right-click window are shown",
+       function () {
+    var ctx = gridRig();
+    showIn('surcharge', 'structures', 'dig_1');
+    var load = App.Stages.valuedRecord(App.PROJECT, 'surcharge');
+    return done(ctx, App.saveStages(
+      App.Stages.editedValues(App.PROJECT, 'dig_1', load, { components: [0, -5000] }),
+      'saved').then(function () {
+      T.eq(shown(ctx, 'qy'), '-5000.000');
+    }));
+  });
+
   /* ── The expert solver settings ──────────────────────────────────────── */
 
   function expert(ctx) {
@@ -637,6 +786,44 @@
 
   function picker() { return document.getElementById('stage-picker'); }
 
+  /* The list opens as a popup in #menu-layer, which this page does not have until a
+     suite makes it (ui.js keeps the first it finds). */
+  function menuLayer() {
+    var layer = document.getElementById('menu-layer');
+    if (!layer) {
+      layer = document.createElement('div');
+      layer.id = 'menu-layer';
+      document.body.appendChild(layer);
+    }
+    return layer;
+  }
+
+  /* Open the list and answer its rows. */
+  function openList() {
+    App.UI.closePopups(0);
+    menuLayer();
+    picker().click();
+    return document.querySelector('#menu-layer .stage-picker-menu');
+  }
+
+  function listRows() {
+    var menu = openList();
+    return menu ? Array.prototype.slice.call(menu.querySelectorAll('.stage-picker-option')) : [];
+  }
+
+  /* Choose `value` from the list, as a click on its row. */
+  function choose(value) {
+    openList().querySelector('.stage-picker-option[data-value="' + value + '"]').click();
+  }
+
+  /* Right click the row of stage `id` in the open list; answers the menu it opens. */
+  function rightClick(id) {
+    var row = openList().querySelector('.stage-picker-option[data-value="' + id + '"]');
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true,
+                                                      clientX: 10, clientY: 10 }));
+    return document.querySelector('#menu-layer .stage-picker-row-menu');
+  }
+
   /* The tab bar as the app draws it, with the stage list put in by install(). */
   function mountTabs() {
     App.Toolbars.mountModes();
@@ -654,11 +841,13 @@
       T.ok(before.querySelector('.mode-tab[data-mode="flow"]'),
            'it follows the group that holds Flow conditions');
       T.ok(group.nextElementSibling, 'the Calculation group comes after it');
-      T.eq(select.options.length, model().stages.length);
+      T.eq(listRows().length, model().stages.length);
+      T.ok(document.querySelector('#menu-layer .stage-picker-menu .stage-picker-add'),
+           'the open list ends in "+ New stage"');
       T.eq(select.value, App.Stages.selectedId(App.PROJECT, App.state.phase));
       App.Toolbars.mountModes();
       T.eq(bar.querySelectorAll('#stage-picker').length, 1, 'drawn once per mount');
-    } finally { ctx.restore(); }
+    } finally { App.UI.closePopups(0); ctx.restore(); }
   });
 
   test('stage list: the staged tab is called Calculation settings', function () {
@@ -676,15 +865,83 @@
       mountTabs();
       App.setMode('soil');
       var last = model().stages[model().stages.length - 1];
-      var select = picker();
-      select.value = last.id;
-      select.dispatchEvent(new Event('change'));
+      choose(last.id);
+      T.ok(!document.querySelector('#menu-layer .stage-picker-menu'), 'the list closes');
       T.eq(App.state.phase, last.id);
       T.ok(ctx.visibility > 0, 'the viewport was asked to redraw the stage');
       T.ok(ctx.lines.indexOf('note:Current stage: ' + last.name) >= 0);
+      T.ok(picker().textContent.indexOf(last.name) >= 0, 'the closed list names it');
       App.setMode('structures');
       T.eq(picker().value, last.id, 'the next tab shows the same stage');
-    } finally { ctx.restore(); }
+    } finally { App.UI.closePopups(0); ctx.restore(); }
+  });
+
+  test('stage list: "+ New stage" adds a stage after the last and chooses it', function () {
+    var ctx = rig(model());
+    var stagesBefore = model().stages.length;
+    mountTabs();
+    App.setMode('structures');
+    openList().querySelector('button.stage-picker-add').click();
+    T.ok(!document.querySelector('#menu-layer .stage-picker-menu'), 'the list closes');
+    return done(ctx, new Promise(function (r) { setTimeout(r, 20); }).then(function () {
+      T.eq(ctx.patches.length, 1, 'one PATCH of the sequence');
+      var stages = ctx.patches[0].body.stages;
+      T.eq(stages.length, stagesBefore + 1);
+      var made = stages[stages.length - 1];
+      T.eq(App.state.phase, made.id, 'the new stage is the one chosen');
+      T.eq(picker().value, made.id, 'and the list shows it');
+      T.ok(ctx.lines.indexOf('ok:Stage added.') >= 0, ctx.lines.join(' | '));
+      T.ok(ctx.visibility > 0, 'the viewport draws the new stage');
+    }));
+  });
+
+  test('stage list: a right click on a stage deletes it', function () {
+    var ctx = rig(model());
+    var order = App.Stages.order(App.PROJECT);
+    var doomed = order[2];
+    mountTabs();
+    App.setMode('soil');
+    var menu = rightClick(doomed.id);
+    T.ok(menu, 'a right click opens a menu');
+    T.ok(document.querySelector('#menu-layer .stage-picker-menu'), 'over the list, still open');
+    var item = menu.querySelector('.menu-item');
+    T.ok(/Delete stage/.test(item.textContent), item.textContent);
+    item.click();
+    T.ok(!document.querySelector('#menu-layer .menu'), 'both close');
+    return done(ctx, new Promise(function (r) { setTimeout(r, 20); }).then(function () {
+      T.eq(ctx.patches.length, 1, 'one PATCH of the sequence');
+      var ids = ctx.patches[0].body.stages.map(function (s) { return s.id; });
+      T.eq(ids.length, order.length - 1);
+      T.ok(ids.indexOf(doomed.id) < 0, 'without the stage');
+      T.ok(ctx.lines.indexOf('ok:Stage "' + doomed.name + '" deleted.') >= 0,
+           ctx.lines.join(' | '));
+    }));
+  });
+
+  test('stage list: the initial stage cannot be deleted, and Results deletes nothing', function () {
+    var ctx = rig(model());
+    var results = App.Results;
+    try {
+      mountTabs();
+      App.setMode('flow');
+      var initial = App.Stages.order(App.PROJECT)[0];
+      var item = rightClick(initial.id).querySelector('.menu-item');
+      T.ok(item.classList.contains('disabled'), 'greyed');
+      item.click();
+      T.eq(ctx.patches.length, 0, 'and does nothing');
+      App.Results = Object.assign({}, results, {
+        state: function () {
+          return { run: 'run_1', stage: 1, stages: [
+            { index: 1, stage: 'Initial stage', results: true },
+            { index: 2, stage: 'Dig', results: true }] };
+        },
+        projectStage: function () { return null; },
+        handleCommand: function () { return null; }
+      });
+      App.setMode('results');
+      T.ok(!rightClick('2'), 'no menu on a stage of the run');
+      T.ok(!document.querySelector('#menu-layer .stage-picker-add'), 'and no "+ New stage"');
+    } finally { App.Results = results; App.UI.closePopups(0); ctx.restore(); }
   });
 
   test('stage list: a stage chosen in the stages panel is chosen in the list too', function () {
@@ -727,13 +984,11 @@
     try {
       mountTabs();
       App.setMode('results');
-      var select = picker();
-      T.eq(select.options.length, 2);
-      T.eq(select.value, '1');
-      select.value = '2';
-      select.dispatchEvent(new Event('change'));
+      T.eq(listRows().length, 2);
+      T.eq(picker().value, '1');
+      choose('2');
       T.eq(typed, ['results stage 2']);
-    } finally { App.Results = results; ctx.restore(); }
+    } finally { App.Results = results; App.UI.closePopups(0); ctx.restore(); }
   });
 
   test('stage list: Results opens on the stage chosen in the other tabs', function () {

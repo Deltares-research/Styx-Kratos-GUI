@@ -2541,11 +2541,17 @@ App.LivePatches = (function () {
         stageRun = null;
         if (note) App.Command.ok(note);
         mountLiveStages();
+        // What a stage gives the selected record -- its values, whether it is on -- is
+        // what the Selection explorer shows.
+        remountSelection();
         return App.Viewport.refresh();
       })
       .catch(function (error) {
         App.Command.err(error.message);
-        return App.Model.load().then(mountLiveStages);
+        return App.Model.load().then(function () {
+          mountLiveStages();
+          remountSelection();
+        });
       });
   }
 
@@ -2566,6 +2572,18 @@ App.LivePatches = (function () {
       return App.Stages.removed(App.PROJECT, selected);
     }, 'Stage deleted.', 'deleteStage', 'The initial stage is always there.']
   ];
+
+  /* Save `list`, an edit of the stages, with the stage it makes (if any) selected: a
+     stage just made is the one to fill in next. After a delete, selectedStageId falls
+     back to the first. */
+  function saveSelectingNew(list, note) {
+    var before = ((App.PROJECT && App.PROJECT.stages) || []).map(function (stage) {
+      return stage.id;
+    });
+    var made = list.filter(function (stage) { return before.indexOf(stage.id) < 0; })[0];
+    if (made) App.state.phase = made.id;
+    return saveStages(list, note);
+  }
 
   /* The stage buttons, added to `bar`: the same in the Stages panel and the Stages
      window. Each acts on the stage selected when it is clicked. `saved`, if given,
@@ -2589,15 +2607,7 @@ App.LivePatches = (function () {
           App.Command.err(spec[5]);
           return;
         }
-        var before = ((App.PROJECT && App.PROJECT.stages) || []).map(function (stage) {
-          return stage.id;
-        });
-        var list = spec[2](selected);
-        // A stage just made is the one to fill in next, so it is selected; after a
-        // delete, selectedStageId falls back to the first.
-        var made = list.filter(function (stage) { return before.indexOf(stage.id) < 0; })[0];
-        if (made) App.state.phase = made.id;
-        var done = saveStages(list, spec[3]);
+        var done = saveSelectingNew(spec[2](selected), spec[3]);
         if (saved) done.then(saved);
       });
       bar.appendChild(button);
@@ -2679,12 +2689,14 @@ App.LivePatches = (function () {
   /* A soil right-clicked in Flow conditions: the water it takes, a submenu of the
      phreatic line, each head line, interpolated and dry, the one it takes now ticked --
      the same choice as its row of Soil water in the Boundary conditions window
-     (`App.BoundaryConditions.soilWaterMenu`) -- and a uniform pressure of its own. In
-     Calculation settings the same, from the selected stage on (`Stage.soil_water`).
+     (`App.BoundaryConditions.soilWaterMenu`) -- and a uniform pressure of its own. In a
+     staged project, in Flow conditions as in Calculation settings, the water is the
+     selected stage's, from it on (`Stage.soil_water`).
 
-     A water line right-clicked: in Flow conditions, Make phreatic line (the model as
-     built's, `kratos-cli boundary phreatic`); in Calculation settings, the phreatic line
-     from the selected stage (`Stage.phreatic_line`). And a condition or a load with
+     A water line right-clicked: in a staged project, in Flow conditions as in
+     Calculation settings, the phreatic line from the selected stage
+     (`Stage.phreatic_line`); in an unstaged one, Make phreatic line (the model as
+     built's, `kratos-cli boundary phreatic`). And a condition or a load with
      values a stage may change: its values in the selected stage (`stageValueRow`). */
   function waterMode() {
     var mode = App.state && App.state.mode;
@@ -2705,17 +2717,23 @@ App.LivePatches = (function () {
     var BC = App.BoundaryConditions;
     var rows = [];
     var soil = soilWaterKey(key);
-    var stage = mode === 'staged' ? selectedStageId() : null;
+    // Both tabs show the stage chosen beside the tabs: in a staged project the water a
+    // soil takes, and the phreatic line, are that stage's (and the stages after it).
+    var stage = mode ? selectedStageId() : null;
     var stageName = stage ? (stageById(stage) || {}).name || stage : '';
     if (soil) {
       var choices = BC.soilWaterMenu(App.PROJECT, soil, stage);
+      // A uniform pressure of its own is a condition, drawn in Flow conditions only.
+      if (stage && mode === 'flow') {
+        choices.push('-', { label: 'Uniform pressure…', action: 'soilPressure', soilKey: soil });
+      }
       var now = choices.filter(function (choice) { return choice && choice.checked; })[0];
       rows.push({ label: (stage ? 'Water from ' + stageName + ': ' : 'Water: ')
                     + (now ? now.label : 'phreatic line'), sub: choices }, '-');
     }
     var record = mode && key ? BC.find(key, App.PROJECT) : null;
     if (record && BC.waterLines([record]).length) {
-      if (mode === 'flow') {
+      if (!stage) {
         var phreatic = record.fluid_pressure_type === 'Phreatic_Multi_Line';
         rows.push({ label: phreatic ? 'The phreatic line' : 'Make phreatic line',
                     action: 'makePhreatic', conditionKey: record.id, disabled: phreatic,
@@ -2778,6 +2796,58 @@ App.LivePatches = (function () {
       App.BoundaryConditions.openRecord(record, App.BoundaryConditions.groupOf(record.kind),
                                         stageId);
     }
+  }
+
+  /* The load, normal load or condition `key` saved from its working copy, which the
+     Selection explorer edits in place: the record is the whole write. Null for a key
+     that is none of them. */
+  function saveValuedRecord(key) {
+    function working(list) {
+      return (list || []).filter(function (item) { return item.id === key; })[0];
+    }
+    var record;
+    if (App.Loads && App.Loads.isLoadKey(key) && (record = working(App.LOADS))) {
+      return App.Loads.save(record);
+    }
+    if (App.BoundaryConditions && App.BoundaryConditions.isConditionKey(key)
+        && (record = working(App.BOUNDARY_CONDITIONS))) {
+      return App.BoundaryConditions.save(record);
+    }
+    if (App.NormalLoads && App.NormalLoads.isNormalLoadKey(key)
+        && (record = working(App.NORMAL_LOADS))) {
+      return App.NormalLoads.save(record);
+    }
+    return null;
+  }
+
+  /* A Selection explorer edit of `key`, shown as it is in a stage (App.Model
+     `stagedEdit`): a field of its own saved on the record, then the values the stage
+     gives it saved on the stage (App.Stages.editedValues), as its "Values in <stage>…"
+     window saves them. */
+  function commitStagedEdit(key, edit) {
+    var own = null;
+    if (edit.base && edit.record) {
+      Object.assign(edit.record, edit.base);
+      own = saveValuedRecord(key);
+    }
+    return Promise.resolve(own).then(function () {
+      var record = edit.stage && App.Stages.valuedRecord(App.PROJECT, key);
+      if (!record) return null;
+      return saveStages(App.Stages.editedValues(App.PROJECT, edit.stageId, record, edit.stage),
+                        record.name + ' has its values in ' + edit.stageName + '.');
+    }).then(remountSelection, function (error) {
+      remountSelection();
+      throw error;
+    });
+  }
+
+  /* The Selection explorer drawn again for what is selected: after the stage on screen
+     or what a stage gives a record changed. */
+  function remountSelection() {
+    if (typeof document === 'undefined' || !document.getElementById('grid-selection')
+        || !App.Explorer || !App.Explorer.mountSelection || !App.state
+        || !App.state.selection) return;
+    App.Explorer.mountSelection(App.state.selection);
   }
 
   /* The water rows' edits; false for an item that is none of them. */
@@ -2931,8 +3001,18 @@ App.LivePatches = (function () {
 
      `App.state.phase` is the one record of the choice: the stages panel's rows and
      this list both set it through `selectStage`. What the list offers is
-     `App.Stages.picker`, which has no DOM and is tested without a browser. */
+     `App.Stages.picker`, which has no DOM and is tested without a browser.
+
+     It is a button and a menu of the app's own, not a <select>: a browser draws an
+     open <select> itself, so a button in it, or a right click on one of its rows,
+     never reaches the page. In a model tab the open list ends in a "+ New stage"
+     button, and a right click on a stage offers to delete it. The button's `value`
+     is the stage it shows. */
   var STAGE_PICKER_ID = 'stage-picker';
+  var stagePickerMenu = null;
+  // Whether the list was open when the button was pressed: ui.js closes every popup
+  // on a press outside them, before the button's click, which would reopen it.
+  var stagePickerWasOpen = false;
 
   function selectStage(id) {
     var stage = stageById(id);
@@ -2943,6 +3023,8 @@ App.LivePatches = (function () {
     // The model tabs draw the model as of the selected stage, so moving the
     // selection moves the viewport with it.
     if (App.Viewport.applyStageVisibility) App.Viewport.applyStageVisibility();
+    // And the selected record's values are the ones it has in that stage.
+    remountSelection();
     App.Command.note('Current stage: ' + stage.name);
   }
 
@@ -2955,26 +3037,120 @@ App.LivePatches = (function () {
 
   function syncStagePicker() {
     if (typeof document === 'undefined' || !App.Stages || !App.Stages.picker) return;
-    var select = document.getElementById(STAGE_PICKER_ID);
-    if (!select) return;
+    var button = document.getElementById(STAGE_PICKER_ID);
+    if (!button) return;
     var model = stagePickerModel();
-    App.UI.clear(select);
-    model.options.forEach(function (option) {
-      var node = document.createElement('option');
-      node.value = option.value;
-      node.textContent = option.label;
-      node.disabled = !!option.disabled;
-      select.appendChild(node);
-    });
-    select.value = model.value;
-    select.disabled = !!model.disabled;
-    select.title = model.title;
-    var group = select.closest ? select.closest('.stage-picker-group') : null;
+    button.querySelector('.stage-picker-label').textContent = model.label;
+    button.value = model.value;
+    button.disabled = !!model.disabled;
+    button.title = model.title;
+    var group = button.closest ? button.closest('.stage-picker-group') : null;
     if (group) group.classList.toggle('disabled', !!model.disabled);
   }
 
-  function onStagePicked(select) {
-    var value = select.value;
+  /* One row of the open list or of its right-click menu, drawn as App.Menu draws
+     its rows (base/js/menubar.js), which this cannot use: a row of its menus takes
+     no right click. */
+  function stageMenuRow(label, options) {
+    var el = App.UI.el;
+    options = options || {};
+    var row = el('div.menu-item' + (options.disabled ? '.disabled' : ''));
+    var mark = el('span.mi-icon');
+    if (options.checked) mark.appendChild(el('span.mi-check', { text: '✓' }));
+    else if (options.icon) mark.appendChild(App.UI.icon(options.icon));
+    row.appendChild(mark);
+    row.appendChild(el('span', { text: label }));
+    if (options.pick && !options.disabled) {
+      row.addEventListener('click', function () {
+        App.UI.closePopups(0);
+        options.pick();
+      });
+    }
+    return row;
+  }
+
+  function openStagePicker(button) {
+    var model = stagePickerModel();
+    if (model.disabled) return;
+    var el = App.UI.el;
+    App.UI.closePopups(0);
+    var menu = el('div.menu.stage-picker-menu', { role: 'listbox', 'aria-label': 'Stage' });
+    model.options.forEach(function (option) {
+      var row = stageMenuRow(option.label, {
+        checked: option.value === model.value, disabled: option.disabled,
+        pick: function () { onStagePicked(option.value); }
+      });
+      row.classList.add('stage-picker-option');
+      row.setAttribute('role', 'option');
+      row.setAttribute('data-value', option.value);
+      row.setAttribute('aria-selected', String(option.value === model.value));
+      if (model.edit) {
+        row.addEventListener('contextmenu', function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          openStageRowMenu(option.value, event.clientX, event.clientY);
+        });
+      }
+      menu.appendChild(row);
+    });
+    if (!model.options.length) menu.appendChild(stageMenuRow(model.label, { disabled: true }));
+    if (model.add) {
+      menu.appendChild(el('div.menu-sep'));
+      var foot = el('div.stage-picker-foot');
+      var add = el('button.btn.btn-sm.stage-picker-add', { type: 'button', text: '+ New stage' });
+      add.setAttribute('data-action', 'pickerAddStage');
+      add.addEventListener('click', function () {
+        App.UI.closePopups(0);
+        addStageFromPicker();
+      });
+      foot.appendChild(add);
+      menu.appendChild(foot);
+    }
+    var box = button.getBoundingClientRect();
+    menu.style.minWidth = Math.round(box.width) + 'px';
+    App.UI.popup(menu, box.left, box.bottom);
+    stagePickerMenu = menu;
+    button.classList.add('open');
+    button.setAttribute('aria-expanded', 'true');
+    App.UI.whenClosed(function () {
+      stagePickerMenu = null;
+      button.classList.remove('open');
+      button.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  /* Right click on a stage in the open list: Delete stage, above the list. Greyed for
+     the initial stage, which is always there (App.Stages.removed). */
+  function openStageRowMenu(id, x, y) {
+    App.UI.closePopups(1);
+    var initial = App.Stages.isInitial(App.PROJECT, id);
+    var menu = App.UI.el('div.menu.stage-picker-row-menu');
+    menu.appendChild(stageMenuRow(
+      initial ? 'Delete stage (the initial stage is always there)' : 'Delete stage',
+      { icon: 'delete', disabled: initial, pick: function () { deleteStageFromPicker(id); } }));
+    App.UI.popup(menu, x, y);
+  }
+
+  function redrawStageInViewport() {
+    if (App.Viewport.applyStageVisibility) App.Viewport.applyStageVisibility();
+  }
+
+  function addStageFromPicker() {
+    return saveSelectingNew(App.Stages.added(App.PROJECT), 'Stage added.')
+      .then(redrawStageInViewport);
+  }
+
+  function deleteStageFromPicker(id) {
+    var stage = stageById(id);
+    if (!stage || App.Stages.isInitial(App.PROJECT, id)) return null;
+    // A deleted stage that was on screen leaves the first one on screen, as the
+    // Stages panel's Delete does (selectedId falls back).
+    return saveSelectingNew(App.Stages.removed(App.PROJECT, id),
+                            'Stage "' + stage.name + '" deleted.')
+      .then(redrawStageInViewport);
+  }
+
+  function onStagePicked(value) {
     if (!value) return;
     if (App.state && App.state.mode === 'results') {
       // The Results explorer and the Results menu follow by themselves: they redraw
@@ -2999,9 +3175,21 @@ App.LivePatches = (function () {
     var group = el('div.mode-group.stage-picker-group');
     group.appendChild(el('span.mode-group-label', { text: 'Stage' }));
     var holder = el('div.mode-group-tabs');
-    var select = el('select.stage-picker#' + STAGE_PICKER_ID, { 'aria-label': 'Stage' });
-    select.addEventListener('change', function () { onStagePicked(select); });
-    holder.appendChild(select);
+    var button = el('button.stage-picker#' + STAGE_PICKER_ID,
+                    { type: 'button', 'aria-label': 'Stage', 'aria-haspopup': 'listbox',
+                      'aria-expanded': 'false' });
+    button.appendChild(el('span.stage-picker-label'));
+    button.appendChild(el('span.stage-picker-caret', { text: '▾' }));
+    button.addEventListener('pointerdown', function () {
+      stagePickerWasOpen = !!(stagePickerMenu && stagePickerMenu.parentNode);
+    });
+    button.addEventListener('click', function () {
+      var wasOpen = stagePickerWasOpen;
+      stagePickerWasOpen = false;
+      // A press on the button of an open list closes it, and that is all.
+      if (!wasOpen) openStagePicker(button);
+    });
+    holder.appendChild(button);
     group.appendChild(holder);
     var divider = el('span.mode-group-divider');
     var flow = bar.querySelector('.mode-tab[data-mode="flow"]');
@@ -5761,6 +5949,18 @@ App.LivePatches = (function () {
        and the domain are validated together. A rejected write is
        rolled back by re-reading the stored project, so the grid can never keep
        showing a value the model does not hold. */
+    /* A load, normal load or condition is shown in the tab's stage (App.Model
+       `stagedProps`): its rows are built again for the tab and the stage on screen
+       whenever it is shown. */
+    if (App.Explorer && App.Explorer.mountSelection && !App.Explorer.mountSelection.__staged) {
+      var frozenMountSelection = App.Explorer.mountSelection;
+      App.Explorer.mountSelection = function (objKey) {
+        if (App.Model && App.Model.syncStagedProps) App.Model.syncStagedProps(objKey);
+        return frozenMountSelection.apply(this, arguments);
+      };
+      App.Explorer.mountSelection.__staged = true;
+    }
+
     App.commitSelectionEdit = function (objKey) {
       var reselect = objKey === undefined ? App.state.selection : objKey;
 
@@ -5772,10 +5972,14 @@ App.LivePatches = (function () {
           .catch(function (error) { App.Command.err(error.message); });
       }
 
-      if (App.Loads && App.Loads.isLoadKey(reselect)) {
-        var load = (App.LOADS || []).filter(function (item) { return item.id === reselect; })[0];
-        if (load) return App.Loads.save(load);
-      }
+      // Shown as it is in the tab's stage: a value the stage may give it is that stage's
+      // own from now on, as its "Values in <stage>…" window saves it; any other field is
+      // the record's.
+      var staged = App.Model && App.Model.stagedEdit ? App.Model.stagedEdit(reselect) : null;
+      if (staged) return commitStagedEdit(reselect, staged);
+
+      var own = saveValuedRecord(reselect);
+      if (own) return own;
 
       if (App.Beams && App.Beams.isBeamKey(reselect)) {
         var beam = (App.BEAMS || []).filter(function (item) { return item.id === reselect; })[0];
@@ -5800,14 +6004,6 @@ App.LivePatches = (function () {
         if (contact) return App.Interfaces.save(contact, copy(App.INTERFACE_SECTIONS || []));
       }
 
-      if (App.BoundaryConditions && App.BoundaryConditions.isConditionKey(reselect)) {
-        var condition = (App.BOUNDARY_CONDITIONS || []).filter(function (item) {
-          return item.id === reselect;
-        })[0];
-        // The record is the whole write, as for a normal load.
-        if (condition) return App.BoundaryConditions.save(condition);
-      }
-
       if (App.Lines && App.Lines.isLineKey(reselect)) {
         var line = (App.LINES || []).filter(function (item) { return item.id === reselect; })[0];
         if (line) return App.Lines.save(line);
@@ -5815,15 +6011,6 @@ App.LivePatches = (function () {
 
       if (App.Lines && App.Lines.bodyOf(reselect)) {
         return App.Lines.saveBody(reselect, { mat: App.Lines.bodyOf(reselect).mat || null });
-      }
-
-      if (App.NormalLoads && App.NormalLoads.isNormalLoadKey(reselect)) {
-        var normalLoad = (App.NORMAL_LOADS || []).filter(function (item) {
-          return item.id === reselect;
-        })[0];
-        // Nothing shared to carry: a normal load holds its own coordinates and its
-        // own magnitude, so the record is the whole write.
-        if (normalLoad) return App.NormalLoads.save(normalLoad);
       }
 
       function remount() {
@@ -6054,7 +6241,7 @@ App.LivePatches = (function () {
     nameSoilBodyActions: nameSoilBodyActions,
     withIntersectRows: withIntersectRows, intersectSurfaces: intersectSurfaces,
     withSoilWaterRows: withSoilWaterRows, runWaterItem: runWaterItem,
-    stageValueRow: stageValueRow, openStageValues: openStageValues,
+    stageValueRow: stageValueRow, openStageValues: openStageValues, selectStage: selectStage,
     phreaticRow: phreaticRow,
     drawSoilSurface: drawSoilSurface,
     deleteRequest: deleteRequest, deleteCustomPart: deleteCustomPart, onTreeContextMenu: onTreeContextMenu,

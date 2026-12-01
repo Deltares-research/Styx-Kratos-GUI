@@ -2212,7 +2212,9 @@ App.BoundaryConditions = (function () {
             App.Command.ok(record.name + (phreatic
               ? ' is the phreatic line: the water of every soil that takes no other.'
               : ' is a head line: right-click a soil > Water to give it to that soil, or '
-                + 'right-click the line > Make phreatic line.'));
+                + 'right-click the line > '
+                + (((App.PROJECT || {}).stages || []).length
+                  ? 'Phreatic line from the selected stage.' : 'Make phreatic line.')));
           }
           return record;
         });

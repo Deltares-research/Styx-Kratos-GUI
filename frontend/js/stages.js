@@ -1007,43 +1007,54 @@ App.Stages = (function () {
      greyed: one mesh serves every stage. In Results it offers the stages of the open
      run, read from `results` (App.Results.state()): a run can be of an older version
      of the project, so its own stages are what it can show, and a stage that wrote
-     nothing is greyed, as in the Results explorer. */
+     nothing is greyed, as in the Results explorer.
+
+     `label` is what the closed list shows. In a model tab the stages are the
+     project's own, so the open list can change them: `add` puts a "+ New stage"
+     button under it (`added`), `edit` lets a right click on a stage delete it
+     (`removed`). Neither in Results, whose stages are the run's, nor in the Mesh tab. */
   var PICKER_TITLES = {
     model: 'The stage this tab shows. A part switched off in it is drawn faded; ' +
            'its check box in the Model explorer switches it in this stage only.',
     mesh: 'The mesh is the same in every stage: Kratos cannot change the mesh ' +
           'between stages, so a part a stage switches off is still meshed.',
-    none: 'This project has no stages. Add them in the Calculation settings tab.',
+    none: 'This project has no stages. "+ New stage" in this list adds the initial stage.',
     results: 'The stage whose results are shown.',
     noRun: 'No calculation is open. Calculate, or open a run in the Results menu.'
   };
 
   function picker(project, mode, phase, results) {
+    var model;
     if (mode === 'results') {
       var runStages = (results && results.run && results.stages) || [];
-      return {
+      model = {
         options: runStages.map(function (each) {
           return { value: String(each.index), label: each.index + '  ' + each.stage,
                    disabled: !each.results };
         }),
         value: results && results.stage != null ? String(results.stage) : '',
         disabled: !runStages.length,
-        title: runStages.length ? PICKER_TITLES.results : PICKER_TITLES.noRun
+        title: runStages.length ? PICKER_TITLES.results : PICKER_TITLES.noRun,
+        add: false, edit: false, empty: 'No results'
+      };
+    } else {
+      var sequence = order(project) || stagesOf(project);
+      var mesh = mode === 'mesh';
+      model = {
+        options: sequence.map(function (stage, position) {
+          return { value: stage.id, label: (position + 1) + '  ' + stage.name };
+        }),
+        value: sequence.length ? selectedId(project, phase) : '',
+        disabled: mesh,
+        title: mesh ? PICKER_TITLES.mesh
+          : sequence.length ? PICKER_TITLES.model : PICKER_TITLES.none,
+        add: !mesh, edit: !mesh, empty: 'No stages'
       };
     }
-    var sequence = order(project) || stagesOf(project);
-    if (!sequence.length) {
-      return { options: [{ value: '', label: 'No stages' }], value: '', disabled: true,
-               title: PICKER_TITLES.none };
-    }
-    return {
-      options: sequence.map(function (stage, position) {
-        return { value: stage.id, label: (position + 1) + '  ' + stage.name };
-      }),
-      value: selectedId(project, phase),
-      disabled: mode === 'mesh',
-      title: mode === 'mesh' ? PICKER_TITLES.mesh : PICKER_TITLES.model
-    };
+    var shown = model.options.filter(function (o) { return o.value === model.value; })[0];
+    model.label = shown ? shown.label : model.empty;
+    delete model.empty;
+    return model;
   }
 
   /* Which part keys the viewport should not draw as active, given the selected stage.

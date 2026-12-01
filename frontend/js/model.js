@@ -2139,9 +2139,132 @@ App.Model = (function () {
     return rows;
   }
 
+  /* ── A record as it is in the stage on screen ────────────────────────────
+     A load, a normal load and a boundary condition have values a stage may give them
+     (App.Stages.STAGE_VALUES): a load's force, a support's fixities, a water pressure's
+     numbers. In a tab that shows the stage chosen beside the tabs (Soil, Structures,
+     Flow conditions) the Selection explorer shows the record as it is in that stage --
+     what the viewport draws there, and what its "Values in <stage>…" window edits --
+     rather than as built. Its rows then edit a copy of the record (`stageViews`), and
+     `stagedEdit` tells the commit which of the stage's values changed, which become that
+     stage's own (App.Stages.editedValues), from the record's other fields, which are
+     the record's whichever stage is on screen. */
+  var stageViews = {};
+
+  function clone(value) { return JSON.parse(JSON.stringify(value)); }
+
+  /* The stage the tab on screen shows -- `{id, name, values, water}` -- or null: a tab
+     that does not follow the stage, a project with no stages, a Kratos deck. */
+  function shownStage() {
+    var S = App.Stages, project = App.PROJECT;
+    var mode = App.state && App.state.mode;
+    if (!S || !S.followsStage || !S.selectedId || !S.stageValues || !project || project.deck) {
+      return null;
+    }
+    if (!S.followsStage(mode)) return null;
+    var id = S.selectedId(project, App.state.phase);
+    if (id == null) return null;
+    var stage = (project.stages || []).filter(function (each) { return each.id === id; })[0];
+    return {
+      id: id, name: (stage && stage.name) || id,
+      values: S.stageValues(project, id),
+      water: S.waterIn ? S.waterIn(project, id).conditions : {}
+    };
+  }
+
+  /* The props of `record` -- a load, a normal load or a condition -- through `build`: of
+     the record itself, or, with a `stage` on screen and values a stage may give it, of a
+     copy of it as it is in that stage. General then starts with that stage, and the
+     button to its window of values there. */
+  function stagedProps(record, build, stage) {
+    delete stageViews[record.id];
+    var S = App.Stages;
+    if (!stage || !((S && S.STAGE_VALUES) || {})[record.kind]) return build(record);
+    var view = Object.assign(clone(record), clone(stage.values[record.id] || {}));
+    // A water line is the phreatic line in a stage, or a head line (App.Stages.waterIn).
+    var wet = stage.water[record.id];
+    if (wet && wet.fluid_pressure_type) view.fluid_pressure_type = wet.fluid_pressure_type;
+    stageViews[record.id] = { stageId: stage.id, stageName: stage.name, view: view,
+                              shown: clone(view) };
+    var props = build(view);
+    var general = props.groups.General || (props.groups.General = []);
+    general.unshift(['Stage', stage.name, '', false, {
+      kind: 'button', text: 'Values in ' + stage.name + '…',
+      run: function () {
+        if (App.LivePatches && App.LivePatches.openStageValues) {
+          App.LivePatches.openStageValues(record.id, stage.id);
+        }
+      }
+    }]);
+    return props;
+  }
+
+  /* The working copy of the load, normal load or condition `key`, or null. */
+  function valuedWorkingRecord(key) {
+    var lists = [App.LOADS || [], App.NORMAL_LOADS || [], App.BOUNDARY_CONDITIONS || []];
+    for (var i = 0; i < lists.length; i += 1) {
+      var found = lists[i].filter(function (record) { return record.id === key; })[0];
+      if (found) return found;
+    }
+    return null;
+  }
+
+  /* The edit the Selection explorer made to `key`, a record shown as it is in a stage --
+     `{record, stageId, stageName, stage, base}` -- or null for one shown as built.
+     `stage` holds every value the stage may give the record, as the rows show them now,
+     when one of them changed (else null): what App.Stages.editedValues takes. `base`
+     holds the record's other fields that changed (else null), for `record`, its working
+     copy. Each call answers what changed since the one before. */
+  function stagedEdit(key) {
+    var held = key != null ? stageViews[key] : null;
+    var S = App.Stages;
+    if (!held || !S) return null;
+    var fields = (S.STAGE_VALUES || {})[held.view.kind] || [];
+    var stage = {}, base = {}, stageChanged = false, baseChanged = false;
+    Object.keys(held.view).forEach(function (field) {
+      var changed = JSON.stringify(held.view[field]) !== JSON.stringify(held.shown[field]);
+      if (fields.indexOf(field) >= 0) {
+        if (held.view[field] !== undefined) stage[field] = clone(held.view[field]);
+        stageChanged = stageChanged || changed;
+      } else if (changed) {
+        base[field] = clone(held.view[field]);
+        baseChanged = true;
+      }
+    });
+    held.shown = clone(held.view);
+    return { record: valuedWorkingRecord(key), stageId: held.stageId,
+             stageName: held.stageName, stage: stageChanged ? stage : null,
+             base: baseChanged ? base : null };
+  }
+
+  /* The Mesh group of the object `id`: its local mesh size, when it can have one. */
+  function addMeshRows(id, props, sizable) {
+    if (!App.MeshSettings || !App.MeshSettings.sizableKeys || !(props && props.groups)) return;
+    var key = App.MeshSettings.sizeKeyOf(App.PROJECT, id);
+    if (key === null) return;
+    if ((sizable || App.MeshSettings.sizableKeys(App.PROJECT)).indexOf(key) < 0) return;
+    props.groups.Mesh = App.MeshSettings.selectionRows(key, id);
+  }
+
+  /* The rows of the load, normal load or condition `key` built again, for the tab and
+     the stage on screen now; anything else is left as it is. What the Selection explorer
+     runs before it shows `key`: the tab or the stage may have changed since. */
+  function syncStagedProps(key) {
+    if (!key || !App.OBJECT_PROPS) return;
+    var record = valuedWorkingRecord(key);
+    if (!record) return;
+    var build = (App.LOADS || []).indexOf(record) >= 0 ? loadProps
+      : (App.NORMAL_LOADS || []).indexOf(record) >= 0 ? normalLoadProps : conditionProps;
+    var props = stagedProps(record, build, shownStage());
+    addMeshRows(key, props);
+    App.OBJECT_PROPS[key] = props;
+  }
+
   function rebuildDerived() {
     var layers = App.LAYERS || [];
     var loads = App.LOADS || [];
+    var stage = shownStage();
+    stageViews = {};
     var customParts = (App.PROJECT && App.PROJECT.custom_parts) || [];
 
     /* A custom part with a material is soil, so it sits under Soil beside the
@@ -2215,7 +2338,9 @@ App.Model = (function () {
       return { label: load.name, icon: 'load', leaf: true, eye: true, obj: load.id };
     });
     previousLoadKeys.forEach(function (key) { delete App.OBJECT_PROPS[key]; });
-    loads.forEach(function (load) { App.OBJECT_PROPS[load.id] = loadProps(load); });
+    loads.forEach(function (load) {
+      App.OBJECT_PROPS[load.id] = stagedProps(load, loadProps, stage);
+    });
     previousLoadKeys = loads.map(function (load) { return load.id; });
 
     var beams = App.BEAMS || [];
@@ -2261,7 +2386,7 @@ App.Model = (function () {
     });
     previousNormalLoadKeys.forEach(function (key) { delete App.OBJECT_PROPS[key]; });
     normalLoads.forEach(function (record) {
-      App.OBJECT_PROPS[record.id] = normalLoadProps(record);
+      App.OBJECT_PROPS[record.id] = stagedProps(record, normalLoadProps, stage);
     });
     previousNormalLoadKeys = normalLoads.map(function (record) { return record.id; });
 
@@ -2301,7 +2426,7 @@ App.Model = (function () {
     if (waterConditions.length) conditionsNode.children.push(waterBoundaryNode);
     previousConditionKeys.forEach(function (key) { delete App.OBJECT_PROPS[key]; });
     conditions.forEach(function (record) {
-      App.OBJECT_PROPS[record.id] = conditionProps(record);
+      App.OBJECT_PROPS[record.id] = stagedProps(record, conditionProps, stage);
     });
     previousConditionKeys = conditions.map(function (record) { return record.id; });
 
@@ -2311,10 +2436,7 @@ App.Model = (function () {
     if (App.MeshSettings && App.MeshSettings.sizableKeys) {
       var sizable = App.MeshSettings.sizableKeys(App.PROJECT);
       Object.keys(App.OBJECT_PROPS).forEach(function (id) {
-        var props = App.OBJECT_PROPS[id];
-        var key = App.MeshSettings.sizeKeyOf(App.PROJECT, id);
-        if (key === null || sizable.indexOf(key) < 0 || !(props && props.groups)) return;
-        props.groups.Mesh = App.MeshSettings.selectionRows(key, id);
+        addMeshRows(id, App.OBJECT_PROPS[id], sizable);
       });
     }
 
@@ -2418,6 +2540,7 @@ App.Model = (function () {
     apply: apply, load: load,
     projectTitle: projectTitle, syncTitle: syncTitle,
     rebuildDerived: rebuildDerived, setVolumes: setVolumes, setMeshStats: setMeshStats,
+    stagedEdit: stagedEdit, syncStagedProps: syncStagedProps,
     surfaceWaterStages: surfaceWaterStages,
     clearMeshStats: clearMeshStats,
     setImportedParts: setImportedParts,
