@@ -193,7 +193,13 @@ App.LivePatches = (function () {
   function nameSoilBodyActions(mode) {
     var noun = mode === '2d' ? 'surface' : 'volume';
     ((App.RAILS && App.RAILS.soil) || []).forEach(function (tool) {
-      if (tool && tool.action === 'createSoilVolume') tool.tip = 'Create soil ' + noun + '…';
+      if (!tool || tool.action !== 'createSoilVolume') return;
+      tool.tip = 'Create soil ' + noun + '…';
+      (tool.flyout || []).forEach(function (item) {
+        if (item.action === 'createSoilBodyByCoordinates') {
+          item.label = 'Soil ' + noun + ' by coordinates…';
+        }
+      });
     });
     (App.MENUS || []).forEach(function (menu) {
       (menu.items || []).forEach(function (item) {
@@ -201,6 +207,19 @@ App.LivePatches = (function () {
           item.label = 'Create soil ' + noun + '…';
         }
       });
+    });
+  }
+
+  /* Create soil surface… in 2D: the outline is clicked corner by corner in the
+     section, then the soil-surface window opens on those corners, so the name, the
+     material and any corner the click did not land exactly can be set before it is
+     built. Without the draw tool the window opens on its worked example. */
+  function drawSoilSurface() {
+    if (!App.SoilVolumeDialog) return;
+    if (!App.DrawInput) { App.SoilVolumeDialog.open(); return; }
+    App.DrawInput.start('polygon', {
+      noun: 'a soil surface',
+      onComplete: function (vertices) { App.SoilVolumeDialog.open(null, { vertices: vertices }); }
     });
   }
 
@@ -739,7 +758,8 @@ App.LivePatches = (function () {
   function conditionIdsUnder(node) {
     var isCondition = App.BoundaryConditions.isConditionKey;
     if (isCondition(node.obj)) return [node.obj];
-    if (node.obj !== 'group:conditions') return [];
+    if (node.obj !== 'group:conditions_mechanical'
+        && node.obj !== 'group:conditions_water') return [];
     return (node.children || []).map(function (child) { return child.obj; })
       .filter(isCondition);
   }
@@ -878,11 +898,27 @@ App.LivePatches = (function () {
              action: 'mechanicalConditions' };
   }
 
-  /* The Flow conditions rail and menu: the water pressure conditions. The frozen
-     "Create water level" draws nothing -- the water level is the `water` command and
-     its explorer row -- so the rail's water tools are the conditions' instead: a new
-     flow condition in its window, one drawn along a line or at a point, and the
-     window of them all. */
+  /* The Flow conditions rail and menu. The frozen "Create water level" draws nothing --
+     the water level is the `water` command and its explorer row -- so it is the water
+     line tool instead: the first line drawn is the phreatic line, the next ones head
+     lines. Then a flow boundary condition drawn on a line of the soil -- its boundary,
+     or a line between two soils: one point clicked is a condition at that point, more a
+     line through them (seepage, flux, impermeable, hydrostatic or uniform) -- a uniform
+     pressure on a soil, the window of them all, and the water's own properties -- the
+     Water box of the Soil materials window, on its own (App.MaterialSets.openWater). A
+     new condition of any kind in its window is in the menu. */
+  var FLOW_TOOLS = [
+    { icon: 'watercondition', tip: 'Create flow boundary condition: click one point on a '
+      + 'line of the soil for a point, more for a line; right-click or Enter to finish -- '
+      + 'seepage, flux, impermeable, hydrostatic or uniform',
+      action: 'createFlowBoundary' },
+    { icon: 'water', tip: 'Uniform soil pressure: click a soil, give its water pressure',
+      action: 'createSoilPressure' },
+    { icon: 'conditionlist', tip: 'Flow boundary conditions…', action: 'flowConditions' },
+    { icon: 'waterproperties', tip: 'Water properties…: unit weight, bulk modulus and '
+      + 'viscosity of the water in every soil', action: 'waterProperties' }
+  ];
+
   function installBoundaryConditionTools() {
     var flow = (App.RAILS || {}).flow;
     if (flow && !flow.some(function (tool) { return tool && tool.action === 'flowConditions'; })) {
@@ -890,34 +926,30 @@ App.LivePatches = (function () {
       flow.forEach(function (tool) {
         if (tool && tool.icon === 'waterlevel' && !tool.action) {
           drawTool = tool;
-          tool.action = 'createWaterPressureLine';
-          tool.tip = 'Create water pressure line';
-          tool.flyout = [
-            { icon: 'waterlevel', label: 'Water pressure line',
-              action: 'createWaterPressureLine' },
-            { icon: 'waterlevel', label: 'Water pressure point',
-              action: 'createWaterPressurePoint' },
-            { icon: 'waterlevel', label: 'Seepage line',
-              action: 'createSeepageLine' }
-          ];
+          tool.action = 'drawWaterLine';
+          tool.tip = 'Draw water line: the first is the phreatic line, the next ones head '
+            + 'lines';
         }
       });
-      // New in its window, then drawn, then the window of them all.
-      var at = drawTool ? flow.indexOf(drawTool) : Math.min(2, flow.length);
-      flow.splice(at, 0, { icon: 'watercondition', tip: 'Create flow boundary condition…',
-                           action: 'createFlowCondition' });
-      flow.splice(at + (drawTool ? 2 : 1), 0, { icon: 'conditionlist',
-                                                tip: 'Flow boundary conditions…',
-                                                action: 'flowConditions' });
+      var at = drawTool ? flow.indexOf(drawTool) + 1 : Math.min(2, flow.length);
+      FLOW_TOOLS.forEach(function (tool, i) {
+        flow.splice(at + i, 0, JSON.parse(JSON.stringify(tool)));
+      });
     }
     var menus = App.MENUS || [];
     var flowMenu = menus.filter(function (m) { return m.label === 'Flow conditions'; })[0];
     if (flowMenu && !flowMenu.items.some(function (i) { return i && i.action === 'flowConditions'; })) {
       flowMenu.items.unshift(
-        { label: 'Create flow boundary condition…', icon: 'watercondition',
+        { label: 'Create flow boundary condition', icon: 'watercondition',
+          action: 'createFlowBoundary' },
+        { label: 'Uniform soil pressure', icon: 'water', action: 'createSoilPressure' },
+        '-',
+        { label: 'New flow condition…', icon: 'watercondition',
           action: 'createFlowCondition' },
         { label: 'Flow boundary conditions…', icon: 'conditionlist',
-          action: 'flowConditions' }, '-');
+          action: 'flowConditions' },
+        { label: 'Water properties…', icon: 'waterproperties', action: 'waterProperties' },
+        '-');
     }
     var structuresMenu = menus.filter(function (m) { return m.label === 'Structures'; })[0];
     var items = structuresMenu ? structuresMenu.items : [];
@@ -1181,9 +1213,11 @@ App.LivePatches = (function () {
   /* The rulers measure two named axes of one plane. In 3D the screen edges are three
      axes mixed by the orbit, so a number on an edge would be a number for nothing. */
   var TWO_D_ONLY = ['interface', 'createNormalLoad', 'drawLine', 'createLineByCoordinates',
+                    'drawSoilSurface',
                     'toggleRuler', 'createSupportLine',
                     'createSupportPoint', 'createWaterPressureLine',
-                    'createWaterPressurePoint', 'createSeepageLine'];
+                    'createWaterPressurePoint', 'createSeepageLine',
+                    'drawWaterLine', 'createFlowBoundary', 'createSoilPressure'];
 
   function availableIn2D(action) { return THREE_D_ONLY.indexOf(action) < 0; }
 
@@ -1246,7 +1280,9 @@ App.LivePatches = (function () {
        drawPoint          draws a point, which the server then refuses: the creation
                           recipes (core/geometry/primitives.py) have no `point` kind.
        drawPolygon        "Create surface": a flat surface with no material. The mesh
-                          leaves it out, with a note, so Kratos never sees it.
+                          leaves it out, with a note, so Kratos never sees it. Drawing
+                          a surface is Soil > Create soil surface… now, which asks for
+                          the material once the outline is drawn.
        drawBox,           a solid with no material, and the Selection explorer offers
        drawCylinder,      no way to give it one: the deck gets a body that no material
        importModel        is assigned to. Soil comes from Soil > Create soil surface…,
@@ -1392,9 +1428,7 @@ App.LivePatches = (function () {
       }));
       // A soil's row in Flow conditions: the water it takes, as in the viewport.
       return openAt(withSoilWaterRows(kept, key), x, y, function (item) {
-        if (item && item.action === 'soilWater') {
-          return App.BoundaryConditions.setSoilWater(item.soilKey, item.soilWater);
-        }
+        if (runWaterItem(item)) return null;
         if (onPick) return onPick(item);
         return App.runAction(item);
       });
@@ -1600,6 +1634,14 @@ App.LivePatches = (function () {
     })[0] || {}).flyout || [];
     sheetPile.forEach(function (item) {
       item.disabled = item.beamKind === 'beam' ? !is2d : !!is2d;
+    });
+
+    // An outline is drawn in the section; a 3D body has no plane to draw it on, so
+    // there it is typed. Greyed rather than dropped: the flyout is mounted once.
+    (((App.RAILS || {}).soil || []).filter(function (tool) {
+      return tool && tool.action === 'createSoilVolume';
+    })[0] || { flyout: [] }).flyout.forEach(function (item) {
+      item.disabled = TWO_D_ONLY.indexOf(item.action) >= 0 ? !is2d : false;
     });
 
     // Neither structure tool is gated by dimension any more: each dimension has its
@@ -2296,10 +2338,12 @@ App.LivePatches = (function () {
       App.Menu.openAt = function (items, x, y, onPick) {
         App.Menu.openAt = openAt;
         openAt(gateViewportItems(withPictureRows(withSoilWaterRows(
-          withStageRows(withLabelRows(items), key), key))), x, y, function (item) {
-          if (item && item.action === 'soilWater') {
-            return App.BoundaryConditions.setSoilWater(item.soilKey, item.soilWater);
+          withStageRows(withIntersectRows(withLabelRows(items), key), key), key))),
+               x, y, function (item) {
+          if (item && item.action === 'intersectSurface') {
+            return intersectSurfaces(item.surfaceKey, item.otherKey);
           }
+          if (runWaterItem(item)) return null;
           if (item && item.action === 'stageActivate') {
             return switchPartInStage(item.stageKey, true);
           }
@@ -2374,6 +2418,9 @@ App.LivePatches = (function () {
      same thing -- so the reply replaces the list rather than the request confirming
      it. On a refusal the project is reloaded, which is what puts the panel back in
      step after an edit that could not be kept. */
+  /* For the water edits a stage makes (js/boundary-conditions.js). */
+  App.saveStages = function (list, note) { return saveStages(list, note); };
+
   function saveStages(list, note) {
     return App.Api.patch('/api/project/stages', { stages: list })
       .then(function (response) {
@@ -2520,28 +2567,122 @@ App.LivePatches = (function () {
      state the part does not have in the selected stage is offered, the other greyed,
      so the menu also says which one it is in. */
   /* A soil right-clicked in Flow conditions: the water it takes, a submenu of the
-     phreatic line, each head line and interpolated, the one it takes now ticked -- the
-     same choice as its row of Soil water in the Boundary conditions window
-     (`App.BoundaryConditions.soilWaterMenu`). */
+     phreatic line, each head line, interpolated and dry, the one it takes now ticked --
+     the same choice as its row of Soil water in the Boundary conditions window
+     (`App.BoundaryConditions.soilWaterMenu`) -- and a uniform pressure of its own. In
+     Staged construction the same, from the selected stage on (`Stage.soil_water`).
+
+     A water line right-clicked: in Flow conditions, Make phreatic line (the model as
+     built's, `kratos-cli boundary phreatic`); in Staged construction, the phreatic line
+     from the selected stage (`Stage.phreatic_line`). And a flow condition with values a
+     stage may change: its values in the selected stage (`Stage.condition_values`). */
+  function waterMode() {
+    var mode = App.state && App.state.mode;
+    if (!App.PROJECT || App.PROJECT.deck || !App.BoundaryConditions) return null;
+    if (mode === 'flow') return 'flow';
+    if (mode === 'staged' && selectedStageId()) return 'staged';
+    return null;
+  }
+
   function soilWaterKey(key) {
     var BC = App.BoundaryConditions;
-    if (!key || !App.PROJECT || App.PROJECT.deck || !BC || !BC.soilWaterMenu) return null;
-    if (!App.state || App.state.mode !== 'flow') return null;
+    if (!key || !waterMode() || !BC.soilWaterMenu) return null;
     return BC.soilPartKeys(App.PROJECT).indexOf(key) >= 0 ? key : null;
   }
 
   function withSoilWaterRows(items, key) {
-    var soil = soilWaterKey(key);
-    if (!soil) return items;
+    var mode = waterMode();
     var BC = App.BoundaryConditions;
-    var choices = BC.soilWaterMenu(App.PROJECT, soil);
-    var now = choices.filter(function (choice) { return choice.checked; })[0];
-    var rows = [
-      { label: 'Water: ' + (now ? now.label : 'phreatic line'), sub: choices },
-      '-'
-    ];
+    var rows = [];
+    var soil = soilWaterKey(key);
+    var stage = mode === 'staged' ? selectedStageId() : null;
+    var stageName = stage ? (stageById(stage) || {}).name || stage : '';
+    if (soil) {
+      var choices = BC.soilWaterMenu(App.PROJECT, soil, stage);
+      var now = choices.filter(function (choice) { return choice && choice.checked; })[0];
+      rows.push({ label: (stage ? 'Water from ' + stageName + ': ' : 'Water: ')
+                    + (now ? now.label : 'phreatic line'), sub: choices }, '-');
+    }
+    var record = mode && key ? BC.find(key, App.PROJECT) : null;
+    if (record && BC.waterLines([record]).length) {
+      if (mode === 'flow') {
+        var phreatic = record.fluid_pressure_type === 'Phreatic_Multi_Line';
+        rows.push({ label: phreatic ? 'The phreatic line' : 'Make phreatic line',
+                    action: 'makePhreatic', conditionKey: record.id, disabled: phreatic,
+                    checked: phreatic });
+      } else {
+        var water = App.Stages.waterIn(App.PROJECT, stage);
+        var already = !!water.phreatic && water.phreatic.id === record.id;
+        rows.push({ label: 'Phreatic line from ' + stageName, action: 'stagePhreatic',
+                    conditionKey: record.id, stageId: stage, checked: already,
+                    disabled: already });
+      }
+    }
+    if (record && mode === 'staged' && BC.STAGE_VALUES[record.kind]) {
+      rows.push({ label: 'Values in ' + stageName + '…', action: 'stageValues',
+                  conditionKey: record.id, stageId: stage });
+    }
+    if (rows.length && rows[rows.length - 1] !== '-') rows.push('-');
+    if (!rows.length) return items;
     var at = items.length && items[0] && items[0].title ? 1 : 0;
     return items.slice(0, at).concat(rows, items.slice(at));
+  }
+
+  /* The water rows' edits; false for an item that is none of them. */
+  function runWaterItem(item) {
+    var BC = App.BoundaryConditions;
+    if (!item || !BC) return false;
+    if (item.action === 'soilWater') {
+      BC.setSoilWater(item.soilKey, item.soilWater);
+    } else if (item.action === 'stageSoilWater') {
+      BC.setStageSoilWater(item.stageId, item.soilKey, item.soilWater);
+    } else if (item.action === 'soilPressure') {
+      BC.openSoilPressure(item.soilKey);
+    } else if (item.action === 'makePhreatic') {
+      BC.makePhreatic(item.conditionKey);
+    } else if (item.action === 'stagePhreatic') {
+      BC.setStagePhreatic(item.stageId, item.conditionKey);
+    } else if (item.action === 'stageValues') {
+      BC.openRecord(BC.find(item.conditionKey), 'flow', item.stageId);
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  /* Right-click on a drawn soil surface: Intersect with > each other soil surface it
+     overlaps. The two become the part of each outside the other and the overlap, which
+     takes the material of the one clicked (POST /api/geometry/intersect). A surface
+     nothing overlaps says so rather than leaving the row out, so the action is found. */
+  function withIntersectRows(items, key) {
+    var D = App.SoilVolumeDialog;
+    if (!key || !App.PROJECT || App.PROJECT.deck || !D || !D.overlappingSurfaces) return items;
+    if (App.state && App.state.mode === 'results') return items;
+    var others = D.overlappingSurfaces(App.PROJECT, key);
+    if (!others) return items;
+    var own = String(key).split('__')[0];
+    var row = others.length
+      ? { label: 'Intersect with', sub: others.map(function (other) {
+          return { label: other.label, action: 'intersectSurface', surfaceKey: own,
+                   otherKey: other.key };
+        }) }
+      : { label: 'Intersect with (no overlapping surface)', disabled: true };
+    var at = items.length && items[0] && items[0].title ? 1 : 0;
+    return items.slice(0, at).concat([row, '-'], items.slice(at));
+  }
+
+  function intersectSurfaces(key, other) {
+    var named = '"' + partLabel(key) + '" with "' + partLabel(other) + '"';
+    App.Command.note('Intersecting ' + named + '…');
+    return App.Api.post('/api/geometry/intersect', { key: key, other: other })
+      .then(function () { return App.Model.load(); })
+      .then(function () { return App.Viewport.refresh(); })
+      .then(function () {
+        if (App.Explorer && App.state) App.Explorer.mountTree(App.state.mode);
+        App.Command.ok('Intersected ' + named + ': the overlap is a soil surface of its '
+                       + 'own, of the material of "' + partLabel(key) + '".');
+      })
+      .catch(function (error) { App.Command.err('Intersect failed: ' + error.message); });
   }
 
   function withStageRows(items, key) {
@@ -2875,7 +3016,7 @@ App.LivePatches = (function () {
         ['Loading type', 'static', stage.loading || 'Staged construction'],
         ['Water conditions', 'static', App.BoundaryConditions
           ? App.BoundaryConditions.waterIn(App.PROJECT, stage.id) : '']
-      ], timing, [
+      ], phreaticRow(stage), timing, [
         ['Stage duration', 'number', 'duration', { exclusiveMin: 0 }, second],
         ['Time step', 'number', 'time_step', { exclusiveMin: 0 }, second]
       ]),
@@ -2900,6 +3041,25 @@ App.LivePatches = (function () {
     return groups;
   }
 
+  /* The stage's phreatic line, as a choice: as the stage before (what that is in
+     brackets), or each water line. None when the model has no water line. Set by
+     `App.BoundaryConditions.setStagePhreatic`, which also switches the line on there
+     and keeps the stages after as they were. */
+  function phreaticRow(stage) {
+    var BC = App.BoundaryConditions;
+    var lines = BC ? BC.waterLines((App.PROJECT && App.PROJECT.boundary_conditions) || [])
+      : [];
+    if (!lines.length) return [];
+    var before = stage.parent == null ? App.Stages.waterIn(App.PROJECT, null)
+      : App.Stages.waterIn(App.PROJECT, stage.parent);
+    var inherited = before.phreatic ? before.phreatic.name : 'none';
+    return [['Phreatic line', 'select', 'phreatic_line',
+             [['', (stage.parent == null ? 'As built' : 'As the stage before')
+                   + ' (' + inherited + ')']].concat(lines.map(function (line) {
+               return [line.id, line.name];
+             }))]];
+  }
+
   /* One row, and the edit behind it.
 
      Every committed edit PATCHes the whole stage list, because that is what the
@@ -2912,8 +3072,11 @@ App.LivePatches = (function () {
     var key = el('div.pgrid-key', { text: label });
 
     function commit(value) {
-      var list = App.Stages.edited(App.PROJECT, stage.id, spec[2], value);
-      var saved = saveStages(list);
+      // The phreatic line is a water edit: it switches the line on and keeps the stages
+      // after as they were (`App.Stages.setPhreaticLine`).
+      var saved = spec[2] === 'phreatic_line'
+        ? App.BoundaryConditions.setStagePhreatic(stage.id, value === '' ? null : value)
+        : saveStages(App.Stages.edited(App.PROJECT, stage.id, spec[2], value));
       if (after) saved.then(after);
     }
 
@@ -2955,7 +3118,7 @@ App.LivePatches = (function () {
         var value = Array.isArray(option) ? option[0] : option;
         var node = el('option', { value: value,
                                   text: Array.isArray(option) ? option[1] : option });
-        if (value === stage[spec[2]]) node.selected = true;
+        if (value === (stage[spec[2]] == null ? '' : stage[spec[2]])) node.selected = true;
         control.appendChild(node);
       });
       control.addEventListener('change', function () { commit(control.value); });
@@ -3523,7 +3686,15 @@ App.LivePatches = (function () {
         requestMesh(!item.keepSelection, 'mesh ' + size);
         return;
       }
-      if (item && item.action === 'createSoilVolume') {
+      // In 2D the soil surface is drawn first and its window opens on the corners;
+      // a 3D volume has no plane to draw on, so its window opens straight away.
+      if (item && (item.action === 'drawSoilSurface'
+                   || (item.action === 'createSoilVolume' && in2D()))) {
+        drawSoilSurface();
+        return;
+      }
+      if (item && (item.action === 'createSoilVolume'
+                   || item.action === 'createSoilBodyByCoordinates')) {
         if (App.SoilVolumeDialog) App.SoilVolumeDialog.open();
         return;
       }
@@ -3564,6 +3735,19 @@ App.LivePatches = (function () {
       }
       if (item && item.action === 'createFlowCondition') {
         if (App.BoundaryConditions) App.BoundaryConditions.openRecord(null, 'flow');
+        return;
+      }
+      if (item && item.action === 'waterProperties') {
+        if (App.MaterialSets) App.MaterialSets.openWater();
+        return;
+      }
+      var flowTools = {
+        drawWaterLine: function (BC) { BC.drawWaterLine(); },
+        createFlowBoundary: function (BC) { BC.drawFlowBoundary(); },
+        createSoilPressure: function (BC) { BC.pickSoilPressure(); }
+      };
+      if (item && flowTools[item.action]) {
+        if (App.BoundaryConditions) flowTools[item.action](App.BoundaryConditions);
         return;
       }
       var drawnConditions = {
@@ -3672,7 +3856,7 @@ App.LivePatches = (function () {
                     'Create surface': 'drawPolygon', 'Create anchor': 'createAnchor' },
       Mesh: { 'Refine mesh': 'refineMesh', 'Coarsen mesh': 'coarsenMesh',
               'Reset local refinement': 'resetMeshRefinement', 'View mesh': 'viewMesh' },
-      'Flow conditions': { 'Create water level': 'createWaterPressureLine' }
+      'Flow conditions': { 'Create water level': 'drawWaterLine' }
     };
     // Clear mesh, under Generate mesh: the two are a pair.
     var meshMenu = (App.MENUS || []).filter(function (m) { return m.label === 'Mesh'; })[0];
@@ -3697,9 +3881,7 @@ App.LivePatches = (function () {
       (menu.items || []).forEach(function (item) {
         if (item && !item.action && wanted[item.label]) item.action = wanted[item.label];
         // Named as the rail button is, since that is what it makes.
-        if (item && item.action === 'createWaterPressureLine') {
-          item.label = 'Create water pressure line';
-        }
+        if (item && item.action === 'drawWaterLine') item.label = 'Draw water line';
       });
     });
 
@@ -3761,6 +3943,9 @@ App.LivePatches = (function () {
     // The window of all conditions of a group: a table of rows.
     App.ICONS.conditionlist = '<path d="M3 4h18v16H3z"/>'
                             + '<path d="M3 9h18M3 14.5h18M8.5 4v16"/>';
+    // The water's properties: a drop beside the lines of a property sheet.
+    App.ICONS.waterproperties = '<path d="M8 3s5 5.5 5 9a5 5 0 01-10 0c0-3.5 5-9 5-9z"/>'
+                              + '<path d="M16 8h5M16 12.5h5M16 17h5"/>';
 
     // A rule with three ticks: the thing itself, not a metaphor for it.
     if (!App.ICONS.ruler) {
@@ -3941,7 +4126,12 @@ App.LivePatches = (function () {
       return tool && tool.action === 'createSoilVolume';
     })) {
       App.RAILS.soil.push('-');
-      App.RAILS.soil.push({ icon: 'cube', tip: 'Create soil volume…', action: 'createSoilVolume' });
+      App.RAILS.soil.push({ icon: 'cube', tip: 'Create soil volume…', action: 'createSoilVolume',
+        flyout: [
+          { icon: 'polygon', label: 'Draw soil surface', action: 'drawSoilSurface' },
+          { icon: 'cube', label: 'Soil volume by coordinates…',
+            action: 'createSoilBodyByCoordinates' }
+        ] });
     }
     if (App.RAILS.soil) App.RAILS.soil = orderSoilRail(App.RAILS.soil);
     var soilMenu = (App.MENUS || []).filter(function (m) { return m.label === 'Soil'; })[0];
@@ -5470,6 +5660,10 @@ App.LivePatches = (function () {
     moveBefore: moveBefore,
     STRUCTURES_RAIL_GROUPS: STRUCTURES_RAIL_GROUPS,
     nameSoilBodyActions: nameSoilBodyActions,
+    withIntersectRows: withIntersectRows, intersectSurfaces: intersectSurfaces,
+    withSoilWaterRows: withSoilWaterRows, runWaterItem: runWaterItem,
+    phreaticRow: phreaticRow,
+    drawSoilSurface: drawSoilSurface,
     deleteRequest: deleteRequest, deleteCustomPart: deleteCustomPart, onTreeContextMenu: onTreeContextMenu,
     projectProperties: projectProperties,
     objectKind: objectKind, renameObject: renameObject, deleteObject: deleteObject,
