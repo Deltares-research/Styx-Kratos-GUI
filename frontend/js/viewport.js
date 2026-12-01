@@ -76,7 +76,7 @@ App.Viewport = (function () {
   /* Pure, for the same reason computeModeGroups is: this is the map the Model
      explorer's checkboxes are wired through. */
   function computeGroupKeys(soils, customs, loads, beams, anchors, contacts,
-                            normalLoads, conditions, lines) {
+                            normalLoads, supportConditions, waterConditions, lines) {
     return {
       soil: (soils || []).slice(),
       'group:lines': (lines || []).slice(),
@@ -90,7 +90,9 @@ App.Viewport = (function () {
       // Its own row rather than a share of 'group:loads': the Model explorer lists
       // normal loads separately, and an eye has to toggle what its own row names.
       'group:normal_loads': (normalLoads || []).slice(),
-      'group:conditions': (conditions || []).slice()
+      // The Model explorer lists the supports and the water conditions apart.
+      'group:conditions_mechanical': (supportConditions || []).slice(),
+      'group:conditions_water': (waterConditions || []).slice()
     };
   }
 
@@ -1910,7 +1912,7 @@ App.Viewport = (function () {
     fadedKeys = layout.faded;
     groupKeys = computeGroupKeys(soilKeys, customKeys, loadKeys, beamKeys, anchorKeys,
                                  contactKeys, normalLoadKeys,
-                                 conditionKeys.supports.concat(conditionKeys.water), lineKeys);
+                                 conditionKeys.supports, conditionKeys.water, lineKeys);
   }
 
   /* ══════════════════════════════════════════════════════════════

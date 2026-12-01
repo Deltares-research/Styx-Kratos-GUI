@@ -68,7 +68,7 @@
       return c.kind === 'water_pressure';
     })) {
       message += ' It fixes no pressure by itself: add a water pressure condition in '
-        + 'Model conditions > Boundary conditions for pore pressures about it.';
+        + 'Model conditions > Water boundary conditions for pore pressures about it.';
     }
     return { ok: true, body: { water: next }, message: message };
   }
