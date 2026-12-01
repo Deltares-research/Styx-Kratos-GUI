@@ -24,9 +24,10 @@ To learn the GUI by building one model step by step, start with the
 | Viewport | Centre | The model. Click an object to select it. |
 | Model explorer | Right, top | A tree of all the objects in the model. A group, such as **Sheet piles**, shows when the model has one. Clear a check box to hide an object. |
 | Selection explorer | Right, bottom | The properties of the selected object. You can edit most of them here. |
-| Command panel | Bottom | The **Session** log with all messages, the **Model history** tab with the commands that you typed, and the command box |
+| Command panel | Bottom, below the viewport | The **Session** log with all messages, the **Model history** tab with the commands that you typed, and the command box |
 | Status bar | Very bottom | The mode, the server status, the cursor coordinates, the unit system, snapping and its distance (a clicked point is rounded to a multiple of it, 1 m by default) and zoom |
 
+The explorers on the right go down to the status bar, next to the command panel.
 Staged construction mode adds a **Stages explorer**, and Results mode adds a **Results
 explorer**, below the Model explorer.
 
