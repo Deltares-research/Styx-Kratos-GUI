@@ -912,9 +912,11 @@ button, and the **Stages** menu has **Stop calculation**. To stop without the qu
 
 When you stop a calculation:
 
-- your model does not change, and Styx stays in the mode you were in;
-- the run folder keeps the input files, the log and the results of the stages that finished,
-  so you can still open them in Results mode;
+- your model does not change;
+- the run folder keeps the input files, the log and the results of the stages that finished;
+- if the run wrote results, Styx opens Results mode on them (see
+  [A calculation that failed](#a-calculation-that-failed)). If it wrote none, Styx stays in
+  the mode you were in;
 - the log says *Calculation stopped after 41 s, in stage 3 of 7*, and the Stages window marks
   that stage *Stopped by the user*.
 

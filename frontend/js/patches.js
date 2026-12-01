@@ -4329,18 +4329,19 @@ App.LivePatches = (function () {
 
        And then the app goes to Results. A calculation that produced something to look
        at and left you on the stage editor is a calculation you have to go and find the
-       output of -- which is exactly what this whole milestone exists to stop. The
-       switch waits for `ready()`, because until the run has been read there are no
-       stages to show; and it is gated on there being a readable stage, so a run that
-       died before writing anything leaves you where you were, next to the error. */
+       output of. The same after a run that failed or was stopped: the stages it
+       finished, and what it wrote of the stage it ended in, are what there is to look
+       at. The switch waits for `ready()`, because until the run has been read there
+       are no stages to show; and it is gated on there being a readable stage, so a run
+       that ended before writing anything leaves you where you were, next to the
+       error. */
     if (App.Calculate && App.Calculate.run && !App.Calculate.run.__stages) {
       var frozenCalcRun = App.Calculate.run;
       App.Calculate.run = function (done) {
         return frozenCalcRun(function (result) {
           rememberRun(result);
           if (done) done(result);
-          // A run the user stopped leaves them where they were, at the model.
-          if (!result || result.stopped || !App.Results || !App.Results.ready) return;
+          if (!result || !App.Results || !App.Results.ready) return;
           App.Results.ready().then(function () {
             if (App.Results.stage()) App.setMode('results');
           });
