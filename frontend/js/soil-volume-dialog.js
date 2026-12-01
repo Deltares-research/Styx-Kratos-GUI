@@ -4,9 +4,10 @@
    `polygon_extrude` recipe core/geometry/primitives.py already runs. One form covers both
    ways of describing a body:
 
-     * an embankment or cutting — the cross-section drawn in a vertical plane
-       (x and z vary, y constant), extruded along the alignment;
-     * a fill pad or lens — the plan footprint (x and y vary, z constant),
+     * an embankment or cutting — the cross-section drawn in the x-y plane, the
+       2D section plane (x and y vary, z constant), extruded along z, the
+       out-of-plane axis. y points up, as in 2D;
+     * a fill pad or lens — the plan footprint (x and z vary, y constant),
        extruded downward or upward.
 
    Giving it a material is what makes it soil rather than display geometry: it
@@ -16,12 +17,12 @@ var App = window.App || {};
 
 App.SoilVolumeDialog = (function () {
 
-  /* An embankment, as a worked example: a trapezoid in the x-y plane extruded
-     30 m along y. Base 12 m, crest 6 m, height 3 m, 1:1 side slopes. */
+  /* An embankment, as a worked example: a trapezoid in the x-y plane (y up)
+     extruded 30 m along z. Base 12 m, crest 6 m, height 3 m, 1:1 side slopes. */
   var EXAMPLE = {
     label: 'Embankment',
-    vertices: [[0, 0, 0], [3, 0, 3], [9, 0, 3], [12, 0, 0]],
-    extrusion: [0, 30, 0]
+    vertices: [[0, 0, 0], [3, 3, 0], [9, 3, 0], [12, 0, 0]],
+    extrusion: [0, 0, 30]
   };
 
   function num(value) {
@@ -407,7 +408,7 @@ App.SoilVolumeDialog = (function () {
           + 'plane. There is no third coordinate: in plane strain the body runs the full '
           + 'thickness of the model out of plane.'
         : 'The outline of the volume, in order. All corners must lie in one plane — for an '
-          + 'embankment, draw the cross-section with x and z varying and y the same on every corner.');
+          + 'embankment, draw the cross-section with x and y varying and z the same on every corner.');
 
     /* ── Extrusion ────────────────────────────────────────────── */
     // In 2D there is nothing to ask: the outline is swept across the whole domain,
@@ -428,7 +429,7 @@ App.SoilVolumeDialog = (function () {
     if (!surface) {
       row('Extrusion', extRow,
           'How far to sweep the outline, and in which direction. It must point across the ' +
-          'outline’s plane — 30 m along y sweeps a cross-section into a 30 m long embankment.');
+          'outline’s plane — 30 m along z sweeps a cross-section into a 30 m long embankment.');
     }
 
     /* ── Live readout ─────────────────────────────────────────── */
