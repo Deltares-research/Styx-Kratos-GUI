@@ -269,7 +269,7 @@ App.MaterialSets = (function () {
       var input = el('input.cell-input', {
         value: value === null || value === undefined ? '' : number(value), 'data-water': spec[0],
         placeholder: number(App.Units.fromSI(App.SOIL_MODEL_TABLE.constants[spec[4]], spec[3]))
-          + ' (water)' });
+          + ' (default)' });
       input.addEventListener('keydown', function (e) {
         if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
       });
@@ -277,7 +277,7 @@ App.MaterialSets = (function () {
         var parsed = P.parse(input.value);
         if (parsed === undefined) {
           App.FLUID[spec[0]] = null;
-          say(spec[1] + ' of the water left blank: water\'s own.');
+          say(spec[1] + ' of the water left blank: the default.');
         } else if (typeof parsed !== 'number' || !(parsed > 0)) {
           input.value = value === null || value === undefined ? '' : number(value);
           say('The water\'s ' + spec[1].toLowerCase() + ' must be a number greater than zero.', true);

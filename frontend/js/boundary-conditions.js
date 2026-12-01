@@ -575,7 +575,8 @@ App.BoundaryConditions = (function () {
     }
     return { ok: false, body: null,
              message: 'Use `boundary list` or `boundary standard`. Add and change '
-                      + 'conditions in Model conditions > Boundary conditions.' };
+                      + 'conditions in Model conditions > Mechanical boundary conditions '
+                      + 'or Water boundary conditions.' };
   }
 
   /* ── Writing ─────────────────────────────────────────────────────────── */

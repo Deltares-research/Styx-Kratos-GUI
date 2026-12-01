@@ -374,7 +374,8 @@ App.Model = (function () {
   var previousLineKeys = [];
   var previousNormalLoadKeys = [];
   var modelConditionsNode = null;
-  var boundaryNode = null;
+  var mechanicalBoundaryNode = null;
+  var waterBoundaryNode = null;
   var previousConditionKeys = [];
 
   /* The frozen tree's "Water levels" node lists two mockup levels from js/data.js:677
@@ -490,15 +491,23 @@ App.Model = (function () {
     return interfaceNode;
   }
 
-  /* "Model conditions": the boundary conditions, one row each. Gravity is not one of
-     them: the initial stage's stress initialisation decides it (Stage explorer). The frozen
-     tree's own "Model conditions" (js/data.js) lists a demo's rows -- Domain, Water,
-     Climate -- that select nothing, and two rows of one label would be the dead-twin
-     problem `dropFrozenInterfaceRow` solves; it is dropped the same way. */
+  /* "Model conditions": the boundary conditions, one row each, in two groups: the
+     mechanical ones (supports) and the water ones (water pressure, seepage face, flux,
+     impermeable line). Gravity is not one of them: the initial stage's stress
+     initialisation decides it (Stage explorer). The frozen tree's own "Model
+     conditions" (js/data.js) lists a demo's rows -- Domain, Water, Climate -- that
+     select nothing, and two rows of one label would be the dead-twin problem
+     `dropFrozenInterfaceRow` solves; it is dropped the same way. */
   function ensureModelConditionsNode() {
-    if (!boundaryNode) {
-      boundaryNode = { label: 'Boundary conditions', icon: 'prescribed', count: 0,
-                       eye: true, obj: 'group:conditions', children: [] };
+    if (!mechanicalBoundaryNode) {
+      mechanicalBoundaryNode = { label: 'Mechanical boundary conditions', icon: 'prescribed',
+                                 count: 0, eye: true, obj: 'group:conditions_mechanical',
+                                 children: [] };
+    }
+    if (!waterBoundaryNode) {
+      waterBoundaryNode = { label: 'Water boundary conditions', icon: 'watercondition',
+                            count: 0, eye: true, obj: 'group:conditions_water',
+                            children: [] };
     }
     if (!modelConditionsNode) {
       modelConditionsNode = { label: 'Model conditions', icon: 'settings', children: [] };
@@ -2251,14 +2260,24 @@ App.Model = (function () {
     var listed = conditions.filter(function (record) {
       return !(App.BoundaryConditions && App.BoundaryConditions.heldBySection(record, App.PROJECT));
     });
-    boundaryNode.count = listed.length;
     var onGround = surfaceWaterStages();
-    boundaryNode.children = listed.map(function (record) {
+    var mechanical = listed.filter(function (record) { return record.kind === 'displacement'; });
+    var waterConditions = listed.filter(function (record) {
+      return record.kind !== 'displacement';
+    });
+    mechanicalBoundaryNode.count = mechanical.length;
+    mechanicalBoundaryNode.children = mechanical.map(function (record) {
       return conditionChild(record, onGround[record.id]);
     });
-    // No "Boundary conditions [0]" row, nor an empty "Model conditions", for a model
-    // without any.
-    conditionsNode.children = listed.length ? [boundaryNode] : [];
+    waterBoundaryNode.count = waterConditions.length;
+    waterBoundaryNode.children = waterConditions.map(function (record) {
+      return conditionChild(record, onGround[record.id]);
+    });
+    // No empty "... boundary conditions [0]" row, nor an empty "Model conditions", for
+    // a model without any.
+    conditionsNode.children = [];
+    if (mechanical.length) conditionsNode.children.push(mechanicalBoundaryNode);
+    if (waterConditions.length) conditionsNode.children.push(waterBoundaryNode);
     previousConditionKeys.forEach(function (key) { delete App.OBJECT_PROPS[key]; });
     conditions.forEach(function (record) {
       App.OBJECT_PROPS[record.id] = conditionProps(record);
