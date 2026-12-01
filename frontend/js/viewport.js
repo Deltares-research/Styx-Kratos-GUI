@@ -1387,14 +1387,16 @@ App.Viewport = (function () {
   var drawnGlyphWater = null;
 
   /* The water of the stage `mode` shows, or null for the model as built: the stage
-     chosen beside the tabs in Flow conditions and Calculation settings, the stage of
-     the result in Results. */
+     chosen beside the tabs in Structures, Flow conditions and Calculation settings, the
+     stage of the result in Results. Its conditions carry the values the stage gives
+     them: the components a support holds there, a water line's points. */
   function glyphWater(mode) {
     var S = App.Stages, project = App.PROJECT;
     if (!S || !S.waterIn || !S.chainTo || !project || !(project.stages || []).length) {
       return null;
     }
-    var stage = (mode === 'staged' || mode === 'flow') ? viewedStage(App.state && App.state.phase)
+    var stage = (mode === 'staged' || mode === 'flow' || mode === 'structures')
+      ? viewedStage(App.state && App.state.phase)
       : mode === 'results' ? (resultsStage() || {}).stage : null;
     if (stage == null || !S.chainTo(project, stage).length) return null;
     return S.waterIn(project, stage);
@@ -1550,9 +1552,52 @@ App.Viewport = (function () {
   /* The keys of the groups holding load symbols, which are picked on screen
      (`screenTargets`). */
   var loadGlyphIds = [];
+  var drawnLoadValues = null;
+
+  /* The stage whose loads `mode` shows, each with the force the stage gives it
+     (`Stage.condition_values`): the stage chosen beside the tabs in Structures and
+     Calculation settings, where a load's values in a stage are edited. Null for the
+     loads as built. */
+  function loadStage(mode) {
+    var S = App.Stages, project = App.PROJECT;
+    if (!S || !S.valuesIn || !S.chainTo || !project || !(project.stages || []).length) {
+      return null;
+    }
+    if (mode !== 'structures' && mode !== 'staged') return null;
+    var stage = viewedStage(App.state && App.state.phase);
+    return stage != null && S.chainTo(project, stage).length ? stage : null;
+  }
+
+  function loadValuesKey(mode) {
+    var stage = loadStage(mode);
+    return stage == null ? '' : JSON.stringify(App.Stages.stageValues(App.PROJECT, stage));
+  }
+
+  /* On a change of tab or stage: the load arrows redrawn when the forces they show are
+     no longer the ones on screen. */
+  function syncLoadGlyphs(mode) {
+    if (!scene || !App.PROJECT) return;
+    if (loadValuesKey(mode) === drawnLoadValues) return;
+    loadGlyphIds.forEach(function (id) {
+      var group = groups[id];
+      if (!group) return;
+      group.children.slice().forEach(function (child) {
+        if (child.name !== id + '-load-symbols') return;
+        group.remove(child);
+        disposeGroup(child);
+      });
+    });
+    addLoadGlyphs();
+  }
 
   function addLoadGlyphs() {
     loadGlyphIds = [];
+    var mode = App.state && App.state.mode;
+    var stage = loadStage(mode);
+    drawnLoadValues = loadValuesKey(mode);
+    function inStage(load) {
+      return stage == null ? load : App.Stages.valuesIn(App.PROJECT, stage, load);
+    }
     function groupFor(id) {
       var group = groups[id];
       if (!group) {
@@ -1565,14 +1610,14 @@ App.Viewport = (function () {
     }
     ((App.PROJECT && App.PROJECT.loads) || []).forEach(function (load) {
       if (App.Loads && !App.Loads.compatible(load, App.PROJECT)) return;
-      groupFor(load.id).add(loadGlyphGroup(load, App.PROJECT));
+      groupFor(load.id).add(loadGlyphGroup(inStage(load), App.PROJECT));
     });
     // Plane strain only, like the record itself: in 3D there is no line on screen for
     // an arrow to stand on.
     if (!App.PROJECT || App.PROJECT.dimension !== 2) return;
     (App.PROJECT.normal_loads || []).forEach(function (load) {
       if (load.active === false) return;
-      groupFor(load.id).add(normalLoadGlyphGroup(load, App.PROJECT));
+      groupFor(load.id).add(normalLoadGlyphGroup(inStage(load), App.PROJECT));
     });
   }
 
@@ -2959,8 +3004,10 @@ App.Viewport = (function () {
   function setMode(mode) {
     var wanted = modeKeys(mode);
     // Before anything sets the glyphs' visibility, fade or highlight: a stage with a
-    // phreatic line of its own has them drawn anew.
+    // phreatic line of its own has them drawn anew, and one that gives a load a force
+    // of its own has its arrows.
     syncConditionGlyphs(mode);
+    syncLoadGlyphs(mode);
     var hidden = stageHidden();
     var ghosts = stageGhosts();
     revealed = [];
@@ -3011,7 +3058,8 @@ App.Viewport = (function () {
   /* ── The water of each soil, in Flow conditions ─────────────────────────
      Each soil is filled with a tint of the water line it takes
      (`App.BoundaryConditions.soilWaterColors`): the phreatic line's blue, a head line's
-     own colour, the interpolated amber. Only in that tab; every other tab, and a
+     own colour, the interpolated amber. Only in that tab; every other tab (Calculation
+     settings included), and a
      project with no water line, keeps the soils in their own colours. The legend over
      the viewport says which colour is which. */
   function soilWaterKeys() {
@@ -3023,11 +3071,11 @@ App.Viewport = (function () {
   function applySoilWaterColors(mode) {
     var BC = App.BoundaryConditions;
     var keys = soilWaterKeys();
-    // Flow conditions and Calculation settings show the water of the stage chosen beside
-    // the tabs, which a stage may change (`Stage.soil_water`, `Stage.phreatic_line`).
-    var stage = (mode === 'staged' || mode === 'flow')
-      ? viewedStage(App.state && App.state.phase) : null;
-    var colors = (mode === 'flow' || (mode === 'staged' && stage != null))
+    // Flow conditions shows the water of the stage chosen beside the tabs, which a stage
+    // may change (`Stage.soil_water`, `Stage.phreatic_line`). Calculation settings keeps
+    // the soils in their material colours, as Structures does.
+    var stage = mode === 'flow' ? viewedStage(App.state && App.state.phase) : null;
+    var colors = mode === 'flow'
       && App.PROJECT && !App.PROJECT.deck && BC
       && BC.soilWaterColors ? BC.soilWaterColors(App.PROJECT, keys, stage) : null;
     keys.forEach(function (key) {

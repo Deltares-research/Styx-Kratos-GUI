@@ -872,4 +872,49 @@
          ['OK', 'OK', 'OK', 'Stopped by the user', 'Not calculated']);
     T.eq(rows[3].state, 'stopped');
   });
+
+  /* ── The values a stage gives a load or a condition ──────────────────── */
+
+  test('a load, a support and a water pressure each take values in a stage', function () {
+    var S = App.Stages;
+    var p = project();
+    T.eq(S.valuedRecord(p, 'load').kind, 'surface');
+    T.eq(S.valuedRecord(p, 'roller_left').kind, 'displacement');
+    T.eq(S.valuedRecord(p, 'clay').kind, 'water_pressure');
+    T.eq(S.valuedRecord(p, 'pile'), null, 'a structure has no values a stage gives');
+    T.eq(S.STAGE_VALUES.line, ['components']);
+    T.eq(S.STAGE_VALUES.displacement, ['fixed']);
+    T.eq(S.STAGE_VALUES.normal, ['pressure', 'reference_coordinate']);
+    T.eq(S.STAGE_VALUES.seepage, undefined, 'a seepage face is switched, not valued');
+  });
+
+  test('a load has the force of its stage, and of the stages before it', function () {
+    var S = App.Stages;
+    var p = project();
+    var load = S.valuedRecord(p, 'load');
+    // `prop` gives it a force of its own, which `dig_2` and `settle` carry on.
+    T.eq(S.valuesIn(p, 'dig_1', load).components, [0, -20000, 0]);
+    T.eq(S.valuesIn(p, 'prop', load).components, [0, -30000, 0]);
+    T.eq(S.valuesIn(p, 'settle', load).components, [0, -30000, 0]);
+    T.eq(S.valuesIn(p, null, load), load, 'the model as built has its own');
+    T.eq([S.hasValuesIn(p, 'dig_1', load), S.hasValuesIn(p, 'prop', load),
+          S.hasValuesIn(p, 'settle', load)], [false, true, true]);
+  });
+
+  test('a stage keeps only the values that differ from the stage before', function () {
+    var S = App.Stages;
+    var p = project();
+    var load = S.valuedRecord(p, 'load');
+    var list = S.editedValues(p, 'dig_2', load, { components: [0, -40000, 0] });
+    var dig2 = list.filter(function (stage) { return stage.id === 'dig_2'; })[0];
+    T.eq(dig2.condition_values.load, { components: [0, -40000, 0] });
+    list = S.editedValues(p, 'dig_2', load, { components: [0, -30000, 0] });
+    dig2 = list.filter(function (stage) { return stage.id === 'dig_2'; })[0];
+    T.eq(dig2.condition_values.load, undefined, 'the force of prop is no force of its own');
+    // A field a stage does not change is not given, whatever is sent.
+    list = S.editedValues(p, 'dig_1', S.valuedRecord(p, 'roller_left'),
+                          { fixed: [true, true, false], name: 'Renamed' });
+    var dig1 = list.filter(function (stage) { return stage.id === 'dig_1'; })[0];
+    T.eq(dig1.condition_values.roller_left, { fixed: [true, true, false] });
+  });
 })();

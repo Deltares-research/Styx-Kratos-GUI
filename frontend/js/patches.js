@@ -1263,14 +1263,18 @@ App.LivePatches = (function () {
       { label: 'Rename…', action: 'renameObject' },
       { label: 'Delete', icon: 'delete', action: 'deleteObject', disabled: kind === 'body' }
     ];
+    // A load's or a condition's values in the stage the tab shows.
+    var values = stageValueRow(key);
     App.Menu.openAt([
       { label: 'Zoom to object', icon: 'zoomfit', action: 'zoomFit' },
       { label: App.Viewport.isVisible(key) ? 'Hide' : 'Show', icon: 'eye' },
       '-'
     ].concat(edits, [
-      '-',
+      '-'
+    ], values ? [values] : [], [
       { label: 'Properties…', icon: 'settings' }
     ]), event.clientX, event.clientY, function (it) {
+      if (it.action === 'stageValues') return openStageValues(it.conditionKey, it.stageId);
       if (it.action === 'deleteObject') return deleteObject(kind, key);
       if (it.action === 'renameObject') return renameObject(kind, key);
       if (it.action === 'deleteOwner') return deleteBodyOwner(key);
@@ -2680,8 +2684,8 @@ App.LivePatches = (function () {
 
      A water line right-clicked: in Flow conditions, Make phreatic line (the model as
      built's, `kratos-cli boundary phreatic`); in Calculation settings, the phreatic line
-     from the selected stage (`Stage.phreatic_line`). And a flow condition with values a
-     stage may change: its values in the selected stage (`Stage.condition_values`). */
+     from the selected stage (`Stage.phreatic_line`). And a condition or a load with
+     values a stage may change: its values in the selected stage (`stageValueRow`). */
   function waterMode() {
     var mode = App.state && App.state.mode;
     if (!App.PROJECT || App.PROJECT.deck || !App.BoundaryConditions) return null;
@@ -2724,14 +2728,56 @@ App.LivePatches = (function () {
                     disabled: already });
       }
     }
-    if (record && mode === 'staged' && BC.STAGE_VALUES[record.kind]) {
-      rows.push({ label: 'Values in ' + stageName + '…', action: 'stageValues',
-                  conditionKey: record.id, stageId: stage });
-    }
+    var values = stageValueRow(key);
+    if (values) rows.push(values);
     if (rows.length && rows[rows.length - 1] !== '-') rows.push('-');
     if (!rows.length) return items;
     var at = items.length && items[0] && items[0].title ? 1 : 0;
     return items.slice(0, at).concat(rows, items.slice(at));
+  }
+
+  /* The kinds whose values each tab edits in a stage: a support and the loads in
+     Structures, the water pressures and fluxes in Flow conditions, and all of them in
+     Calculation settings, where the stage is set up. */
+  var STAGE_VALUE_TABS = {
+    structures: ['displacement', 'point', 'line', 'surface', 'normal'],
+    flow: ['water_pressure', 'flux']
+  };
+
+  /* "Values in <stage>…" for a boundary condition or a load right-clicked in a tab that
+     shows the stage chosen beside the tabs: the window on its values in that stage
+     (`Stage.condition_values`), which hold from it on. Null for a record a stage gives
+     no values (a seepage face, an impermeable line), a tab that does not edit its kind,
+     and a project with no stages. Ticked when the stage, or one before it, gives it
+     values of its own. */
+  function stageValueRow(key) {
+    var project = App.PROJECT;
+    var mode = App.state && App.state.mode;
+    var S = App.Stages;
+    if (!key || !project || project.deck || !S || !S.valuedRecord) return null;
+    if (mode !== 'staged' && !STAGE_VALUE_TABS[mode]) return null;
+    var stage = selectedStageId();
+    var record = stage ? S.valuedRecord(project, key) : null;
+    if (!record || !(S.STAGE_VALUES || {})[record.kind]) return null;
+    if (mode !== 'staged' && STAGE_VALUE_TABS[mode].indexOf(record.kind) < 0) return null;
+    return { label: 'Values in ' + ((stageById(stage) || {}).name || stage) + '…',
+             action: 'stageValues', conditionKey: record.id, stageId: stage,
+             checked: S.hasValuesIn(project, stage, record) };
+  }
+
+  /* The window on the values of the condition or load `key` in stage `stageId`: the
+     load windows for a load, the boundary condition's for a condition. */
+  function openStageValues(key, stageId) {
+    var record = App.Stages.valuedRecord(App.PROJECT, key);
+    if (!record) return;
+    if (record.kind === 'normal') {
+      if (App.NormalLoads) App.NormalLoads.editInStage(key, stageId);
+    } else if (['point', 'line', 'surface'].indexOf(record.kind) >= 0) {
+      if (App.Loads) App.Loads.editInStage(key, stageId);
+    } else if (App.BoundaryConditions) {
+      App.BoundaryConditions.openRecord(record, App.BoundaryConditions.groupOf(record.kind),
+                                        stageId);
+    }
   }
 
   /* The water rows' edits; false for an item that is none of them. */
@@ -2749,7 +2795,7 @@ App.LivePatches = (function () {
     } else if (item.action === 'stagePhreatic') {
       BC.setStagePhreatic(item.stageId, item.conditionKey);
     } else if (item.action === 'stageValues') {
-      BC.openRecord(BC.find(item.conditionKey), 'flow', item.stageId);
+      openStageValues(item.conditionKey, item.stageId);
     } else {
       return false;
     }
@@ -6008,6 +6054,7 @@ App.LivePatches = (function () {
     nameSoilBodyActions: nameSoilBodyActions,
     withIntersectRows: withIntersectRows, intersectSurfaces: intersectSurfaces,
     withSoilWaterRows: withSoilWaterRows, runWaterItem: runWaterItem,
+    stageValueRow: stageValueRow, openStageValues: openStageValues,
     phreaticRow: phreaticRow,
     drawSoilSurface: drawSoilSurface,
     deleteRequest: deleteRequest, deleteCustomPart: deleteCustomPart, onTreeContextMenu: onTreeContextMenu,

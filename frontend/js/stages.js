@@ -746,6 +746,30 @@ App.Stages = (function () {
       && LINE_TYPES.indexOf(record.fluid_pressure_type) >= 0;
   }
 
+  /* `schemas.STAGE_VALUES`: the fields of a boundary condition or a load a stage may
+     give a value of its own, by kind -- its numbers, never what it is or where it acts. */
+  var STAGE_VALUES = {
+    water_pressure: ['value', 'reference_coordinate', 'x_coordinates', 'y_coordinates',
+                     'z_coordinates', 'pressure_tension_cut_off'],
+    flux: ['value'],
+    displacement: ['fixed'],
+    point: ['components'],
+    line: ['components'],
+    surface: ['components'],
+    normal: ['pressure', 'reference_coordinate']
+  };
+
+  /* `Project.valued_records`: the boundary condition, load or normal load `id`, or null. */
+  function valuedRecord(project, id) {
+    var lists = [(project && project.boundary_conditions) || [],
+                 (project && project.loads) || [], (project && project.normal_loads) || []];
+    for (var i = 0; i < lists.length; i += 1) {
+      var found = lists[i].filter(function (record) { return record.id === id; })[0];
+      if (found) return found;
+    }
+    return null;
+  }
+
   /* `stages.stage_values`: each condition's values in stage `id` (null: the model as
      built) that are not its own, the later stages' over the earlier, field by field. */
   function stageValues(project, id) {
@@ -884,13 +908,12 @@ App.Stages = (function () {
     });
   }
 
-  /* `stages.set_values`: the condition `condition` with the values `fields` from stage
-     `id`, over the ones it gives already; null, the stage before's values again. */
+  /* `stages.set_values`: the condition or load `condition` with the values `fields`
+     from stage `id`, over the ones it gives already; null, the stage before's values
+     again. */
   function setValues(project, id, condition, fields) {
     var list = copy(stagesOf(project));
-    var record = ((project && project.boundary_conditions) || []).filter(function (c) {
-      return c.id === condition;
-    })[0] || {};
+    var record = valuedRecord(project, condition) || {};
     var mine = (index(project)[id] || {}).condition_values || {};
     var touched = fields != null ? Object.keys(fields) : Object.keys(mine[condition] || {});
     list.forEach(function (stage) {
@@ -913,6 +936,45 @@ App.Stages = (function () {
       values[condition] = Object.assign({}, was, values[condition] || {});
       stage.condition_values = values;
     });
+  }
+
+  /* The stages once stage `stageId` gives `record` -- a boundary condition or a load --
+     the values in `fields`, only those a stage may change (`STAGE_VALUES`), over what the
+     stage before gives it: replacing what the stage gave it before. A field the same as
+     the stage before's is not the stage's own, so a stage left with none says nothing of
+     the record. What every window that edits a record in a stage saves. */
+  function editedValues(project, stageId, record, fields) {
+    var parent = chainTo(project, stageId).slice(-2, -1)[0] || null;
+    var inherited = Object.assign({}, record,
+                                  parent ? stageValues(project, parent.id)[record.id] || {}
+                                         : {});
+    var changed = {};
+    (STAGE_VALUES[record.kind] || []).forEach(function (field) {
+      if (fields[field] === undefined) return;
+      if (JSON.stringify(fields[field]) !== JSON.stringify(inherited[field] === undefined
+                                                            ? null : inherited[field])) {
+        changed[field] = fields[field];
+      }
+    });
+    var cleared = Object.assign({}, project, { stages: setValues(project, stageId, record.id,
+                                                                 null) });
+    return Object.keys(changed).length
+      ? setValues(cleared, stageId, record.id, changed) : cleared.stages;
+  }
+
+  /* `record` -- a boundary condition or a load -- as it is in stage `stageId`: with the
+     values that stage and the ones before it give it. Itself for null, or a record no
+     stage gives a value. */
+  function valuesIn(project, stageId, record) {
+    if (!record || stageId == null || !index(project)[stageId]) return record;
+    var given = stageValues(project, stageId)[record.id];
+    return given ? Object.assign({}, record, given) : record;
+  }
+
+  /* Whether stage `stageId` gives `record` a value of its own, or one the stages before
+     it gave: what its row in the menus marks. */
+  function hasValuesIn(project, stageId, record) {
+    return !!record && stageId != null && !!stageValues(project, stageId)[record.id];
   }
 
   /* 'on', 'off' or -- for a group row whose parts differ -- 'mixed', in stage `id`. */
@@ -1054,6 +1116,8 @@ App.Stages = (function () {
     waterIn: waterIn, waterView: waterView, stageValues: stageValues,
     setPhreaticLine: setPhreaticLine,
     setSoilWater: setSoilWater, setValues: setValues,
+    STAGE_VALUES: STAGE_VALUES, valuedRecord: valuedRecord, editedValues: editedValues,
+    valuesIn: valuesIn, hasValuesIn: hasValuesIn,
     resolveSolver: resolveSolver, solverRows: solverRows, solverSetting: solverSetting,
     solverLabel: solverLabel, iterates: iterates, editedSolver: editedSolver
   };

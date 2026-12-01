@@ -633,6 +633,40 @@
     });
   });
 
+  test('a load or a support right-clicked in Structures has its values in the stage',
+       function () {
+    var p = waterProject();
+    p.loads = [{ id: 'surcharge', name: 'Surcharge', kind: 'line', x0: 1, x1: 2, y: 0,
+                 components: [0, -10], active: true }];
+    p.boundary_conditions.push({ id: 'roller', name: 'Roller', kind: 'displacement',
+                                 on: 'face', face: 'left', fixed: [true, false, false],
+                                 active: true });
+    p.stages[1].condition_values = { surcharge: { components: [0, -20] } };
+    withWater(p, { mode: 'structures', phase: 's2' }, function (calls) {
+      var P = App.LivePatches;
+      var row = P.stageValueRow('surcharge');
+      T.eq([row.label, row.action, row.stageId, row.checked],
+           ['Values in Second…', 'stageValues', 's2', true]);
+      T.eq(P.stageValueRow('roller').checked, false);
+      T.eq(P.stageValueRow('clay'), null, "a water pressure is Flow conditions'");
+      T.eq(P.withSoilWaterRows([], 'surcharge')[0].action, 'stageValues');
+      P.runWaterItem(P.stageValueRow('roller'));
+      T.eq(calls[0][0], 'openRecord');
+      T.eq([calls[0][2], calls[0][3]], ['mechanical', 's2']);
+    });
+    withWater(p, { mode: 'flow', phase: 's2' }, function () {
+      T.eq(App.LivePatches.stageValueRow('surcharge'), null, "a load is Structures'");
+      T.eq(App.LivePatches.stageValueRow('clay').action, 'stageValues');
+    });
+    withWater(p, { mode: 'staged', phase: 's2' }, function () {
+      T.ok(App.LivePatches.stageValueRow('surcharge'), 'all of them in Calculation settings');
+    });
+    var unstaged = Object.assign({}, p, { stages: [] });
+    withWater(unstaged, { mode: 'structures' }, function () {
+      T.eq(App.LivePatches.stageValueRow('surcharge'), null, 'no stage, no values');
+    });
+  });
+
   test('the stage panel offers the phreatic line, as the stage before or each line',
        function () {
     withWater(waterProject(), { mode: 'staged', phase: 's2' }, function () {

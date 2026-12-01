@@ -281,7 +281,8 @@ class Stage:
 
     `conditions` is the boundary conditions on in this stage -- water pressures and
     supports -- by id: a condition a stage switched off is not written in it. `None`
-    writes every one, as an unstaged deck does.
+    writes every one, as an unstaged deck does. A condition or a load a stage gives a
+    value of its own is here under the key of that value (`<id>#<n>`) instead.
 
     `convergence_criterion`, `max_iterations`, `tolerated_error` and
     `absolute_tolerance` are `None` for "whatever `SOLVER` says",
@@ -412,10 +413,13 @@ def stage_name(index: int, label: str) -> str:
 
 def project_parameters(
     constraints: Sequence[tuple[str, list[bool]] | tuple[str, list[bool], str]],
-    loads: list[tuple[str, str, list[bool], list[float]]],
+    loads: Sequence[tuple[str, str, list[bool], list[float]]
+                    | tuple[str, str, list[bool], list[float], str]],
     stages: list[Stage],
     normal_loads: Sequence[tuple[str, str, float, float, float]
-                           | tuple[str, str, float, float, float, PhreaticLine]] = (),
+                           | tuple[str, str, float, float, float, PhreaticLine | None]
+                           | tuple[str, str, float, float, float, PhreaticLine | None,
+                                   str]] = (),
     *,
     water_pressures: Sequence[WaterPressure] = (),
     fluxes: Sequence[Flux] = (),
@@ -429,14 +433,19 @@ def project_parameters(
     """`constraints` is (sub-model part name, DISPLACEMENT is_fixed per axis), with
     optionally the id of the support it comes from, which a stage switches
     (`Stage.conditions`); an empty or missing id is in every stage its part is.
-    `loads` is (sub-model part name, Kratos variable, active per axis, value).
+    `loads` is (sub-model part name, Kratos variable, active per axis, value), with
+    optionally the key a stage switches it by (`Stage.conditions`): a load a stage gives
+    a force of its own is one entry per force, each written in the stages that have its
+    key on. An empty or missing key is in every stage its part is.
     `stages` is the deck's stages in execution order -- see `Stage`, and `core.kratos.writer`
     for where they come from. There is always at least one.
     `normal_loads` is (sub-model part name, fluid_pressure_type, pressure, water level,
     water specific weight) -- one per active `NormalLoad`; the last three are read only
     for the mode `fluid_pressure_type` names (see `_normal_load`). A `"Phreatic_Line"`
     entry carries its line's two points as a sixth item: the water on the ground that
-    the writer adds itself (`core.kratos.writer._water_surface_loads`). Written in the
+    the writer adds itself (`core.kratos.writer._water_surface_loads`). A seventh, after a
+    sixth of None for a load drawn by the user, is the key a stage switches it by, as a
+    load's. Written in the
     order given, which matters there: a later process on a node sets its value again.
     `water_pressures` is the water pressure conditions, in the order they are written:
     start values first, so that where a fixed value acts on the same node it is the one
@@ -464,13 +473,13 @@ def project_parameters(
         loads_processes = [_gravity(gravity_acceleration)] if gravity else []
         # In the project's units, which are the deck's: written as they stand.
         loads_processes += [_load(name, variable, active, list(value))
-                            for name, variable, active, value in loads if keep(name)]
-        loads_processes += [
-            _normal_load(name, fluid_pressure_type, pressure, water_y, specific_weight,
-                         line[0] if line else None)
-            for name, fluid_pressure_type, pressure, water_y, specific_weight, *line
-            in normal_loads if keep(name)
-        ]
+                            for name, variable, active, value, *of in loads
+                            if keep(name) and _switched_on(stage, of)]
+        for name, fluid_pressure_type, pressure, water_y, specific_weight, *rest                 in normal_loads:
+            line, key = _line_and_key(rest)
+            if keep(name) and _switched_on(stage, [key]):
+                loads_processes.append(_normal_load(name, fluid_pressure_type, pressure,
+                                                    water_y, specific_weight, line))
         loads_processes += [_seepage(name) for name in stage.seepage]
         loads_processes += [_normal_flux(flux.part, flux.inflow) for flux in fluxes
                             if keep(flux.part) and _switched_on(stage, [flux.condition])]
@@ -533,9 +542,19 @@ def project_parameters(
     }, indent=4)
 
 
+def _line_and_key(rest: Sequence[PhreaticLine | str | None]
+                  ) -> tuple[PhreaticLine | None, str]:
+    """The optional items of a `normal_loads` entry after its fifth: the line of the
+    writer's own water on the ground, and the key a stage switches a user's load by."""
+    line = rest[0] if rest and isinstance(rest[0], tuple) else None
+    key = rest[1] if len(rest) > 1 and isinstance(rest[1], str) else ""
+    return line, key
+
+
 def _switched_on(stage: Stage, of: list[str]) -> bool:
-    """Whether the support a constraint comes from (`of`, its id or nothing) is on in
-    `stage`. A constraint no support owns -- an anchor's pinned end -- always is."""
+    """Whether the process keyed `of` (its key, or nothing) is on in `stage`: a support's
+    constraint, a flux, a load. A constraint no support owns -- an anchor's pinned end --
+    and a load the stages give one force always are."""
     condition = of[0] if of else ""
     return not condition or stage.conditions is None or condition in stage.conditions
 

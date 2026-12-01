@@ -125,9 +125,18 @@ def test_a_stage_changes_values_not_what_a_condition_is():
                condition_values={"level": {"fluid_pressure_type": "Uniform"}})
 
 
-def test_a_support_has_no_value_a_stage_can_change():
+def test_a_support_s_value_is_what_it_holds_not_where():
+    held = staged((PHREATIC,), None, condition_values={"fixed_bottom": {"fixed": [1, 1, 0]}})
+    assert stages.water_in(held, "s1").conditions["fixed_bottom"].fixed == (True, True,
+                                                                            False)
+    with pytest.raises(ValueError, match="cannot change; it can change fixed"):
+        staged((PHREATIC,), None, condition_values={"fixed_bottom": {"face": "top"}})
+
+
+def test_a_seepage_face_has_no_value_a_stage_can_change():
+    face = {"id": "exit", "name": "Exit", "kind": "seepage", "on": "face", "face": "right"}
     with pytest.raises(ValueError, match="switch it on or off instead"):
-        staged((PHREATIC,), None, condition_values={"fixed_bottom": {"fixed": [1, 1, 1]}})
+        staged((PHREATIC, face), None, condition_values={"exit": {"face": "left"}})
 
 
 def test_a_value_that_breaks_its_condition_is_refused_in_its_stage():

@@ -60,12 +60,13 @@ App.BoundaryConditions = (function () {
   var INTERPOLATE = 'interpolate';
   /* `schemas.DRY`: a soil with no water, its pressure held at zero. */
   var DRY = 'dry';
-  /* `schemas.STAGE_VALUES`: the fields a stage may give a value of its own. */
-  var STAGE_VALUES = {
-    water_pressure: ['value', 'reference_coordinate', 'x_coordinates', 'y_coordinates',
-                     'z_coordinates', 'pressure_tension_cut_off'],
-    flux: ['value']
-  };
+  /* The fields a stage may give a condition of `kind` a value of its own
+     (`App.Stages.STAGE_VALUES`, `schemas.STAGE_VALUES`); none for a kind it switches on
+     and off only. */
+  function stageFields(kind) {
+    var table = (App.Stages && App.Stages.STAGE_VALUES) || {};
+    return table[kind] || null;
+  }
   var TARGETS = [['domain', 'Whole soil'], ['face', 'Face'], ['part', 'Part'],
                  ['line', 'Line'], ['point', 'Point']];
   var AXES = ['x', 'y', 'z'];
@@ -1155,25 +1156,9 @@ App.BoundaryConditions = (function () {
   }
 
   /* What a stage gives a condition, in `fields` -- only the values a stage may change --
-     over what the stage before gives it: replacing what the stage gave it before. No
-     field that differs from the stage before's leaves the stage nothing of its own. */
+     over what the stage before gives it (`App.Stages.editedValues`). */
   function stageValueEdit(project, stageId, record, fields) {
-    var parent = (App.Stages.chainTo(project, stageId).slice(-2, -1)[0] || null);
-    var inherited = Object.assign({}, record,
-                                  parent ? App.Stages.stageValues(project, parent.id)[record.id] || {}
-                                         : {});
-    var changed = {};
-    (STAGE_VALUES[record.kind] || []).forEach(function (field) {
-      if (fields[field] === undefined) return;
-      if (JSON.stringify(fields[field]) !== JSON.stringify(inherited[field] === undefined
-                                                            ? null : inherited[field])) {
-        changed[field] = fields[field];
-      }
-    });
-    var cleared = Object.assign({}, project, {
-      stages: App.Stages.setValues(project, stageId, record.id, null) });
-    return Object.keys(changed).length
-      ? App.Stages.setValues(cleared, stageId, record.id, changed) : cleared.stages;
+    return App.Stages.editedValues(project, stageId, record, fields);
   }
 
   /* ── The face grid of the dialog: pure ───────────────────────────────── */
@@ -1794,7 +1779,8 @@ App.BoundaryConditions = (function () {
      its own group.
 
      With `stageId`, the condition's values in that stage (`Stage.condition_values`):
-     only what a stage may change (`STAGE_VALUES`) can be edited, and Save gives the
+     only what a stage may change (`stageFields`) -- a water pressure's values, a flux,
+     the components a support holds -- can be edited, and Save gives the
      stage those values over what the stage before gives it, as
      `kratos-cli stages value` does; "As the stage before" takes them back.
 
@@ -1804,7 +1790,7 @@ App.BoundaryConditions = (function () {
     if (!App.Dialogs || !App.Dialogs.open || !App.PROJECT) return null;
     var project = App.PROJECT;
     var SOIL_ROWS = ['name', 'value', 'initial', 'active', 'message'];
-    var staged = stageId != null && !!source && !!STAGE_VALUES[source.kind]
+    var staged = stageId != null && !!source && !!stageFields(source.kind)
       && !!App.Stages && !!find(source.id);
     var record = source ? copy(source) : null;
     if (staged) {
@@ -1903,7 +1889,7 @@ App.BoundaryConditions = (function () {
       made.active = c.active.checked;
       if (staged) {
         var fields = {};
-        STAGE_VALUES[source.kind].forEach(function (field) {
+        stageFields(source.kind).forEach(function (field) {
           if (made[field] !== undefined) fields[field] = made[field];
         });
         return sendStages(stageValueEdit(project, stageId, source, fields),
@@ -2182,9 +2168,11 @@ App.BoundaryConditions = (function () {
         });
         sync();
         if (staged) {
-          // A stage changes values, never what a condition is or where it acts.
+          // A stage changes values, never what a condition is or where it acts: the
+          // components a support holds are its values.
           [c.name, c.kind, c.on, c.face, c.part, c.points, c.type, c.initial, c.active]
-            .concat(c.axes).forEach(function (control) { control.disabled = true; });
+            .concat(source.kind === 'displacement' ? [] : c.axes)
+            .forEach(function (control) { control.disabled = true; });
           message.textContent = 'The values from ' + stageName(project, stageId)
             + ' on; the stages after it keep theirs.';
         }
@@ -2553,7 +2541,7 @@ App.BoundaryConditions = (function () {
     checkOnePhreatic: checkOnePhreatic, phreaticLines: phreaticLines, soilWaterChoices: soilWaterChoices,
     stagedPhreatic: stagedPhreatic, checkInitialPhreatic: checkInitialPhreatic,
     soilWaterRows: soilWaterRows, applySoilWater: applySoilWater,
-    DRY: DRY, STAGE_VALUES: STAGE_VALUES, DRY_COLOR: DRY_COLOR, UNIFORM_COLOR: UNIFORM_COLOR,
+    DRY: DRY, stageFields: stageFields, DRY_COLOR: DRY_COLOR, UNIFORM_COLOR: UNIFORM_COLOR,
     draftFlux: draftFlux, draftWaterLine: draftWaterLine, waterState: waterState,
     soilPressureOf: soilPressureOf, makePhreatic: makePhreatic,
     setStagePhreatic: setStagePhreatic, setStageSoilWater: setStageSoilWater,

@@ -68,7 +68,8 @@ STAGES = [
     {"id": "dig_1", "name": "Dig to -2.0 m", "parent": "build_wall",
      "activate": ["soil_L1__lift1"], "deactivate": ["soil_L1"], "phreatic_line": "low"},
     {"id": "prop", "name": "Strut installation", "parent": "dig_1",
-     "activate": ["tie"], "soil_water": {"soil_L2": "dry"}},
+     "activate": ["tie"], "soil_water": {"soil_L2": "dry"},
+     "condition_values": {"load": {"components": [0.0, -30000.0, 0.0]}}},
     # Re-activates a part an earlier stage switched off -- the case a "last write wins"
     # reading of the chain gets wrong.
     {"id": "dig_2", "name": "Dig to -5.0 m", "parent": "prop",
@@ -163,6 +164,11 @@ EDITS = [
     ("setSoilWater", ["prop", "soil_L2", None]),
     ("setValues", ["build_wall", "clay", {"value": -15.0}]),
     ("setValues", ["dig_2", "clay", None]),
+    # A load's force and a support's components, as a water value: the stage after is
+    # pinned to the force it had, the load's own.
+    ("setValues", ["build_wall", "load", {"components": [0.0, -5.0, 0.0]}]),
+    ("setValues", ["prop", "load", None]),
+    ("setValues", ["dig_1", "roller_left", {"fixed": [True, True, False]}]),
 ]
 """The Stages toolbar's edits, the Model explorer's checkbox and the property grid, each
 called on the project by its JavaScript name with these arguments after it. The roots

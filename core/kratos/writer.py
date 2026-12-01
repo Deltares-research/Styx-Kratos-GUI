@@ -31,6 +31,7 @@ import math
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 import gmsh
 
@@ -422,19 +423,32 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
         ties[key] = (master_name, slave_name)
 
     condition_keys = {key for key, _, rows in conditions if rows}
-    active_loads = [(names[load.id], *_load_variable(load, dim))
-                    for load in project.loads if load.id in condition_keys]
+    # Each load with the force each stage gives it (`Stage.condition_values`): one
+    # process per force it has, switched by its key, or the one process under no key --
+    # in every stage its part is in -- when every stage gives it the same.
+    states = _states(project)
+    loads_by_stage = {index: stages.loads_in(project, stage) for index, stage in states}
+    load_variants = _variants_by_stage(
+        states, [load.id for load in project.loads if load.id in condition_keys]
+        + [load.id for load in project.active_normal_loads if load.id in condition_keys],
+        lambda index, id: loads_by_stage[index].get(id), stage_keys)
+    active_loads = [(names[load.id], *_load_variable(record, dim), key)
+                    for load in project.loads if load.id in condition_keys
+                    for key, record in _keyed(load_variants[load.id])]
     # A hydrostatic load cannot exist without a water level of its own or the project's
     # (`Project` rejects it), so the level read here is only ever missing for a uniform
     # load, which ignores it.
     normal_load_processes = [
-        (names[load.id], load.fluid_pressure_type, load.pressure,
-         load.reference_coordinate if load.reference_coordinate is not None
+        (names[load.id], record.fluid_pressure_type, record.pressure,
+         record.reference_coordinate if record.reference_coordinate is not None
          else project.water.y if project.water is not None else project.domain.y_bottom,
-         project.water_specific_weight)
+         project.water_specific_weight, None, key)
         for load in project.active_normal_loads if load.id in condition_keys
+        for key, record in _keyed(load_variants[load.id])
     ] + surface_water.processes
     fluxes = _flux_processes(project, names, condition_keys, stage_keys)
+    supports_fixed = [] if flow else _displacements(project, dim, boundaries, resolved,
+                                                    stage_keys)
     warnings.extend(condition_checks.warnings(project))
     beam_properties = [(names[key], project.beam_section(_beam_of(project, key).section),
                         dim)
@@ -574,8 +588,9 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
             project, part_materials, dim, beam_properties, anchor_properties,
             panel_properties, interface_properties, k0=True)
     processes = parameters.project_parameters(
-        [] if flow else _displacements(dim, boundaries, resolved) + anchor_fixities,
-        [(name, variable, load_mask, value) for name, variable, value in active_loads],
+        [] if flow else supports_fixed + anchor_fixities,
+        [(name, variable, load_mask, value, key)
+         for name, variable, value, key in active_loads],
         kratos_stages,
         normal_load_processes,
         water_pressures=water_pressures,
@@ -770,11 +785,11 @@ def _sequenced_stages(project: Project, deck: _Deck,
                       ) -> list[parameters.Stage]:
     """One Kratos stage per Styx stage. Raises `stages.StageError` if the tree does not linearise.
 
-    `stage_keys` is, by stage index, the keys of the water pressures and fluxes on in it
-    (`_water_by_stage`, `_flux_processes`): their processes are switched by these rather
-    than by their conditions' ids, as a stage may give one a value of its own or a water
-    line another role. Every other condition a stage switches -- a support, a seepage
-    face -- goes by its id."""
+    `stage_keys` is, by stage index, the keys of the water pressures, fluxes, supports
+    and loads on in it (`_water_by_stage`, `_flux_processes`, `_displacements`,
+    `_variants_by_stage`): their processes are switched by these rather than by their
+    ids, as a stage may give one a value of its own or a water line another role. A
+    seepage face, which has no value, goes by its id."""
     stage_keys = stage_keys or {}
     steps = stages.transitions(project)
 
@@ -789,7 +804,8 @@ def _sequenced_stages(project: Project, deck: _Deck,
     # does a load.
     switched = {c.id for c in project.boundary_conditions if c.kind in STAGED_CONDITIONS}
     keyed = {c.id for c in project.boundary_conditions
-             if isinstance(c, (WaterPressureCondition, FluxCondition))}
+             if isinstance(c, (WaterPressureCondition, FluxCondition,
+                               DisplacementCondition))}
     scheduled = dict(deck.scheduled)
     # The .mdpa holds the steady water pressure elements; each flow stage switches the
     # soil to the class it needs, when that is not the one the stage before left.
@@ -2869,10 +2885,16 @@ def _condition_targets(project: Project, dim: int,
     return parts, resolved
 
 
-def _displacements(dim: int, boundaries: list[tuple[str, int, list[int]]],
-                   resolved: list[Resolved]) -> list[tuple[str, list[bool], str]]:
-    """(part name, DISPLACEMENT is_fixed per axis, condition id) for every displacement
-    condition. The id is what a stage switches the support by (`Stage.conditions`).
+def _displacements(project: Project, dim: int,
+                   boundaries: list[tuple[str, int, list[int]]],
+                   resolved: list[Resolved],
+                   stage_keys: dict[int, frozenset[str]]
+                   ) -> list[tuple[str, list[bool], str]]:
+    """(part name, DISPLACEMENT is_fixed per axis, key) for every displacement condition,
+    once for each set of components the stages hold with it (`Stage.condition_values`).
+    The key is what a stage switches the support by (`parameters.Stage.conditions`): its
+    id, or `<id>#<n>` for the components a stage gives it (`_Variants`), added to
+    `stage_keys` for each stage that has it on.
 
     The faces in the order of `BOUNDARIES` -- each one's lift segments, then what is
     left of it -- which is the order the deck has always had its supports in, then the
@@ -2885,11 +2907,52 @@ def _displacements(dim: int, boundaries: list[tuple[str, int, list[int]]],
 
     held = [(condition, targets) for condition, targets, _ in resolved
             if isinstance(condition, DisplacementCondition)]
-    out = [(name, mask(condition), condition.id) for name, _, _ in boundaries
-           for condition, targets in held if condition.on == "face" and name in targets]
-    out += [(target, mask(condition), condition.id) for condition, targets in held
-            if condition.on != "face" for target in targets if target is not None]
+    states = _states(project)
+    on = {index: stages.water_in(project, stage).conditions for index, stage in states}
+
+    def record_in(index: int | None, id: str) -> DisplacementCondition | None:
+        record = on[index].get(id)
+        return record if isinstance(record, DisplacementCondition) else None
+
+    variants = _variants_by_stage(states, [condition.id for condition, _ in held],
+                                  record_in, stage_keys)
+    out = [(name, mask(record), key) for name, _, _ in boundaries
+           for condition, targets in held if condition.on == "face" and name in targets
+           for key, record in variants[condition.id]]
+    out += [(target, mask(record), key) for condition, targets in held
+            if condition.on != "face" for key, record in variants[condition.id]
+            for target in targets if target is not None]
     return out
+
+
+def _variants_by_stage(states: list[tuple[int | None, Stage | None]], ids: list[str],
+                       record_in, stage_keys: dict[int, frozenset[str]]
+                       ) -> dict[str, list[tuple[str, Any]]]:
+    """Each of `ids` as the records it is in its stages: (key, record) once for every
+    record it is in one or more of them (`_Variants`), in the order the stages run.
+    `record_in(index, id)` is the record in the stage of that index, or None where the
+    stage does not have it; the key of each stage's record is added to `stage_keys`."""
+    variants = _Variants()
+    out: dict[str, list[tuple[str, Any]]] = {}
+    for id in ids:
+        found: dict[str, Any] = {}
+        for index, _ in states:
+            record = record_in(index, id)
+            if record is None:
+                continue
+            key = variants.key(record)
+            found.setdefault(key, record)
+            if index is not None:
+                stage_keys[index] = stage_keys.get(index, frozenset()) | {key}
+        out[id] = list(found.items())
+    return out
+
+
+def _keyed(variants: list[tuple[str, Any]]) -> list[tuple[str, Any]]:
+    """A load's variants (`_variants_by_stage`) as the deck switches them: by their keys
+    when the stages give it more than one, and under no key when they give it the one --
+    then it is on wherever its part is, as a load always was."""
+    return variants if len(variants) > 1 else [("", record) for _, record in variants]
 
 
 class _Variants:

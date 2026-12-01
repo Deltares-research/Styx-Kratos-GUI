@@ -1302,10 +1302,26 @@ STAGE_VALUES = {
     "water_pressure": ("value", "reference_coordinate", "x_coordinates", "y_coordinates",
                        "z_coordinates", "pressure_tension_cut_off"),
     "flux": ("value",),
+    "displacement": ("fixed",),
+    "point": ("components",),
+    "line": ("components",),
+    "surface": ("components",),
+    "normal": ("pressure", "reference_coordinate"),
 }
-"""The fields of a condition a stage may give a value of its own (`Stage.condition_values`),
-by kind: its numbers, never what it is or where it acts. A seepage face and a support have
-none."""
+"""The fields of a boundary condition or a load a stage may give a value of its own
+(`Stage.condition_values`), by kind: its numbers -- a water pressure's values, a flux, the
+components a support holds, a load's force or pressure -- never what it is or where it
+acts. A seepage face and an impermeable line have none: a stage switches them on or off."""
+
+
+LOAD_NOUNS = {"point": "point load", "line": "line load", "surface": "surface load",
+              "normal": "normal load"}
+
+
+def valued_noun(record: Any) -> str:
+    """What a record a stage gives values (`STAGE_VALUES`) is called in a message: "line
+    load", "water pressure condition"."""
+    return LOAD_NOUNS.get(record.kind) or f"{record.kind.replace('_', ' ')} condition"
 
 
 class WaterPressureCondition(Base):
@@ -1734,9 +1750,10 @@ class Stage(Base):
     for the phreatic line again. A soil it does not name keeps the water of the stage
     before."""
     condition_values: dict[Ident, dict[str, Any]] = Field(default_factory=dict)
-    """The values a condition has from this stage on, over the ones of the stage before:
-    a condition's id to some of its fields (`STAGE_VALUES`), so one water pressure can be
-    10 kPa in one stage and 25 kPa in a later one, or a phreatic line can drop."""
+    """The values a boundary condition or a load has from this stage on, over the ones of
+    the stage before: its id to some of its fields (`STAGE_VALUES`), so one water pressure
+    can be 10 kPa in one stage and 25 kPa in a later one, a phreatic line can drop, a
+    surcharge can grow, or a support can hold x alone from a stage on."""
 
     # The three the reference deck actually varies between its stages (see
     # plan sec 0.2). Their defaults are its initial stage's own values, so a stage that
@@ -3186,7 +3203,7 @@ class Project(Base):
 
         lines = {line.id for line in self.water_lines()}
         soil = set(self.soil_part_keys())
-        conditions = {c.id: c for c in self.boundary_conditions}
+        conditions = self.valued_records()
         for stage in self.stages:
             if stage.phreatic_line is not None and stage.phreatic_line not in lines:
                 stage.phreatic_line = None
@@ -3202,9 +3219,8 @@ class Project(Base):
                 stray = sorted(set(fields) - set(allowed))
                 if stray:
                     raise ValueError(
-                        f"stage {stage.id!r} gives {condition.kind.replace('_', ' ')} "
-                        f"condition {id!r} a value of {', '.join(stray)}, which a stage "
-                        "cannot change"
+                        f"stage {stage.id!r} gives {valued_noun(condition)} {id!r} a "
+                        f"value of {', '.join(stray)}, which a stage cannot change"
                         + (f"; it can change {', '.join(allowed)}" if allowed
                            else "; switch it on or off instead"))
                 if fields:
@@ -3545,6 +3561,14 @@ class Project(Base):
                 seen.add(condition.id)
                 keys.append(condition.id)
         return keys
+
+    def valued_records(self) -> dict[str, Any]:
+        """Every record a stage may give values of its own (`Stage.condition_values`), by
+        id: the boundary conditions, the loads and the normal loads."""
+        records: dict[str, Any] = {c.id: c for c in self.boundary_conditions}
+        for load in [*self.loads, *self.normal_loads]:
+            records.setdefault(load.id, load)
+        return records
 
     def _staged_parts_and_loads(self) -> list[str]:
         """`stageable_keys` without the conditions: the parts, then every load id."""

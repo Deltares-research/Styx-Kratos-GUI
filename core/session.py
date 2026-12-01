@@ -36,8 +36,8 @@ from pathlib import Path
 from core import scripting
 from core.kratos import materials
 from core.model import drafts, migration, regions, soil_models, stages, units
-from core.model.load_translation import translate as translate_loads
-from core.model.schemas import (DRY, INTERPOLATE, PHREATIC, SOIL_WATERS, STAGE_VALUES, ConditionsUpdate, CustomPart, DimensionUpdate,
+from core.model.load_translation import translate as translate_loads, translate_stage_values
+from core.model.schemas import (DRY, INTERPOLATE, PHREATIC, SOIL_WATERS, STAGE_VALUES, valued_noun, ConditionsUpdate, CustomPart, DimensionUpdate,
                                 LayersUpdate,
                                 Line, LinesUpdate,
                                 MaterialsUpdate, MeshRequest, Panel, StagesUpdate, Project,
@@ -485,9 +485,10 @@ def set_dimension(project: Project, update: DimensionUpdate) -> tuple[Project, l
     # footprint in the solid model is a pressure per metre run in the cut. Translated
     # here, at the single point the mode changes, so the tree, the geometry and the
     # deck all see the same pair. See core/model/load_translation.py for what is and is not translatable.
-    payload["loads"] = [load.model_dump()
-                        for load in translate_loads(project, update.dimension, notes,
-                                                    update.section_offset)]
+    loads = translate_loads(project, update.dimension, notes, update.section_offset)
+    payload["loads"] = [load.model_dump() for load in loads]
+    # And the force each stage gives a load goes with it to its counterpart.
+    payload["stages"] = translate_stage_values(project, loads, update.dimension)
     # A wall changes shape with the dimension the same way: a sheet pile in the section
     # is a panel swept between two levels in the solid model, which is what gives it a
     # plan footprint to edit. See core/model/wall_translation.py for what is and is not translatable.
@@ -1640,17 +1641,21 @@ def set_stage_soil_water(project: Project, stage: str, soil: str,
 
 def set_stage_values(project: Project, stage: str, condition: str,
                      fields: dict | None) -> Project:
-    """The condition `condition` with the values `fields` from stage `stage` on, over the
-    ones the stages before give it; None, the stage before's values again
-    (`stages.set_values`). Only the values a stage may change (`STAGE_VALUES`)."""
+    """The boundary condition or load `condition` with the values `fields` from stage
+    `stage` on, over the ones the stages before give it; None, the stage before's values
+    again (`stages.set_values`). Only the values a stage may change (`STAGE_VALUES`)."""
     _index(project.stages, stage, "stage")
-    record = find_condition(project, condition)
+    records = project.valued_records()
+    record = records.get(condition)
+    if record is None:
+        raise UnknownRecord(f"there is no boundary condition or load {condition!r}; there "
+                            f"are: {', '.join(records) or 'none'}")
     allowed = STAGE_VALUES.get(record.kind, ())
     stray = sorted(set(fields or {}) - set(allowed))
     if not allowed or stray:
         raise EditRefused(
             f"a stage cannot change {', '.join(stray) or 'any value'} of "
-            f"{record.kind.replace('_', ' ')} condition {condition!r}"
+            f"{valued_noun(record)} {condition!r}"
             + (f"; it can change {', '.join(allowed)}" if allowed
                else "; switch it on or off in the stage instead"))
     return replace_stages(project, StagesUpdate(

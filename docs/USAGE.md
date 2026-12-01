@@ -655,9 +655,10 @@ about it.
 You can also right-click a soil in Flow conditions mode, in the viewport or in the Model
 explorer, and choose its water under **Water**. The tick shows the water it takes now.
 
-In Flow conditions and Calculation settings mode each soil is filled with the colour of
-the water it takes in the stage chosen in the Stage list beside the mode tabs, and a legend
-in the viewport says which colour is which:
+In Flow conditions mode each soil is filled with the colour of the water it takes in the
+stage chosen in the Stage list beside the mode tabs. In Calculation settings mode the soils
+keep their material colours, as in Structures. In Flow conditions, a legend in the viewport
+says which colour is which:
 
 | Water | Colour | How the line is drawn |
 |---|---|---|
@@ -839,7 +840,7 @@ Calculation settings mode, then:
 |---|---|
 | The phreatic line | Right-click a water line and choose **Phreatic line from** *stage*, or choose the line under **Phreatic line** in the stage settings. Every other water line is a head line in that stage. The line is switched on in the stage if it was off. **As the stage before** takes the change back. |
 | The water of a soil | Right-click the soil and choose its water under **Water from** *stage*: the phreatic line, a head line, interpolated or dry. **As the stage before** takes the change back. |
-| The value of a condition | Right-click a water pressure, a water line or a flux and choose **Values in** *stage*…. You can change the value, the level, the points of a line and the tension cut-off. **As the stage before** takes the values back. |
+| The value of a condition | Right-click a water pressure, a water line or a flux and choose **Values in** *stage*…. You can change the value, the level, the points of a line and the tension cut-off. **As the stage before** takes the values back. The same row is in Flow conditions mode. |
 
 As for a check box, each change applies to the selected stage only: the stages after it
 keep the water they had. A stage that you add later starts with the water of the stage
@@ -851,6 +852,35 @@ Or give the one phreatic line other points in stage 3 under **Values in** *stage
 The deck writes each value a condition has as a process of its own, in the stages that
 have that value. In `kratos-cli` the same changes are `stages water`, `stages soil-water`
 and `stages value` (see [CLI.md](CLI.md)).
+
+### Loads and supports in a stage
+
+A stage can also change the force of a load and the directions a support holds. Choose the
+stage in the Stage list beside the mode tabs, then right-click the load or the support in
+the viewport or in the Model explorer, in Structures or Calculation settings mode, and
+choose **Values in** *stage*…:
+
+| Object | What a stage can change |
+|---|---|
+| Point, line or surface load | The components of the force (qx, qy, and qz in 3D) |
+| Normal load | The pressure of a uniform load, or the reference level of a hydrostatic one |
+| Support | Which displacements it holds: x, y and z |
+
+Where the load is and what kind it is stay the same in every stage. Save gives the stage
+the new values, and **As the stage before** takes them back. The row has a tick when the
+stage, or a stage before it, gives the object values of its own.
+
+As for the water, each change applies to the selected stage only: the stages after it keep
+the values they had. A stage that you add later starts with the values of the stage before
+it. For example, to raise a surcharge from 10 to 25 kN/m in stage 3 and keep it at 25 kN/m
+in stage 4, give it 25 kN/m in stage 3, then select stage 4 and choose **As the stage
+before**.
+
+The deck writes a load with one force in every stage as before. A load with other forces in
+some stages is written once for each force, in the stages that have it. A line load and its
+surface load are one load in 2D and 3D: a switch of dimension takes the forces each stage
+gives it along. In `kratos-cli` the same change is `stages value` with `--components`,
+`--pressure`, `--reference-coordinate` or `--fix` (see [CLI.md](CLI.md)).
 
 ### Stage settings
 

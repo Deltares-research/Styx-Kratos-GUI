@@ -31,10 +31,17 @@ own namespace (`Project.stageable_keys`), not on deck part names -- one drawn
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TypeVar
+
+from pydantic import BaseModel
 
 from core.model.schemas import (CONVERGENCE_CRITERIA, DRY, INTERPOLATE, PHREATIC,
-                                STAGED_CONDITIONS, AnyCondition, Stage, Project,
+                                STAGED_CONDITIONS, AnyCondition, LineLoad, NormalLoad,
+                                PointLoad, Stage, Project, SurfaceLoad,
                                 WaterPressureCondition, followed_tolerance)
+
+AnyLoad = PointLoad | LineLoad | SurfaceLoad | NormalLoad
+R = TypeVar("R", bound=BaseModel)
 
 
 class StageError(Exception):
@@ -262,12 +269,23 @@ def stage_values(project: Project, stage: Stage | str | None) -> dict[str, dict]
     return values
 
 
-def with_values(condition: AnyCondition, fields: dict | None) -> AnyCondition:
-    """`condition` with the values `fields` gives it, checked as a record of its own is:
-    a phreatic line a stage moves still needs its x to increase."""
+def with_values(condition: R, fields: dict | None) -> R:
+    """`condition` -- a boundary condition or a load -- with the values `fields` gives
+    it, checked as a record of its own is: a phreatic line a stage moves still needs its
+    x to increase, and a load its two (or three) components."""
     if not fields:
         return condition
     return type(condition).model_validate({**condition.model_dump(), **fields})
+
+
+def loads_in(project: Project, stage: Stage | str | None) -> dict[str, AnyLoad]:
+    """Every load and normal load, by id, with the values `stage` gives it
+    (`Stage.condition_values`): what the deck writes for it in that stage, and the
+    model as built's own for None. Whether a load is on in the stage is `active_parts`'
+    to say, as it is for any part."""
+    values = stage_values(project, stage)
+    return {load.id: with_values(load, values.get(load.id))
+            for load in [*project.loads, *project.normal_loads]}
 
 
 def water_in(project: Project, stage: Stage | str | None) -> StageWater:
@@ -688,10 +706,10 @@ def set_soil_water(project: Project, id: str, soil: str, water: str | None) -> l
 
 def set_values(project: Project, id: str, condition: str,
                fields: dict | None) -> list[Stage]:
-    """The condition `condition` with the values `fields` from stage `id`, over the ones
-    it gives already; None takes the stage before's values again."""
+    """The condition or load `condition` with the values `fields` from stage `id`, over
+    the ones it gives already; None takes the stage before's values again."""
     listed = _copies(project)
-    record = next((c for c in project.boundary_conditions if c.id == condition), None)
+    record = project.valued_records().get(condition)
     touched = (list(fields) if fields is not None else
                list(next((s.condition_values.get(condition, {}) for s in project.stages
                           if s.id == id), {})))
@@ -703,7 +721,9 @@ def set_values(project: Project, id: str, condition: str,
             else:
                 values[condition] = {**values.get(condition, {}), **fields}
             stage.condition_values = values
-    own = record.model_dump() if record is not None else {}
+    # As JSON, as a stage's values are: a load's components are a list there, not the
+    # tuple of its record, and the two must compare equal.
+    own = record.model_dump(mode="json") if record is not None else {}
 
     def read(p: Project, stage: str) -> dict:
         given = stage_values(p, stage).get(condition, {})

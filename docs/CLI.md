@@ -572,6 +572,9 @@ kratos-cli stages dike.json water flood --phreatic-line high   # high water from
 kratos-cli stages dike.json soil-water flood soil_L1 dry       # the crest dry then
 kratos-cli stages dike.json value flood rain --value 5e-7      # more rain then
 kratos-cli stages dike.json value flood rain --inherit         # the rain of the stage before
+kratos-cli stages pit.json value dig_2 surcharge --components 0 -25  # a larger surcharge from dig_2
+kratos-cli stages pit.json value dig_2 push --pressure 8             # a normal load's pressure
+kratos-cli stages pit.json value dig_2 roller_left --fix x y         # a support that holds x and y
 kratos-cli stages dike.json water flood                        # what the stage has
 ```
 

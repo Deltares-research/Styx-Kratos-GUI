@@ -25,9 +25,11 @@ Model explorer make (`core.model.stages`), stored the way the GUI stores it
     soil-water ID SOIL WATER
                        the water a soil takes in the stage: a water line, interpolate,
                        dry, phreatic, or inherit for the stage before's
-    value ID CONDITION a condition's value in the stage: --value, --reference-coordinate,
-                       --phreatic-line, --pressure-tension-cut-off, or --inherit
-                       for the stage before's
+    value ID CONDITION a condition's or a load's value in the stage: --value,
+                       --reference-coordinate, --phreatic-line,
+                       --pressure-tension-cut-off (a water pressure, a flux), --fix
+                       (a support), --components (a point, line or surface load),
+                       --pressure (a normal load), or --inherit for the stage before's
 
 Like activate, each water edit is the stage's alone: the stages after it keep the water
 they had, and a stage added later starts with the water of the stage it follows.
@@ -159,14 +161,22 @@ def register(commands, common: argparse.ArgumentParser) -> None:
     soil.set_defaults(handler=stage_soil_water)
 
     value = actions.add_parser("value", parents=[common],
-                               help="a condition's value from a stage")
+                               help="a condition's or a load's value from a stage")
     existing(value, "stage", "stages")
     value.add_argument("condition", metavar="CONDITION",
-                       help="a water pressure or a flux, as `boundary list` lists it")
+                       help="a water pressure, a flux or a support, as `boundary list` "
+                            "lists it, or a load or a normal load")
     value.add_argument("--value", type=float,
                        help="a uniform water pressure's (its stress), or a flux's rate")
     value.add_argument("--reference-coordinate", type=float, metavar="Y",
-                       help="a hydrostatic water pressure's level, in metres")
+                       help="a hydrostatic water pressure's or normal load's level, in "
+                            "metres")
+    value.add_argument("--fix", nargs="+", choices=("x", "y", "z"), metavar="AXIS",
+                       help="the components a support holds: x, y, z")
+    value.add_argument("--components", type=float, nargs="+", metavar="F",
+                       help="a point, line or surface load's force: x y (z)")
+    value.add_argument("--pressure", type=float, metavar="STRESS",
+                       help="a uniform normal load's pressure, compression positive")
     value.add_argument("--phreatic-line", nargs="+", metavar="N",
                        help="a phreatic or head line's points, x y x y ..., x increasing")
     value.add_argument("--pressure-tension-cut-off", type=float, metavar="STRESS")
@@ -398,7 +408,12 @@ def stage_soil_water(args: argparse.Namespace) -> Answer:
 
 def stage_value(args: argparse.Namespace) -> Answer:
     project = read(args)
-    fields = given(args, "value", "reference_coordinate", "pressure_tension_cut_off")
+    fields = given(args, "value", "reference_coordinate", "pressure_tension_cut_off",
+                   "pressure")
+    if args.fix is not None:
+        fields["fixed"] = ["x" in args.fix, "y" in args.fix, "z" in args.fix]
+    if args.components is not None:
+        fields["components"] = list(args.components)
     if args.phreatic_line is not None:
         points = coordinates(args.phreatic_line, 2, "--phreatic-line")
         fields.update({"x_coordinates": [x for x, _ in points],

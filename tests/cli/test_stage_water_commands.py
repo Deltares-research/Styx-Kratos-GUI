@@ -132,7 +132,7 @@ def test_a_stage_gives_a_condition_its_value(cli, staged):
 @pytest.mark.parametrize("argv, said", [
     (["clay"], "give a value, or --inherit"),
     (["clay", "--value", "1", "--inherit"], "give no value with it"),
-    (["fixed_bottom", "--value", "1"], "switch it on or off in the stage instead"),
+    (["fixed_bottom", "--value", "1"], "it can change fixed"),
     (["clay", "--reference-coordinate", "1"], "cannot change reference_coordinate"),
 ])
 def test_a_stage_value_must_be_one_the_condition_has(cli, staged, argv, said):
@@ -141,3 +141,30 @@ def test_a_stage_value_must_be_one_the_condition_has(cli, staged, argv, said):
     ran = cli("stages", staged, "value", "later", *argv)
     assert ran.code == 1
     assert said in ran.err
+
+
+def test_a_stage_gives_a_support_the_components_it_holds(cli, staged):
+    ran = cli("stages", staged, "value", "later", "roller_left", "--fix", "x", "y")
+    assert ran.code == 0, ran.err
+    assert "roller_left: fixed = [True, True, False] *" in ran.out
+    project = session.load(staged)
+    assert [stages.water_in(project, stage).conditions["roller_left"].fixed
+            for stage in ("initial", "later", "last")] == [
+        (True, False, False), (True, True, False), (True, False, False)]
+
+
+def test_a_stage_gives_a_load_its_force(cli, staged):
+    """`last` is pinned to the force it had: an edit is its stage's alone."""
+    added = cli("load", staged, "add", "line", "surcharge", "--x", "5", "10", "--y", "0",
+                "--components", "0", "-10")
+    assert added.code == 0, added.err
+    ran = cli("stages", staged, "value", "later", "surcharge", "--components", "0", "-25")
+    assert ran.code == 0, ran.err
+    assert "surcharge: components = [0.0, -25.0] *" in ran.out
+    project = session.load(staged)
+    assert [stages.loads_in(project, stage)["surcharge"].components
+            for stage in ("initial", "later", "last")] == [(0.0, -10.0), (0.0, -25.0),
+                                                           (0.0, -10.0)]
+    ran = cli("stages", staged, "value", "later", "surcharge", "--pressure", "1")
+    assert ran.code == 1
+    assert "cannot change pressure of line load 'surcharge'" in ran.err

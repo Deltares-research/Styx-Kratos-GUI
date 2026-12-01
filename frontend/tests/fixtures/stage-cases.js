@@ -139,7 +139,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -388,7 +396,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -591,7 +607,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -970,7 +994,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -1196,7 +1228,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -1399,7 +1439,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -1634,7 +1682,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -1845,7 +1901,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -2054,7 +2118,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -2264,7 +2336,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -2475,7 +2555,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -2682,7 +2770,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -2887,7 +2983,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "water_pressure_criterion",
           "max_iterations": 15,
@@ -3089,7 +3193,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -3294,7 +3406,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -3499,7 +3619,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -3704,7 +3832,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -3909,7 +4045,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -4114,7 +4258,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -4319,7 +4471,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -4526,7 +4686,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -4731,7 +4899,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -4936,7 +5112,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -5139,7 +5323,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -5343,7 +5535,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -5552,7 +5752,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -5755,7 +5963,15 @@ window.STAGE_FIXTURE =
           "deactivate": [],
           "phreatic_line": null,
           "soil_water": {},
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -5970,7 +6186,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -6175,7 +6399,15 @@ window.STAGE_FIXTURE =
           "soil_water": {
             "soil_L2": "dry"
           },
-          "condition_values": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -6235,6 +6467,687 @@ window.STAGE_FIXTURE =
               "value": -25.0
             }
           },
+          "reset_displacements": false,
+          "convergence_criterion": "displacement_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-06,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {
+            "strategy_type": "newton_raphson",
+            "linear_solver_type": "amgcl"
+          }
+        }
+      ]
+    },
+    {
+      "call": "setValues",
+      "args": [
+        "build_wall",
+        "load",
+        {
+          "components": [
+            0.0,
+            -5.0,
+            0.0
+          ]
+        }
+      ],
+      "result": [
+        {
+          "id": "initial",
+          "name": "Initial stage",
+          "parent": null,
+          "calculation": "mechanical",
+          "stress_initialisation": "K0",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [],
+          "deactivate": [
+            "pile",
+            "tie",
+            "load",
+            "soil_L1__lift1",
+            "soil_L1__lift2",
+            "soil_L1__lift3"
+          ],
+          "phreatic_line": null,
+          "soil_water": {},
+          "condition_values": {},
+          "reset_displacements": false,
+          "convergence_criterion": "residual_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-09,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {}
+        },
+        {
+          "id": "null_step",
+          "name": "Null step",
+          "parent": "initial",
+          "calculation": "mechanical",
+          "stress_initialisation": "none",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [],
+          "deactivate": [],
+          "phreatic_line": null,
+          "soil_water": {},
+          "condition_values": {},
+          "reset_displacements": false,
+          "convergence_criterion": "residual_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-09,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {}
+        },
+        {
+          "id": "build_wall",
+          "name": "Wall installation",
+          "parent": "null_step",
+          "calculation": "mechanical",
+          "stress_initialisation": "none",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [
+            "pile",
+            "load"
+          ],
+          "deactivate": [],
+          "phreatic_line": null,
+          "soil_water": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -5.0,
+                0.0
+              ]
+            }
+          },
+          "reset_displacements": true,
+          "convergence_criterion": "residual_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-09,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {}
+        },
+        {
+          "id": "dig_1",
+          "name": "Dig to -2.0 m",
+          "parent": "build_wall",
+          "calculation": "mechanical",
+          "stress_initialisation": "none",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [
+            "soil_L1__lift1"
+          ],
+          "deactivate": [
+            "soil_L1__outside"
+          ],
+          "phreatic_line": "low",
+          "soil_water": {},
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -20000.0,
+                0.0
+              ]
+            }
+          },
+          "reset_displacements": false,
+          "convergence_criterion": "residual_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-09,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {}
+        },
+        {
+          "id": "prop",
+          "name": "Strut installation",
+          "parent": "dig_1",
+          "calculation": "mechanical",
+          "stress_initialisation": "none",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [
+            "tie"
+          ],
+          "deactivate": [],
+          "phreatic_line": null,
+          "soil_water": {
+            "soil_L2": "dry"
+          },
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
+          "reset_displacements": false,
+          "convergence_criterion": "residual_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-09,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {}
+        },
+        {
+          "id": "dig_2",
+          "name": "Dig to -5.0 m",
+          "parent": "prop",
+          "calculation": "mechanical",
+          "stress_initialisation": "none",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [
+            "soil_L1__lift2",
+            "soil_L1__outside"
+          ],
+          "deactivate": [
+            "soil_L1__lift1"
+          ],
+          "phreatic_line": null,
+          "soil_water": {
+            "soil_L2": ""
+          },
+          "condition_values": {
+            "clay": {
+              "value": -25.0
+            }
+          },
+          "reset_displacements": false,
+          "convergence_criterion": "residual_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-09,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {}
+        },
+        {
+          "id": "settle",
+          "name": "Consolidate",
+          "parent": "dig_2",
+          "calculation": "mechanical",
+          "stress_initialisation": "none",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [],
+          "deactivate": [
+            "soil_L1__lift1"
+          ],
+          "phreatic_line": null,
+          "soil_water": {},
+          "condition_values": {},
+          "reset_displacements": false,
+          "convergence_criterion": "displacement_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-06,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {
+            "strategy_type": "newton_raphson",
+            "linear_solver_type": "amgcl"
+          }
+        }
+      ]
+    },
+    {
+      "call": "setValues",
+      "args": [
+        "prop",
+        "load",
+        null
+      ],
+      "result": [
+        {
+          "id": "initial",
+          "name": "Initial stage",
+          "parent": null,
+          "calculation": "mechanical",
+          "stress_initialisation": "K0",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [],
+          "deactivate": [
+            "pile",
+            "tie",
+            "load",
+            "soil_L1__lift1",
+            "soil_L1__lift2",
+            "soil_L1__lift3"
+          ],
+          "phreatic_line": null,
+          "soil_water": {},
+          "condition_values": {},
+          "reset_displacements": false,
+          "convergence_criterion": "residual_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-09,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {}
+        },
+        {
+          "id": "null_step",
+          "name": "Null step",
+          "parent": "initial",
+          "calculation": "mechanical",
+          "stress_initialisation": "none",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [],
+          "deactivate": [],
+          "phreatic_line": null,
+          "soil_water": {},
+          "condition_values": {},
+          "reset_displacements": false,
+          "convergence_criterion": "residual_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-09,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {}
+        },
+        {
+          "id": "build_wall",
+          "name": "Wall installation",
+          "parent": "null_step",
+          "calculation": "mechanical",
+          "stress_initialisation": "none",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [
+            "pile",
+            "load"
+          ],
+          "deactivate": [],
+          "phreatic_line": null,
+          "soil_water": {},
+          "condition_values": {},
+          "reset_displacements": true,
+          "convergence_criterion": "residual_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-09,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {}
+        },
+        {
+          "id": "dig_1",
+          "name": "Dig to -2.0 m",
+          "parent": "build_wall",
+          "calculation": "mechanical",
+          "stress_initialisation": "none",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [
+            "soil_L1__lift1"
+          ],
+          "deactivate": [
+            "soil_L1__outside"
+          ],
+          "phreatic_line": "low",
+          "soil_water": {},
+          "condition_values": {},
+          "reset_displacements": false,
+          "convergence_criterion": "residual_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-09,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {}
+        },
+        {
+          "id": "prop",
+          "name": "Strut installation",
+          "parent": "dig_1",
+          "calculation": "mechanical",
+          "stress_initialisation": "none",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [
+            "tie"
+          ],
+          "deactivate": [],
+          "phreatic_line": null,
+          "soil_water": {
+            "soil_L2": "dry"
+          },
+          "condition_values": {},
+          "reset_displacements": false,
+          "convergence_criterion": "residual_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-09,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {}
+        },
+        {
+          "id": "dig_2",
+          "name": "Dig to -5.0 m",
+          "parent": "prop",
+          "calculation": "mechanical",
+          "stress_initialisation": "none",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [
+            "soil_L1__lift2",
+            "soil_L1__outside"
+          ],
+          "deactivate": [
+            "soil_L1__lift1"
+          ],
+          "phreatic_line": null,
+          "soil_water": {
+            "soil_L2": ""
+          },
+          "condition_values": {
+            "clay": {
+              "value": -25.0
+            },
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            }
+          },
+          "reset_displacements": false,
+          "convergence_criterion": "residual_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-09,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {}
+        },
+        {
+          "id": "settle",
+          "name": "Consolidate",
+          "parent": "dig_2",
+          "calculation": "mechanical",
+          "stress_initialisation": "none",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [],
+          "deactivate": [
+            "soil_L1__lift1"
+          ],
+          "phreatic_line": null,
+          "soil_water": {},
+          "condition_values": {},
+          "reset_displacements": false,
+          "convergence_criterion": "displacement_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-06,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {
+            "strategy_type": "newton_raphson",
+            "linear_solver_type": "amgcl"
+          }
+        }
+      ]
+    },
+    {
+      "call": "setValues",
+      "args": [
+        "dig_1",
+        "roller_left",
+        {
+          "fixed": [
+            true,
+            true,
+            false
+          ]
+        }
+      ],
+      "result": [
+        {
+          "id": "initial",
+          "name": "Initial stage",
+          "parent": null,
+          "calculation": "mechanical",
+          "stress_initialisation": "K0",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [],
+          "deactivate": [
+            "pile",
+            "tie",
+            "load",
+            "soil_L1__lift1",
+            "soil_L1__lift2",
+            "soil_L1__lift3"
+          ],
+          "phreatic_line": null,
+          "soil_water": {},
+          "condition_values": {},
+          "reset_displacements": false,
+          "convergence_criterion": "residual_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-09,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {}
+        },
+        {
+          "id": "null_step",
+          "name": "Null step",
+          "parent": "initial",
+          "calculation": "mechanical",
+          "stress_initialisation": "none",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [],
+          "deactivate": [],
+          "phreatic_line": null,
+          "soil_water": {},
+          "condition_values": {},
+          "reset_displacements": false,
+          "convergence_criterion": "residual_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-09,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {}
+        },
+        {
+          "id": "build_wall",
+          "name": "Wall installation",
+          "parent": "null_step",
+          "calculation": "mechanical",
+          "stress_initialisation": "none",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [
+            "pile",
+            "load"
+          ],
+          "deactivate": [],
+          "phreatic_line": null,
+          "soil_water": {},
+          "condition_values": {},
+          "reset_displacements": true,
+          "convergence_criterion": "residual_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-09,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {}
+        },
+        {
+          "id": "dig_1",
+          "name": "Dig to -2.0 m",
+          "parent": "build_wall",
+          "calculation": "mechanical",
+          "stress_initialisation": "none",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [
+            "soil_L1__lift1"
+          ],
+          "deactivate": [
+            "soil_L1__outside"
+          ],
+          "phreatic_line": "low",
+          "soil_water": {},
+          "condition_values": {
+            "roller_left": {
+              "fixed": [
+                true,
+                true,
+                false
+              ]
+            }
+          },
+          "reset_displacements": false,
+          "convergence_criterion": "residual_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-09,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {}
+        },
+        {
+          "id": "prop",
+          "name": "Strut installation",
+          "parent": "dig_1",
+          "calculation": "mechanical",
+          "stress_initialisation": "none",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [
+            "tie"
+          ],
+          "deactivate": [],
+          "phreatic_line": null,
+          "soil_water": {
+            "soil_L2": "dry"
+          },
+          "condition_values": {
+            "load": {
+              "components": [
+                0.0,
+                -30000.0,
+                0.0
+              ]
+            },
+            "roller_left": {
+              "fixed": [
+                true,
+                false,
+                false
+              ]
+            }
+          },
+          "reset_displacements": false,
+          "convergence_criterion": "residual_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-09,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {}
+        },
+        {
+          "id": "dig_2",
+          "name": "Dig to -5.0 m",
+          "parent": "prop",
+          "calculation": "mechanical",
+          "stress_initialisation": "none",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [
+            "soil_L1__lift2",
+            "soil_L1__outside"
+          ],
+          "deactivate": [
+            "soil_L1__lift1"
+          ],
+          "phreatic_line": null,
+          "soil_water": {
+            "soil_L2": ""
+          },
+          "condition_values": {
+            "clay": {
+              "value": -25.0
+            }
+          },
+          "reset_displacements": false,
+          "convergence_criterion": "residual_criterion",
+          "max_iterations": 15,
+          "tolerated_error": 0.0001,
+          "absolute_tolerance": 1e-09,
+          "start_time": 0.0,
+          "duration": 1.0,
+          "time_step": 1.0,
+          "solver_settings": {}
+        },
+        {
+          "id": "settle",
+          "name": "Consolidate",
+          "parent": "dig_2",
+          "calculation": "mechanical",
+          "stress_initialisation": "none",
+          "time_integration": "static",
+          "loading": "Staged construction",
+          "activate": [],
+          "deactivate": [
+            "soil_L1__lift1"
+          ],
+          "phreatic_line": null,
+          "soil_water": {},
+          "condition_values": {},
           "reset_displacements": false,
           "convergence_criterion": "displacement_criterion",
           "max_iterations": 15,
@@ -6966,7 +7879,15 @@ window.STAGE_FIXTURE =
         "soil_water": {
           "soil_L2": "dry"
         },
-        "condition_values": {},
+        "condition_values": {
+          "load": {
+            "components": [
+              0.0,
+              -30000.0,
+              0.0
+            ]
+          }
+        },
         "reset_displacements": false,
         "convergence_criterion": "residual_criterion",
         "max_iterations": 15,
@@ -7294,12 +8215,27 @@ window.STAGE_FIXTURE =
       "soil_water": {
         "soil_L2": "dry"
       },
-      "values": {}
+      "values": {
+        "load": {
+          "components": [
+            0.0,
+            -30000.0,
+            0.0
+          ]
+        }
+      }
     },
     "dig_2": {
       "phreatic": "low",
       "soil_water": {},
       "values": {
+        "load": {
+          "components": [
+            0.0,
+            -30000.0,
+            0.0
+          ]
+        },
         "clay": {
           "value": -25.0
         }
@@ -7309,6 +8245,13 @@ window.STAGE_FIXTURE =
       "phreatic": "low",
       "soil_water": {},
       "values": {
+        "load": {
+          "components": [
+            0.0,
+            -30000.0,
+            0.0
+          ]
+        },
         "clay": {
           "value": -25.0
         }
