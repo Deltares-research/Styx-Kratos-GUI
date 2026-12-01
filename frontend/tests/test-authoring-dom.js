@@ -350,6 +350,24 @@
     });
   });
 
+  test('a new soil volume starts as an embankment drawn in x-y and extruded along z', function () {
+    // Workshop feedback S1: y points up in Styx, and z is the out-of-plane axis, so the
+    // example cross-section stands in the x-y plane and the 30 m length runs along z.
+    return withEnvironment(project(3), function (ctx) {
+      App.SoilVolumeDialog.open();
+      var dialog = document.getElementById('soil-volume-dialog');
+      var ext = Array.prototype.map.call(dialog.querySelectorAll('.soil-volume-extrusion input'),
+                                         function (input) { return Number(input.value); });
+      T.eq(ext, [0, 0, 30]);
+      T.ok(/volume 810.0/.test(dialog.querySelector('.soil-volume-summary').textContent));
+      realButton(dialog, 'Create').click();
+      return drain().then(function () {
+        T.eq(ctx.requests[0].body.vertices, [[0, 0, 0], [3, 3, 0], [9, 3, 0], [12, 0, 0]]);
+        T.eq(ctx.requests[0].body.extrusion, [0, 0, 30]);
+      });
+    });
+  });
+
   test('soil volume form shows a failed save and can retry the same shape', function () {
     return withEnvironment(project(3), function (ctx) {
       ctx.failure = new Error('Geometry could not be built');
@@ -908,7 +926,7 @@
       realButton(dialog, 'Add corner').click();
       var rows = dialog.querySelectorAll('.soil-volume-row');
       change(rows[1].querySelectorAll('input')[0], '4');
-      change(rows[2].querySelectorAll('input')[2], '3');
+      change(rows[2].querySelectorAll('input')[1], '3');   // in x-y, across the z extrusion
       T.ok(!realButton(dialog, 'Create').disabled, 'a repaired polygon can be submitted');
       T.ok(/volume/.test(dialog.querySelector('.soil-volume-summary').textContent));
       T.eq(ctx.requests, [], 'validation never writes geometry');
