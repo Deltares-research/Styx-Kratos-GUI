@@ -398,11 +398,17 @@
     var tree = App.TREES[Object.keys(App.TREES)[0]];
     var node = tree.filter(function (n) { return n.label === 'Model conditions'; });
     T.eq(node.length, 1, 'one Model conditions node, the live one');
-    var conditions = node[0].children[0];
-    T.eq(conditions.count, 4, 'no front and back supports in a 2D model');
-    T.eq(conditions.children[1].label, 'roller_left  ·  x fixed');
-    T.eq(conditions.children[3].label, 'pore  ·  h = -2.00 m');
-    T.eq(node[0].children.length, 1, 'gravity is in the Stage explorer');
+    T.eq(node[0].children.map(function (n) { return n.label; }),
+         ['Mechanical boundary conditions', 'Water boundary conditions'],
+         'supports and water apart; gravity is in the Stage explorer');
+    var mechanical = node[0].children[0];
+    var water = node[0].children[1];
+    T.eq(mechanical.obj, 'group:conditions_mechanical');
+    T.eq(water.obj, 'group:conditions_water');
+    T.eq(mechanical.count, 3, 'no front and back supports in a 2D model');
+    T.eq(mechanical.children[1].label, 'roller_left  ·  x fixed');
+    T.eq(water.count, 1);
+    T.eq(water.children[0].label, 'pore  ·  h = -2.00 m');
     T.ok(App.OBJECT_PROPS.pore && !App.OBJECT_PROPS.gravity);
   });
 
@@ -428,7 +434,8 @@
     } finally { App.Viewport.builtSections = built; }
     var tree = App.TREES[Object.keys(App.TREES)[0]];
     var rows = tree.filter(function (n) {
-      return n.label === 'Model conditions'; })[0].children[0].children;
+      return n.label === 'Model conditions'; })[0].children.filter(function (n) {
+      return n.label === 'Water boundary conditions'; })[0].children;
     var flooded = rows.filter(function (n) { return n.obj === 'pl'; })[0];
     T.eq(flooded.children.map(function (n) { return n.label; }),
          ['Water on the ground  ·  stage Flooded']);
@@ -444,11 +451,11 @@
     App.PROJECT = project;
     App.Model.rebuildDerived();
     var tree = App.TREES[Object.keys(App.TREES)[0]];
-    var conditions = tree.filter(function (n) {
-      return n.label === 'Model conditions'; })[0].children[0];
-    T.eq(conditions.children[1].label,
+    var groups = tree.filter(function (n) {
+      return n.label === 'Model conditions'; })[0].children;
+    T.eq(groups[0].children[1].label,
          'roller_left  ·  x fixed  (unused in flow)');
-    T.eq(conditions.children[3].label, 'pore  ·  h = -2.00 m', 'the water is written');
+    T.eq(groups[1].children[0].label, 'pore  ·  h = -2.00 m', 'the water is written');
   });
 
   test('a support is one strip along its whole face; front and back draw nothing in 2D',

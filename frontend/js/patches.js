@@ -759,7 +759,8 @@ App.LivePatches = (function () {
   function conditionIdsUnder(node) {
     var isCondition = App.BoundaryConditions.isConditionKey;
     if (isCondition(node.obj)) return [node.obj];
-    if (node.obj !== 'group:conditions') return [];
+    if (node.obj !== 'group:conditions_mechanical'
+        && node.obj !== 'group:conditions_water') return [];
     return (node.children || []).map(function (child) { return child.obj; })
       .filter(isCondition);
   }

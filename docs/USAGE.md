@@ -454,8 +454,10 @@ menu. Each window is a table with one row for each condition of the group in the
 Clear **Active** to leave a condition out of the calculation. Click **Edit…** to change a
 condition, or **Delete** to remove it. **Add condition…** adds a condition of the group.
 
-The Model explorer lists all conditions under **Model conditions** → **Boundary
-conditions**. Select one to change it in the Selection explorer.
+The Model explorer lists the conditions under **Model conditions** in two groups:
+**Mechanical boundary conditions** (the supports) and **Water boundary conditions** (water
+pressure, seepage face, flux and impermeable line). Select one to change it in the
+Selection explorer.
 
 To add one support, point at the **Boundary conditions** tool in the Structures tool rail
 and click **Line prescribed displacement** or **Point prescribed displacement** in its
@@ -515,7 +517,8 @@ water from one stage to the next, see
 
 In the Model explorer, the check box of a condition shows if the condition is active. Clear
 it to keep the condition in the project but leave it out of the calculation. The check box
-of **Boundary conditions** switches all of them. In Staged construction mode, the check box
+of **Mechanical boundary conditions** or **Water boundary conditions** switches all the
+conditions of that group. In Staged construction mode, the check box
 of a water pressure condition is for the selected stage.
 
 Each tab shows the conditions that belong to it. **Soil**, **Structures** and **Mesh** show
@@ -792,7 +795,7 @@ stage that you add later starts with the parts of the stage before it.
 
 A water pressure condition is on in every stage until a stage switches it off. In
 Staged construction mode, each water pressure condition under **Model conditions** →
-**Boundary conditions** has a check box for the selected stage, as a part has. For
+**Water boundary conditions** has a check box for the selected stage, as a part has. For
 example, to lower the water from a level at -1 m to a level at -6 m in stage 3:
 
 1. Add a second hydrostatic condition with its **Reference level** at -6 m. It is on in
