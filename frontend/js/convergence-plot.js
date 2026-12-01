@@ -774,7 +774,9 @@ App.ConvergencePlot = (function () {
     log('ok', data.run + ': ' + plural(iterations.length, 'iteration') + ' in '
               + plural(stages || 1, 'stage')
               + (data.running ? ' (still running)'
-                 : data.failed_at ? '; stopped in stage ' + data.failed_at.index + ' of '
+                 : data.failed_at ? (data.stopped ? '; stopped by the user in stage '
+                                                  : '; failed in stage ')
+                                    + data.failed_at.index + ' of '
                                     + data.failed_at.of : '') + '.');
     log('note', '`results convergence csv` saves the numbers, `results convergence svg`, '
                 + '`png` or `pdf` the figure; `results convergence stage N` shows one stage.');
@@ -891,6 +893,7 @@ App.ConvergencePlot = (function () {
 
   return {
     command: command, state: state, forget: forget, onChange: onChange, load: load,
+    whichRun: whichRun,
     show: show, setStage: setStage, svg: svg, csv: csv, stageText: stageText,
     lastText: lastText, criterion: criterion,
     eventText: eventText, decades: decades, iterationTicks: iterationTicks,

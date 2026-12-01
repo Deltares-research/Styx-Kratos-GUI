@@ -266,7 +266,12 @@ class Results:
 
 
 def read_results(text: str) -> Results:
-    """Parse a `.post.res`."""
+    """Parse a `.post.res`.
+
+    A run that was stopped, or that Kratos left in the middle of a write, can end its
+    file part way through a block, even part way through a number. That last block is
+    dropped (`Results.field` then takes the step before it).
+    """
     out = Results()
     gauss: GaussSet | None = None
     current: Field | None = None
@@ -326,21 +331,28 @@ def read_results(text: str) -> Results:
             continue
 
         parts = stripped.split()
-        if current.location == "nodes":
-            if len(parts) >= current.components + 1:
-                current.values[int(parts[0])] = [float(p) for p in
-                                                 parts[1:1 + current.components]]
-            continue
+        try:
+            if current.location == "nodes":
+                if len(parts) >= current.components + 1:
+                    current.values[int(parts[0])] = [float(p) for p in
+                                                     parts[1:1 + current.components]]
+                continue
 
-        # Gauss: a row with one more number than there are components starts a new
-        # element; one with exactly as many continues the element before it.
-        if len(parts) == current.components:
-            if last_element is not None:
-                current.values[last_element].append([float(p) for p in parts])
-        elif len(parts) >= current.components + 1:
-            last_element = int(parts[0])
-            current.values[last_element] = [[float(p) for p in
-                                             parts[1:1 + current.components]]]
+            # Gauss: a row with one more number than there are components starts a new
+            # element; one with exactly as many continues the element before it.
+            if len(parts) == current.components:
+                if last_element is not None:
+                    current.values[last_element].append([float(p) for p in parts])
+            elif len(parts) >= current.components + 1:
+                last_element = int(parts[0])
+                current.values[last_element] = [[float(p) for p in
+                                                 parts[1:1 + current.components]]]
+        except ValueError:
+            break  # Only a write that was cut off leaves a row that is not numbers.
+    if current is not None:
+        # Never closed by "End Values": the write was cut off, and the block has only
+        # some of its values. The step before it is complete.
+        out.blocks.remove(current)
     return out
 
 

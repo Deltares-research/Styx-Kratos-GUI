@@ -3525,6 +3525,12 @@ App.LivePatches = (function () {
         resultsCommand('results convergence');
         return;
       }
+      // The Results menu's "Calculation log": `results log`, also without Results mode,
+      // for the same reasons.
+      if (item && item.action === 'showCalculationLog') {
+        resultsCommand('results log');
+        return;
+      }
       // The rail's "Plot along the wall": the same `results plot` the command box runs,
       // which opens the plot window when it has something to draw.
       if (item && item.action === 'plotResults') {
@@ -4324,6 +4330,7 @@ App.LivePatches = (function () {
         App.setMode = function (mode) {
           frozenSetMode(mode);
           syncResultsPanel(mode === 'results');
+          syncStageWarning();
         };
         App.setMode.__results = true;
       }
@@ -4349,6 +4356,7 @@ App.LivePatches = (function () {
         App.Results.onChange(function () {
           mountResultsPanel();
           refreshResultsMenu();
+          syncStageWarning();
           followRunInPlot();
           // The loads and the water over the contour follow the stage on screen.
           if (App.state && App.state.mode === 'results' && App.Viewport
@@ -4481,6 +4489,7 @@ App.LivePatches = (function () {
           '-',
           { label: 'Value at a node…', action: 'resultsAtNode' },
           { label: 'Convergence…', icon: 'convergence', action: 'showConvergence' },
+          { label: 'Calculation log…', action: 'showCalculationLog' },
           { label: 'Plot along the wall…', icon: 'wallplot', action: 'resultsRun',
             cmd: 'results plot' },
           { label: 'Save field as CSV', action: 'resultsRun', cmd: 'results csv' },
@@ -4528,7 +4537,7 @@ App.LivePatches = (function () {
 
       stage.sub = (state.stages || []).map(function (s) {
         return {
-          label: s.index + '  ' + s.stage, checked: s.index === state.stage,
+          label: stageLabel(s), checked: s.index === state.stage,
           disabled: !s.results, action: 'resultsRun',
           cmd: 'results stage ' + s.index
         };
@@ -4879,6 +4888,34 @@ App.LivePatches = (function () {
       renderResultsControls(resultsWindow && resultsWindow.body, false);
     }
 
+    /* The red box over the model, under the "Results mode" label, while the stage on
+       screen is the one a run failed or was stopped in: what is drawn is the last step
+       Kratos wrote, not the stage's result (`App.Results.state().warning`). */
+    function syncStageWarning() {
+      if (typeof document === 'undefined' || !App.Results || !App.Results.state) return;
+      var hud = document.getElementById('vp-hud-topleft');
+      if (!hud) return;
+      var box = document.getElementById('vp-stage-warning');
+      if (!box) {
+        box = document.createElement('div');
+        box.id = 'vp-stage-warning';
+        box.className = 'vp-stage-warning';
+        box.setAttribute('role', 'alert');
+        hud.appendChild(box);
+      }
+      var text = App.state && App.state.mode === 'results' ? App.Results.state().warning
+                                                           : null;
+      box.hidden = !text;
+      box.textContent = text || '';
+    }
+
+    /* A stage as the Stage menu and the Stage list name it: the stage a run ended in,
+       and the stages after it, say so (`App.Results.stageState`). */
+    function stageLabel(s) {
+      var why = App.Results.stageState ? App.Results.stageState(s) : '';
+      return s.index + '  ' + s.stage + (why ? '  — ' + why : '');
+    }
+
     function renderResultsControls(body, withActions) {
       if (!body || !App.Results) return;
       var run = App.Results.current();
@@ -4896,7 +4933,7 @@ App.LivePatches = (function () {
       rows.push(row('Run', '<span class="res-run" title="' + esc(run) + '">'
                            + esc(run) + '</span>'));
       rows.push(row('Stage', select('stage', (state.stages || []).map(function (s) {
-        return { value: s.index, label: s.index + '  ' + s.stage,
+        return { value: s.index, label: stageLabel(s),
                  selected: s.index === state.stage, disabled: !s.results };
       }))));
 
@@ -4984,7 +5021,10 @@ App.LivePatches = (function () {
         { value: '100', label: '×100', selected: options.deform === 100 }
       ])));
 
-      body.innerHTML = '<div class="res-grid">' + rows.join('') + '</div>'
+      /* A run that failed or was stopped in a stage: said above the controls, in red,
+         so the marked stages in the list have their reason. */
+      var ended = state.ended ? '<p class="res-ended">' + esc(state.ended) + '</p>' : '';
+      body.innerHTML = ended + '<div class="res-grid">' + rows.join('') + '</div>'
         + (withActions
            ? '<div class="res-actions">'
              + '<button data-cmd="results plot">Plot wall…</button>'

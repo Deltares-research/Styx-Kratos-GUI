@@ -820,7 +820,8 @@ the mesh before you calculate, make it in Mesh mode first.
 While Kratos runs, the **Convergence** window shows each iteration of the solver (see
 [Follow the solver](#follow-the-solver)). You can run one calculation at a time. If a stage
 fails, the log shows which stage failed and why, and the Stages explorer shows which stages
-finished.
+finished. Results mode then opens with the stages that finished (see
+[A calculation that failed](#a-calculation-that-failed)).
 
 ### Stop a calculation
 
@@ -915,6 +916,20 @@ of that iteration in the `criterion` column. The file is of the run and the stag
 window shows. When one stage is shown alone, its number is in the file name, for example
 `Pit_A_2026-10-12_09-14_convergence_stage_3.csv`.
 
+### Read the calculation log
+
+Kratos writes everything it does to a log file in the run folder (`kratos.log`). To read it,
+click **Calculation log** in the Convergence window. The log opens in its own window, with
+the newest line at the bottom. Lines that say why a run failed or stopped, such as
+*RuntimeError: The maximum number of cycles is reached without convergence!*, are red.
+
+You can also open it with **Results** → **Calculation log…**, or type `results log`. Styx
+then shows the log of the run that Kratos works on, else the open run, else the newest run.
+
+While Kratos runs, click **Refresh** to read the log again. Click **Save…** to save a copy
+on your computer, or type `results log save`. In the terminal, `kratos-cli results log RUN`
+prints the last lines of the log.
+
 ## Export and import Kratos files
 
 - **File** → **Export model…** writes the Kratos input files into one ZIP file: the mesh
@@ -935,6 +950,33 @@ an earlier session:
 1. Type `results runs`, or click **Results** → **Open run…**. The log shows all the runs,
    newest first, with a number for each run.
 2. Type `results open <number>`.
+
+### A calculation that failed
+
+If the solver does not converge in a stage, or Kratos stops with an error, Results mode still
+opens. For example, when stage 3 fails, you can look at all results of stages 1 and 2, and at
+the results that Kratos wrote for stage 3 before it stopped.
+
+Kratos writes the results of a stage after each step that converges. A stage that fails part
+way has the results of its last converged step. Results mode opens on that stage and shows a
+red box over the model, for example *Stage 3 (First excavation) did not converge. These are
+the last results Kratos wrote (time 2.5; the stage ends at 3), not the final results of this
+stage.* In the **Stage** list the stage is marked *not converged, not final*. A picture of
+that stage has the same words in its title.
+
+If the stage failed in its first step, it has no results. It is then grey in the **Stage**
+list and marked *no results*, and Results mode opens on the stage before it. This is also
+the case for a stage that is solved in one step, which is the default (time step equal to
+the stage duration): it has no results until that one step converges. To keep the results
+of part of a stage, give the stage a smaller **Time step** in its properties. The stages
+after the failed stage did not run: they are grey and marked *not run*.
+
+A red note above the settings, and a red line in the Session log, say where the calculation
+stopped and why. A calculation that you stop yourself is shown in the same way, marked
+*stopped*.
+
+`kratos-cli results show` lists the stages with the same words, and `kratos-cli results field`
+gives the same warning for the stage that did not finish.
 
 ### Show a result
 
