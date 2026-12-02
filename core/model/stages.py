@@ -31,10 +31,17 @@ own namespace (`Project.stageable_keys`), not on deck part names -- one drawn
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any, TypeVar
+
+from pydantic import BaseModel
 
 from core.model.schemas import (CONVERGENCE_CRITERIA, DRY, INTERPOLATE, PHREATIC,
-                                STAGED_CONDITIONS, AnyCondition, Stage, Project,
+                                STAGED_CONDITIONS, AnyCondition, LineLoad, NormalLoad,
+                                PointLoad, Stage, Project, SurfaceLoad,
                                 WaterPressureCondition, followed_tolerance)
+
+AnyLoad = PointLoad | LineLoad | SurfaceLoad | NormalLoad
+R = TypeVar("R", bound=BaseModel)
 
 
 class StageError(Exception):
@@ -262,12 +269,78 @@ def stage_values(project: Project, stage: Stage | str | None) -> dict[str, dict]
     return values
 
 
-def with_values(condition: AnyCondition, fields: dict | None) -> AnyCondition:
-    """`condition` with the values `fields` gives it, checked as a record of its own is:
-    a phreatic line a stage moves still needs its x to increase."""
+def with_values(condition: R, fields: dict | None) -> R:
+    """`condition` -- a boundary condition or a load -- with the values `fields` gives
+    it, checked as a record of its own is: a phreatic line a stage moves still needs its
+    x to increase, and a load its two (or three) components."""
     if not fields:
         return condition
     return type(condition).model_validate({**condition.model_dump(), **fields})
+
+
+def materials_in(project: Project, stage: Stage | str | None) -> dict[str, str]:
+    """The material of every soil in `stage`, or of the model as built for None: each
+    layer (`soil_<id>`), each soil body cut off a layer or a surface, and each custom
+    part with a material, keyed as `Project.soil_part_keys` names them, to a material's
+    id.
+
+    Each is its own as built (`Project.soil_body_materials`, a layer's or part's `mat`)
+    with the stages' `soil_material` over it, in order. A body's own entry wins over its
+    layer's or surface's, which stands for every piece without one -- as `water_in`
+    reads `soil_water`."""
+    own = {f"soil_{layer.id}": layer.mat for layer in project.layers}
+    own.update(project.soil_body_materials)
+    own.update({part.key: part.mat for part in project.custom_parts if part.mat})
+    chosen: dict[str, str] = {}
+    for each in _chain_to(project, stage) if stage is not None else []:
+        chosen.update(each.soil_material)
+    return {key: chosen.get(key, chosen.get(key.partition("__")[0], mat))
+            for key, mat in own.items()}
+
+
+def sections_in(project: Project, stage: Stage | str | None) -> dict[str, str]:
+    """The material of every structure in `stage`, or of the model as built for None:
+    each sheet pile, wall panel, member, anchor and interface, by id, to the id of a
+    section of its own kind (`Project.section_library`).
+
+    Each is its own `section` as built with the stages' `structure_section` over it, in
+    order, as `materials_in` reads `soil_material`."""
+    chosen: dict[str, str] = {}
+    for each in _chain_to(project, stage) if stage is not None else []:
+        chosen.update(each.structure_section)
+    return {key: chosen.get(key, record.section)
+            for key, record in project.sectioned_structures().items()}
+
+
+def prestress_in(project: Project, stage: Stage | str | None) -> dict[str, float]:
+    """The prestress of every anchor in `stage`, or of the model as built for None, by
+    id: its own (`Anchor.prestress`) with the stages' `anchor_prestress` over it, in
+    order, as `sections_in` reads `structure_section`."""
+    chosen: dict[str, float] = {}
+    for each in _chain_to(project, stage) if stage is not None else []:
+        chosen.update(each.anchor_prestress)
+    return {anchor.id: chosen.get(anchor.id, anchor.prestress) for anchor in project.anchors}
+
+
+def structures_in(project: Project, stage: Stage | str | None) -> dict[str, Any]:
+    """`sections_in`, each structure to its section itself rather than its id: what the
+    deck writes for it in that stage."""
+    structures = project.sectioned_structures()
+    out: dict[str, Any] = {}
+    for key, section in sections_in(project, stage).items():
+        _, library = project.section_library(structures[key])
+        out[key] = next(each for each in library if each.id == section)
+    return out
+
+
+def loads_in(project: Project, stage: Stage | str | None) -> dict[str, AnyLoad]:
+    """Every load and normal load, by id, with the values `stage` gives it
+    (`Stage.condition_values`): what the deck writes for it in that stage, and the
+    model as built's own for None. Whether a load is on in the stage is `active_parts`'
+    to say, as it is for any part."""
+    values = stage_values(project, stage)
+    return {load.id: with_values(load, values.get(load.id))
+            for load in [*project.loads, *project.normal_loads]}
 
 
 def water_in(project: Project, stage: Stage | str | None) -> StageWater:
@@ -343,7 +416,8 @@ def model_strategy(project: Project, stage: Stage | str) -> str | None:
     faces off is solved as if the project had none. Newton-Raphson where a soil in the
     stage has a retention law that makes its permeability depend on the water pressure
     (Kratos' `tests/Muskat/van_genuchten_hydrostatic`). One linear solve otherwise, as a
-    saturated soil's flow is linear in it (`saturated_hydrostatic`).
+    saturated soil's flow is linear in it (`saturated_hydrostatic`). The soil is the
+    stage's: a stage may make a soil of another material (`materials_in`).
     """
     if isinstance(stage, str):
         stage = next(each for each in project.stages if each.id == stage)
@@ -353,13 +427,8 @@ def model_strategy(project: Project, stage: Stage | str) -> str | None:
     if seepage(project) and any(condition.kind == "seepage" and condition.id in active
                                 for condition in project.boundary_conditions):
         return "newton_raphson_with_seepage"
-    # Keyed by body, as `core.kratos.writer._part_materials` is: a lift is still the
-    # layer it was dug out of.
-    material_of = {f"soil_{layer.id}": layer.mat for layer in project.layers}
-    material_of.update({key: material_of[key.partition("__")[0]]
-                        for key, *_ in project.soil_bodies()
-                        if key.partition("__")[0] in material_of})
-    material_of.update({part.key: part.mat for part in project.custom_parts if part.mat})
+    # Keyed by body, as `core.kratos.writer._part_materials` is.
+    material_of = materials_in(project, stage)
     known = {material.id: material for material in project.materials}
     for key in active:
         material = known.get(material_of.get(key, ""))
@@ -686,12 +755,90 @@ def set_soil_water(project: Project, id: str, soil: str, water: str | None) -> l
     return _children_kept(project, id, listed, read, pin)
 
 
+def set_soil_material(project: Project, id: str, soil: str,
+                      material: str | None) -> list[Stage]:
+    """The soil `soil` made of `material` from stage `id`; None, of the stage before's
+    again. A material that is the one the stage before gives the soil is no entry of the
+    stage's own: then the stage says nothing of the soil, which is the same."""
+    listed = _copies(project)
+    before = next((stage.parent for stage in project.stages if stage.id == id), None)
+    inherited = materials_in(project, before).get(soil)
+    for stage in listed:
+        if stage.id == id:
+            stage.soil_material = dict(stage.soil_material)
+            if material is None or material == inherited:
+                stage.soil_material.pop(soil, None)
+            else:
+                stage.soil_material[soil] = material
+
+    def read(p: Project, stage: str) -> str | None:
+        return materials_in(p, stage).get(soil)
+
+    def pin(stage: Stage, was: str | None) -> None:
+        if was is not None:
+            stage.soil_material = {**stage.soil_material, soil: was}
+
+    return _children_kept(project, id, listed, read, pin)
+
+
+def set_structure_section(project: Project, id: str, structure: str,
+                          section: str | None) -> list[Stage]:
+    """The structure `structure` made of `section` from stage `id`; None, of the stage
+    before's material again. As `set_soil_material`: the material the stage before
+    gives it is no entry of the stage's own, and the stages after keep theirs."""
+    listed = _copies(project)
+    before = next((stage.parent for stage in project.stages if stage.id == id), None)
+    inherited = sections_in(project, before).get(structure)
+    for stage in listed:
+        if stage.id == id:
+            stage.structure_section = dict(stage.structure_section)
+            if section is None or section == inherited:
+                stage.structure_section.pop(structure, None)
+            else:
+                stage.structure_section[structure] = section
+
+    def read(p: Project, stage: str) -> str | None:
+        return sections_in(p, stage).get(structure)
+
+    def pin(stage: Stage, was: str | None) -> None:
+        if was is not None:
+            stage.structure_section = {**stage.structure_section, structure: was}
+
+    return _children_kept(project, id, listed, read, pin)
+
+
+def set_anchor_prestress(project: Project, id: str, anchor: str,
+                         prestress: float | None) -> list[Stage]:
+    """The anchor `anchor` with the prestress `prestress` from stage `id`; None, the
+    stage before's again. As `set_structure_section`: the prestress the stage before
+    gives it is no entry of the stage's own, and the stages after keep theirs."""
+    listed = _copies(project)
+    before = next((stage.parent for stage in project.stages if stage.id == id), None)
+    inherited = prestress_in(project, before).get(anchor)
+    for stage in listed:
+        if stage.id == id:
+            stage.anchor_prestress = dict(stage.anchor_prestress)
+            if prestress is None or prestress == inherited:
+                stage.anchor_prestress.pop(anchor, None)
+            else:
+                stage.anchor_prestress[anchor] = prestress
+
+    def read(p: Project, stage: str) -> float | None:
+        return prestress_in(p, stage).get(anchor)
+
+    def pin(stage: Stage, was: float | None) -> None:
+        if was is not None:
+            stage.anchor_prestress = {**stage.anchor_prestress, anchor: was}
+
+    return _children_kept(project, id, listed, read, pin)
+
+
 def set_values(project: Project, id: str, condition: str,
                fields: dict | None) -> list[Stage]:
-    """The condition `condition` with the values `fields` from stage `id`, over the ones
-    it gives already; None takes the stage before's values again."""
+    """The condition or load `condition` with the values `fields` from stage `id`, over
+    the ones it gives already; None takes the stage before's values again."""
     listed = _copies(project)
-    record = next((c for c in project.boundary_conditions if c.id == condition), None)
+    record = project.valued_records().get(condition)
     touched = (list(fields) if fields is not None else
                list(next((s.condition_values.get(condition, {}) for s in project.stages
                           if s.id == id), {})))
@@ -703,7 +850,9 @@ def set_values(project: Project, id: str, condition: str,
             else:
                 values[condition] = {**values.get(condition, {}), **fields}
             stage.condition_values = values
-    own = record.model_dump() if record is not None else {}
+    # As JSON, as a stage's values are: a load's components are a list there, not the
+    # tuple of its record, and the two must compare equal.
+    own = record.model_dump(mode="json") if record is not None else {}
 
     def read(p: Project, stage: str) -> dict:
         given = stage_values(p, stage).get(condition, {})

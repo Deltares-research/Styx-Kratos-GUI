@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from core.kratos import external_deck, parameters
 from core.model import solver, stages
-from core.model.schemas import Project, Stage
+from core.model.schemas import Material, Project, Stage
 from tests.models import muskat as muskat_model
 
 
@@ -296,6 +296,23 @@ def test_the_model_decides_a_flow_stages_default_strategy():
     face = muskat_model.muskat(conditions=[*muskat_model.HEADS,
                                            muskat_model.SEEPAGE_FACE])
     assert set(face.model_strategies.values()) == {"newton_raphson_with_seepage"}
+
+
+def test_a_flow_stage_s_strategy_follows_the_soil_the_stage_makes():
+    """A stage that makes the soil of a Van Genuchten material solves a non-linear flow:
+    Newton-Raphson, from that stage on, though the soil is built saturated."""
+    unsaturated = Material(id="silt", name="silt", color="#c4a86a",
+                           constitutive_law="GeoLinearElasticPlaneStrain2DLaw",
+                           variables={**muskat_model.muskat().materials[0].variables,
+                                      **muskat_model.VAN_GENUCHTEN})
+    project = muskat_model.muskat(
+        materials=[*muskat_model.muskat().materials, unsaturated],
+        stages=[Stage(id="first", name="First", calculation="flow"),
+                Stage(id="made", name="Made silt", parent="first", calculation="flow",
+                      soil_material={"soil_soil": "silt"}),
+                Stage(id="after", name="After", parent="made", calculation="flow")])
+    assert project.model_strategies == {"first": "linear", "made": "newton_raphson",
+                                        "after": "newton_raphson"}
 
 
 def test_the_model_strategies_are_published_not_accepted():

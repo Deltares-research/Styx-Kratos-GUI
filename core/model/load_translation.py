@@ -210,3 +210,44 @@ def translate(project: Project, dimension: int,
     for index, made in sorted(added, key=lambda pair: pair[0], reverse=True):
         out.insert(index + 1, made)
     return out
+
+
+def translate_stage_values(project: Project, loads: list[Load], dimension: int) -> list[dict]:
+    """`project.stages`, dumped, with the values each stage gives a translated load
+    (`Stage.condition_values`) given to its counterpart in `dimension` too.
+
+    In the direction of travel, as `translate` runs: the half being left is the one the
+    user edited, so its force in each stage becomes its partner's -- a line load's
+    (qx, qy) per metre run the surface load's (qx, qy, 0), and back. A stage that gives
+    the half being left no force of its own gives its partner none either, which then
+    has the force `translate` just gave it. `loads` is what `translate` returned."""
+    stages = [stage.model_dump(mode="json") for stage in project.stages]
+    if dimension == project.dimension or not stages:
+        return stages
+    source_kind = "line" if dimension == 3 else "surface"
+    by_id = {load.id: load for load in loads}
+    pairs: list[tuple[Load, Load]] = []
+    for load in loads:
+        if load.derived_from is None or load.derived_from not in by_id:
+            continue
+        other = by_id[load.derived_from]
+        kinds = {load.kind, other.kind}
+        if kinds != {"line", "surface"}:
+            continue
+        pairs.append((load, other) if load.kind == source_kind else (other, load))
+
+    for stage in stages:
+        values = dict(stage.get("condition_values") or {})
+        for source, partner in pairs:
+            given = (values.get(source.id) or {}).get("components")
+            own = {k: v for k, v in (values.get(partner.id) or {}).items()
+                   if k != "components"}
+            if given is not None:
+                qx, qy = given[0], given[1]
+                own["components"] = [qx, qy, 0.0] if dimension == 3 else [qx, qy]
+            if own:
+                values[partner.id] = own
+            else:
+                values.pop(partner.id, None)
+        stage["condition_values"] = values
+    return stages

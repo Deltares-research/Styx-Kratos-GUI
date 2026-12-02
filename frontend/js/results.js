@@ -281,7 +281,7 @@ App.Results = (function () {
         .forEach(function (key) { hidden[key] = true; });
     }
     // The stage's own phreatic line (`Stage.phreatic_line`) and the values it gives the
-    // lines, as Staged construction draws them: every other water line on is a head line.
+    // lines, as Calculation settings draws them: every other water line on is a head line.
     var water = App.Stages && App.Stages.waterView
       ? App.Stages.waterView(project, shown.stage) : project;
     return App.SurfaceWater.waters(water, hidden).map(function (record) {

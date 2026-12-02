@@ -1387,13 +1387,23 @@ App.Viewport = (function () {
   var drawnGlyphWater = null;
 
   /* The water of the stage `mode` shows, or null for the model as built: the stage
-     selected in Staged construction, the stage of the result in Results. */
-  function glyphWater(mode) {
+     chosen beside the tabs in Structures, Flow conditions and Calculation settings, the
+     stage of the result in Results. Its conditions carry the values the stage gives
+     them: the components a support holds there, a water line's points.
+
+     `supports` asks for the stage the supports are drawn in instead: the stage chosen
+     beside the tabs in every tab that draws them (Soil, Structures, Mesh, Calculation
+     settings), so a support edited in a stage shows what it holds there in each of
+     them. The water conditions keep the tabs above. */
+  function glyphWater(mode, supports) {
     var S = App.Stages, project = App.PROJECT;
     if (!S || !S.waterIn || !S.chainTo || !project || !(project.stages || []).length) {
       return null;
     }
-    var stage = mode === 'staged' ? viewedStage(App.state && App.state.phase)
+    var staged = supports ? mode !== 'results'
+      : (mode === 'staged' || mode === 'flow' || mode === 'structures');
+    var stage = staged
+      ? viewedStage(App.state && App.state.phase)
       : mode === 'results' ? (resultsStage() || {}).stage : null;
     if (stage == null || !S.chainTo(project, stage).length) return null;
     return S.waterIn(project, stage);
@@ -1404,10 +1414,16 @@ App.Viewport = (function () {
                                    water.conditions]) : '';
   }
 
-  /* Each condition's glyph, as the stage `mode` shows has it (`glyphWater`). */
+  function glyphKey(mode) {
+    return glyphWaterKey(glyphWater(mode)) + '|' + glyphWaterKey(glyphWater(mode, true));
+  }
+
+  /* Each condition's glyph, as the stage `mode` shows has it (`glyphWater`): a
+     support as the stage chosen beside the tabs has it, a water condition as before. */
   function drawConditionGlyphs(mode) {
     var water = glyphWater(mode);
-    drawnGlyphWater = glyphWaterKey(water);
+    var supportWater = glyphWater(mode, true);
+    drawnGlyphWater = glyphKey(mode);
     ((App.PROJECT && App.PROJECT.boundary_conditions) || []).forEach(function (record) {
       var group = groups[record.id];
       if (!group) {
@@ -1420,7 +1436,8 @@ App.Viewport = (function () {
         group.remove(child);
         disposeGroup(child);
       });
-      group.add(conditionGlyphGroup(record, App.PROJECT, conditionOutlines, water));
+      group.add(conditionGlyphGroup(record, App.PROJECT, conditionOutlines,
+                                    record.kind === 'displacement' ? supportWater : water));
     });
   }
 
@@ -1428,7 +1445,7 @@ App.Viewport = (function () {
      longer the water on screen -- a stage with a phreatic line of its own. */
   function syncConditionGlyphs(mode) {
     if (!scene || !App.PROJECT || conditionOutlines === null) return;
-    if (glyphWaterKey(glyphWater(mode)) === drawnGlyphWater) return;
+    if (glyphKey(mode) === drawnGlyphWater) return;
     drawConditionGlyphs(mode);
   }
 
@@ -1549,9 +1566,52 @@ App.Viewport = (function () {
   /* The keys of the groups holding load symbols, which are picked on screen
      (`screenTargets`). */
   var loadGlyphIds = [];
+  var drawnLoadValues = null;
+
+  /* The stage whose loads `mode` shows, each with the force the stage gives it
+     (`Stage.condition_values`): the stage chosen beside the tabs in Structures and
+     Calculation settings, where a load's values in a stage are edited. Null for the
+     loads as built. */
+  function loadStage(mode) {
+    var S = App.Stages, project = App.PROJECT;
+    if (!S || !S.valuesIn || !S.chainTo || !project || !(project.stages || []).length) {
+      return null;
+    }
+    if (mode !== 'structures' && mode !== 'staged') return null;
+    var stage = viewedStage(App.state && App.state.phase);
+    return stage != null && S.chainTo(project, stage).length ? stage : null;
+  }
+
+  function loadValuesKey(mode) {
+    var stage = loadStage(mode);
+    return stage == null ? '' : JSON.stringify(App.Stages.stageValues(App.PROJECT, stage));
+  }
+
+  /* On a change of tab or stage: the load arrows redrawn when the forces they show are
+     no longer the ones on screen. */
+  function syncLoadGlyphs(mode) {
+    if (!scene || !App.PROJECT) return;
+    if (loadValuesKey(mode) === drawnLoadValues) return;
+    loadGlyphIds.forEach(function (id) {
+      var group = groups[id];
+      if (!group) return;
+      group.children.slice().forEach(function (child) {
+        if (child.name !== id + '-load-symbols') return;
+        group.remove(child);
+        disposeGroup(child);
+      });
+    });
+    addLoadGlyphs();
+  }
 
   function addLoadGlyphs() {
     loadGlyphIds = [];
+    var mode = App.state && App.state.mode;
+    var stage = loadStage(mode);
+    drawnLoadValues = loadValuesKey(mode);
+    function inStage(load) {
+      return stage == null ? load : App.Stages.valuesIn(App.PROJECT, stage, load);
+    }
     function groupFor(id) {
       var group = groups[id];
       if (!group) {
@@ -1564,14 +1624,14 @@ App.Viewport = (function () {
     }
     ((App.PROJECT && App.PROJECT.loads) || []).forEach(function (load) {
       if (App.Loads && !App.Loads.compatible(load, App.PROJECT)) return;
-      groupFor(load.id).add(loadGlyphGroup(load, App.PROJECT));
+      groupFor(load.id).add(loadGlyphGroup(inStage(load), App.PROJECT));
     });
     // Plane strain only, like the record itself: in 3D there is no line on screen for
     // an arrow to stand on.
     if (!App.PROJECT || App.PROJECT.dimension !== 2) return;
     (App.PROJECT.normal_loads || []).forEach(function (load) {
       if (load.active === false) return;
-      groupFor(load.id).add(normalLoadGlyphGroup(load, App.PROJECT));
+      groupFor(load.id).add(normalLoadGlyphGroup(inStage(load), App.PROJECT));
     });
   }
 
@@ -1613,13 +1673,12 @@ App.Viewport = (function () {
     var project = App.PROJECT;
     if ((mode !== 'staged' && mode !== 'flow') || !scene || !App.SurfaceWater
         || !builtSections || !project || project.dimension !== 2 || project.deck) return;
-    // In Staged construction the stage's own water: its phreatic line, and the values
-    // it gives the lines (App.Stages.waterView).
-    if (mode === 'staged' && App.Stages && App.Stages.waterView) {
+    // Both tabs follow the stage chosen beside the tabs: this is that stage's water,
+    // its phreatic line and the values it gives the lines (App.Stages.waterView).
+    if (App.Stages && App.Stages.waterView) {
       project = App.Stages.waterView(project, viewedStage(App.state && App.state.phase));
     }
-    var pieces = App.SurfaceWater.pieces(project, builtSections,
-                                         mode === 'staged' ? stageHidden() : {});
+    var pieces = App.SurfaceWater.pieces(project, builtSections, stageHidden());
     if (!pieces.length) return;
     var span = modelSpan(project, frame && frame.size);
     var length = span > 0 ? span * 0.035 : 0.5;
@@ -1649,6 +1708,14 @@ App.Viewport = (function () {
       group.add(new THREE.ArrowHelper(direction,
                                       tip.clone().addScaledVector(direction, -entry.length),
                                       entry.length, SURFACE_WATER_COLOR, head, head * 0.6));
+    });
+    // The arrows across a face, joined through their tails: the pressure's outline.
+    spec.across.forEach(function (points) {
+      group.add(new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(points.map(function (p) {
+          return new THREE.Vector3(p[0], p[1], z);
+        })),
+        new THREE.LineBasicMaterial({ color: SURFACE_WATER_COLOR })));
     });
     group.traverse(function (child) {
       child.userData.noPick = true;
@@ -2738,7 +2805,7 @@ App.Viewport = (function () {
   /* Whether the selected stage takes `key` off the screen. A structure or interface
      the stage has switched off stays, faded (`syncStructureFade`): it is what the
      user is stepping through the stages to see come and go. Any other part stays as
-     a ghost in Staged construction (`stageGhosts`). */
+     a ghost in the tabs that follow the stage (`stageGhosts`). */
   function stageGone(key, hidden, ghosts) {
     return !!hidden[key] && structureKeys.indexOf(key) < 0 && !(ghosts && ghosts[key]);
   }
@@ -2749,11 +2816,13 @@ App.Viewport = (function () {
     });
   }
 
-  /* Whether the eye lets `key` be drawn in `mode`. In Staged construction a boundary
-     condition -- a support or a water pressure -- has the stage's checkbox in place of
-     its eye, and the stage is what is read there: the conditions the selected stage has
-     on are drawn, the others ghosted (`stageGhosts`). Results reads the stage on screen
-     the same way for the water, the only conditions it draws. */
+  /* Whether the eye lets `key` be drawn in `mode`. In Calculation settings (mode id
+     "staged") there is no Model explorer, so no eye to turn a boundary condition back
+     on with: the stage is what is read there, the conditions the selected stage has on
+     drawn, the others ghosted (`stageGhosts`). In Soil, Structures and Flow conditions
+     the eye still counts -- the viewport menu's Hide and Show all set it -- and the
+     stage ghosts what it switched off. Results reads the stage on screen the same way
+     for the water, the only conditions it draws. */
   function eyeOpen(key, mode) {
     if (mode === 'staged' && conditionIds.indexOf(key) >= 0) return true;
     if (mode === 'results' && waterIds.indexOf(key) >= 0) return true;
@@ -2859,14 +2928,21 @@ App.Viewport = (function () {
       ? App.Stages.selectedId(App.PROJECT, phase) : phase;
   }
 
+  /* Whether `mode` shows the model as it is in the stage chosen beside the tabs
+     (stages.js `followsStage`). */
+  function followsStage(mode) {
+    return !!(App.Stages && App.Stages.followsStage && App.Stages.followsStage(mode));
+  }
+
   /* The parts the selected stage has switched off that are still drawn, as ghosts:
-     in Staged construction only, so that a part taken out of a stage can be
-     right-clicked to put it back (patches.js, the viewport menu's Activate). The
-     boundary conditions too -- a support or a water pressure a stage has switched off
-     is switched back on the same way. Not Results, which draws only what was in the
-     run. */
+     in every tab that follows the stage (Soil, Structures, Flow conditions,
+     Calculation settings), so that a part taken out of a stage can still be drawn
+     against, and right-clicked to put it back (patches.js, the viewport menu's
+     Activate). The boundary conditions too -- a support or a water pressure a stage
+     has switched off is switched back on the same way. Not Results, which draws only
+     what was in the run; not Mesh, which hides nothing. */
   function stageGhosts() {
-    if (!App.state || App.state.mode !== 'staged') return {};
+    if (!App.state || !followsStage(App.state.mode)) return {};
     var ghosts = {};
     Object.keys(stageHidden()).forEach(function (key) { ghosts[key] = true; });
     return ghosts;
@@ -2947,10 +3023,13 @@ App.Viewport = (function () {
     contextFaded = [];
   }
 
-  function applyContextFade(mode) {
+  /* A ghost wins over this fade: Soil and Flow conditions follow the stage, so a part
+     can be both context and switched off there, and the two must not meet on one
+     material. The ghost is the fainter of the two, so it is the one drawn. */
+  function applyContextFade(mode, ghosts) {
     var opacity = structureOpacity(mode, false);
     contextFaded = (fadedKeys[mode] || []).filter(function (k) {
-      return groups[k] && structureKeys.indexOf(k) < 0;
+      return groups[k] && structureKeys.indexOf(k) < 0 && !(ghosts && ghosts[k]);
     });
     contextFaded.forEach(function (k) { fadeGroup(groups[k], opacity); });
   }
@@ -2958,8 +3037,10 @@ App.Viewport = (function () {
   function setMode(mode) {
     var wanted = modeKeys(mode);
     // Before anything sets the glyphs' visibility, fade or highlight: a stage with a
-    // phreatic line of its own has them drawn anew.
+    // phreatic line of its own has them drawn anew, and one that gives a load a force
+    // of its own has its arrows.
     syncConditionGlyphs(mode);
+    syncLoadGlyphs(mode);
     var hidden = stageHidden();
     var ghosts = stageGhosts();
     revealed = [];
@@ -2969,7 +3050,7 @@ App.Viewport = (function () {
     });
     clearContextFade();
     applyGhosts(ghosts);
-    applyContextFade(mode);
+    applyContextFade(mode, ghosts);
     syncStructureFade(mode, hidden);
     if (mode === 'mesh' && !meshBuilt && groups.mesh) groups.mesh.visible = false;
     if (selected && conditionIds.indexOf(selected) >= 0) select(selected);
@@ -3010,7 +3091,8 @@ App.Viewport = (function () {
   /* ── The water of each soil, in Flow conditions ─────────────────────────
      Each soil is filled with a tint of the water line it takes
      (`App.BoundaryConditions.soilWaterColors`): the phreatic line's blue, a head line's
-     own colour, the interpolated amber. Only in that tab; every other tab, and a
+     own colour, the interpolated amber. Only in that tab; every other tab (Calculation
+     settings included), and a
      project with no water line, keeps the soils in their own colours. The legend over
      the viewport says which colour is which. */
   function soilWaterKeys() {
@@ -3019,20 +3101,41 @@ App.Viewport = (function () {
       .map(function (part) { return part.key; }));
   }
 
+  /* The colour of each soil a tab's stage makes of another material than the model as
+     built (`Stage.soil_material`, stages.js `materialsIn`), by its key: the soil is
+     drawn in it there. Empty in a tab that shows no stage. */
+  function stageMaterialColors(mode) {
+    var S = App.Stages, project = App.PROJECT;
+    if (!followsStage(mode) || !S.materialsIn || !project || project.deck
+        || !(project.stages || []).length) return {};
+    var stage = viewedStage(App.state && App.state.phase);
+    if (stage == null) return {};
+    var built = S.materialsIn(project, null), made = S.materialsIn(project, stage);
+    var out = {};
+    Object.keys(made).forEach(function (key) {
+      if (made[key] !== built[key]) out[key] = App.matById(made[key]).color;
+    });
+    return out;
+  }
+
   function applySoilWaterColors(mode) {
     var BC = App.BoundaryConditions;
     var keys = soilWaterKeys();
-    // Flow conditions shows the model as built; Staged construction the selected stage's
-    // water, which a stage may change (`Stage.soil_water`, `Stage.phreatic_line`).
-    var stage = mode === 'staged' ? viewedStage(App.state && App.state.phase) : null;
-    var colors = (mode === 'flow' || (mode === 'staged' && stage != null))
+    // Flow conditions shows the water of the stage chosen beside the tabs, which a stage
+    // may change (`Stage.soil_water`, `Stage.phreatic_line`). Calculation settings keeps
+    // the soils in their material colours, as Structures does.
+    var stage = mode === 'flow' ? viewedStage(App.state && App.state.phase) : null;
+    var colors = mode === 'flow'
       && App.PROJECT && !App.PROJECT.deck && BC
       && BC.soilWaterColors ? BC.soilWaterColors(App.PROJECT, keys, stage) : null;
+    var made = stageMaterialColors(mode);
     keys.forEach(function (key) {
       var g = groups[key];
       if (!g) return;
       var entry = colors && colors[key];
-      var fill = entry ? entry.fill : null;
+      // The water's colour where Flow conditions gives one, else the colour of the
+      // material the stage on screen makes the soil of, where that is another.
+      var fill = entry ? entry.fill : made[key] || null;
       var hatch = entry && entry.pattern === 'hatch' ? entry.color : null;
       g.children.forEach(function (o) {
         var m = o.isMesh && o.material;

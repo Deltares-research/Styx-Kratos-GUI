@@ -36,8 +36,8 @@ from pathlib import Path
 from core import scripting
 from core.kratos import materials
 from core.model import drafts, migration, regions, soil_models, stages, units
-from core.model.load_translation import translate as translate_loads
-from core.model.schemas import (DRY, INTERPOLATE, PHREATIC, SOIL_WATERS, STAGE_VALUES, ConditionsUpdate, CustomPart, DimensionUpdate,
+from core.model.load_translation import translate as translate_loads, translate_stage_values
+from core.model.schemas import (DRY, INTERPOLATE, PHREATIC, SOIL_WATERS, STAGE_VALUES, valued_noun, ConditionsUpdate, CustomPart, DimensionUpdate,
                                 LayersUpdate,
                                 Line, LinesUpdate,
                                 MaterialsUpdate, MeshRequest, Panel, StagesUpdate, Project,
@@ -485,9 +485,10 @@ def set_dimension(project: Project, update: DimensionUpdate) -> tuple[Project, l
     # footprint in the solid model is a pressure per metre run in the cut. Translated
     # here, at the single point the mode changes, so the tree, the geometry and the
     # deck all see the same pair. See core/model/load_translation.py for what is and is not translatable.
-    payload["loads"] = [load.model_dump()
-                        for load in translate_loads(project, update.dimension, notes,
-                                                    update.section_offset)]
+    loads = translate_loads(project, update.dimension, notes, update.section_offset)
+    payload["loads"] = [load.model_dump() for load in loads]
+    # And the force each stage gives a load goes with it to its counterpart.
+    payload["stages"] = translate_stage_values(project, loads, update.dimension)
     # A wall changes shape with the dimension the same way: a sheet pile in the section
     # is a panel swept between two levels in the solid model, which is what gives it a
     # plan footprint to edit. See core/model/wall_translation.py for what is and is not translatable.
@@ -733,7 +734,8 @@ def with_intersection(project: Project, plan: IntersectionPlan,
                       built: Sequence[dict]) -> Project:
     """`project` with the pieces of `plan` (`intersection_plan`) in it, each built by gmsh
     into `built` (`core.gmsh_worker.create_job`, one per recipe, in order). A new piece is
-    in every stage its surface is in, and takes its surface's water and mesh size."""
+    in every stage its surface is in, is made of what its surface is made of in each
+    stage, and takes its surface's water and mesh size."""
     if len(plan) != len(built):
         raise ValueError("one built solid is needed for each piece of the plan")
     edited = project
@@ -749,6 +751,10 @@ def with_intersection(project: Project, plan: IntersectionPlan,
         for field in ("activate", "deactivate"):
             stage[field] = stage[field] + [key for key, source in follows.items()
                                            if source in stage[field]]
+        # And is made of what its surface is made of in each stage.
+        stage["soil_material"].update({key: stage["soil_material"][source]
+                                       for key, source in follows.items()
+                                       if source in stage["soil_material"]})
     for table in (payload["soil_water"], payload["mesh"]["body_sizes"],
                   payload["mesh"]["size_bands"]):
         table.update({key: table[source] for key, source in follows.items()
@@ -1638,19 +1644,72 @@ def set_stage_soil_water(project: Project, stage: str, soil: str,
         stages=stages.set_soil_water(project, stage, soil, water)))
 
 
+def set_stage_soil_material(project: Project, stage: str, soil: str,
+                            material: str | None) -> Project:
+    """The soil `soil` made of `material` from stage `stage` on; None, of the stage
+    before's material again (`stages.set_soil_material`)."""
+    _index(project.stages, stage, "stage")
+    soils = project.soil_part_keys()
+    if soil not in soils:
+        raise EditRefused(f"{soil!r} is not a soil of this project; the soils are "
+                          + (", ".join(soils) or "none"))
+    if material is not None:
+        _index(project.materials, material, "material")
+    return replace_stages(project, StagesUpdate(
+        stages=stages.set_soil_material(project, stage, soil, material)))
+
+
+def set_stage_section(project: Project, stage: str, structure: str,
+                      section: str | None) -> Project:
+    """The structure `structure` -- a sheet pile, wall panel, member, anchor or
+    interface -- made of the material `section` from stage `stage` on; None, of the
+    stage before's material again (`stages.set_structure_section`). The material is a
+    section of the structure's own kind."""
+    _index(project.stages, stage, "stage")
+    structures = project.sectioned_structures()
+    if structure not in structures:
+        raise EditRefused(f"{structure!r} is not a structure of this project; the "
+                          "structures are " + (", ".join(structures) or "none"))
+    if section is not None:
+        kind, library = project.section_library(structures[structure])
+        if section not in {each.id for each in library}:
+            raise EditRefused(
+                f"there is no {kind} section {section!r} for {structure}; the {kind} "
+                "sections are " + (", ".join(each.id for each in library) or "none"))
+    return replace_stages(project, StagesUpdate(
+        stages=stages.set_structure_section(project, stage, structure, section)))
+
+
+def set_stage_prestress(project: Project, stage: str, anchor: str,
+                        prestress: float | None) -> Project:
+    """The anchor `anchor` with the prestress `prestress` from stage `stage` on; None,
+    the stage before's prestress again (`stages.set_anchor_prestress`)."""
+    _index(project.stages, stage, "stage")
+    anchors = [each.id for each in project.anchors]
+    if anchor not in anchors:
+        raise EditRefused(f"{anchor!r} is not an anchor of this project; the anchors are "
+                          + (", ".join(anchors) or "none"))
+    return replace_stages(project, StagesUpdate(
+        stages=stages.set_anchor_prestress(project, stage, anchor, prestress)))
+
+
 def set_stage_values(project: Project, stage: str, condition: str,
                      fields: dict | None) -> Project:
-    """The condition `condition` with the values `fields` from stage `stage` on, over the
-    ones the stages before give it; None, the stage before's values again
-    (`stages.set_values`). Only the values a stage may change (`STAGE_VALUES`)."""
+    """The boundary condition or load `condition` with the values `fields` from stage
+    `stage` on, over the ones the stages before give it; None, the stage before's values
+    again (`stages.set_values`). Only the values a stage may change (`STAGE_VALUES`)."""
     _index(project.stages, stage, "stage")
-    record = find_condition(project, condition)
+    records = project.valued_records()
+    record = records.get(condition)
+    if record is None:
+        raise UnknownRecord(f"there is no boundary condition or load {condition!r}; there "
+                            f"are: {', '.join(records) or 'none'}")
     allowed = STAGE_VALUES.get(record.kind, ())
     stray = sorted(set(fields or {}) - set(allowed))
     if not allowed or stray:
         raise EditRefused(
             f"a stage cannot change {', '.join(stray) or 'any value'} of "
-            f"{record.kind.replace('_', ' ')} condition {condition!r}"
+            f"{valued_noun(record)} {condition!r}"
             + (f"; it can change {', '.join(allowed)}" if allowed
                else "; switch it on or off in the stage instead"))
     return replace_stages(project, StagesUpdate(

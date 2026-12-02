@@ -144,3 +144,26 @@ def test_rule_14_a_stage_that_reads_the_mesh_twice(export):
     first["stage_settings"]["solver_settings"]["model_import_settings"] = {
         "input_type": "mdpa", "input_filename": "x"}
     assert "rule 14" in rules(check_deck(broken(export, project_parameters=json.dumps(p))))
+
+
+def test_rule_16_a_stage_reading_a_materials_file_that_was_not_written(export):
+    p = params(export)
+    last = list(p["stages"].values())[-1]
+    last["stage_settings"]["solver_settings"]["material_import_settings"] = {
+        "materials_filename": "MaterialParameters_stage_9.json"}
+    assert "rule 16" in rules(check_deck(broken(export, project_parameters=json.dumps(p))))
+
+
+def test_rule_17_a_stage_file_that_numbers_its_property_sets_as_the_model_s(export):
+    """A stage's file of the model's ids would have Kratos write into the model's
+    property sets, which keep what the stage's material leaves out. A K0 file may
+    share its stage's ids: it differs only by the K0 variables."""
+    shared = {"MaterialParameters_stage_3.json": export["materials"]}
+    assert "rule 17" in rules(check_deck(broken(export, stage_materials=shared)))
+    twins = {"MaterialParameters_stage_3.json": export["materials"],
+             "initial_materials_stage_3.json": export["materials"]}
+    moved = json.loads(export["materials"])
+    for entry in moved["properties"]:
+        entry["properties_id"] += 10_000
+    twins = {name: json.dumps(moved) for name in twins}
+    assert "rule 17" not in rules(check_deck(broken(export, stage_materials=twins)))

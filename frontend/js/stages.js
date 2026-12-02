@@ -367,8 +367,12 @@ App.Stages = (function () {
       absolute_tolerance: ABSOLUTE_TOLERANCES[CONVERGENCE_CRITERIA.mechanical[0][0]],
       start_time: 0, duration: DEFAULTS.duration, time_step: DEFAULTS.time_step,
       solver_settings: {},
-      // The water it gives (`schemas.Stage.phreatic_line` ...): none of its own.
-      phreatic_line: null, soil_water: {}, condition_values: {}
+      // The water it gives (`schemas.Stage.phreatic_line` ...): none of its own. Nor
+      // a soil or a structure made of another material, or an anchor of another
+      // prestress (`schemas.Stage.soil_material`, `structure_section`,
+      // `anchor_prestress`).
+      phreatic_line: null, soil_water: {}, condition_values: {}, soil_material: {},
+      structure_section: {}, anchor_prestress: {}
     };
   }
 
@@ -746,6 +750,30 @@ App.Stages = (function () {
       && LINE_TYPES.indexOf(record.fluid_pressure_type) >= 0;
   }
 
+  /* `schemas.STAGE_VALUES`: the fields of a boundary condition or a load a stage may
+     give a value of its own, by kind -- its numbers, never what it is or where it acts. */
+  var STAGE_VALUES = {
+    water_pressure: ['value', 'reference_coordinate', 'x_coordinates', 'y_coordinates',
+                     'z_coordinates', 'pressure_tension_cut_off'],
+    flux: ['value'],
+    displacement: ['fixed'],
+    point: ['components'],
+    line: ['components'],
+    surface: ['components'],
+    normal: ['pressure', 'reference_coordinate']
+  };
+
+  /* `Project.valued_records`: the boundary condition, load or normal load `id`, or null. */
+  function valuedRecord(project, id) {
+    var lists = [(project && project.boundary_conditions) || [],
+                 (project && project.loads) || [], (project && project.normal_loads) || []];
+    for (var i = 0; i < lists.length; i += 1) {
+      var found = lists[i].filter(function (record) { return record.id === id; })[0];
+      if (found) return found;
+    }
+    return null;
+  }
+
   /* `stages.stage_values`: each condition's values in stage `id` (null: the model as
      built) that are not its own, the later stages' over the earlier, field by field. */
   function stageValues(project, id) {
@@ -884,13 +912,171 @@ App.Stages = (function () {
     });
   }
 
-  /* `stages.set_values`: the condition `condition` with the values `fields` from stage
-     `id`, over the ones it gives already; null, the stage before's values again. */
+  /* ── The material of a soil in a stage ───────────────────────────────── */
+
+  /* `stages.materials_in`: the material of every soil in stage `id`, or of the model as
+     built for null -- each layer (`soil_<id>`), each piece a line cut off a layer or a
+     surface, and each custom part with a material -- to a material's id. Its own as
+     built with the stages' `soil_material` over it, in order; a piece's own entry wins
+     over its layer's or surface's, which stands for every piece without one. */
+  function materialsIn(project, id) {
+    var own = {};
+    ((project && project.layers) || []).forEach(function (layer) {
+      own['soil_' + layer.id] = layer.mat;
+    });
+    Object.assign(own, (project && project.soil_body_materials) || {});
+    ((project && project.custom_parts) || []).forEach(function (part) {
+      if (part.mat) own[part.key] = part.mat;
+    });
+    var chosen = {};
+    (id == null ? [] : chainTo(project, id)).forEach(function (stage) {
+      Object.assign(chosen, stage.soil_material || {});
+    });
+    var has = Object.prototype.hasOwnProperty;
+    var out = {};
+    Object.keys(own).forEach(function (key) {
+      var stem = key.split('__')[0];
+      out[key] = has.call(chosen, key) ? chosen[key]
+        : has.call(chosen, stem) ? chosen[stem] : own[key];
+    });
+    return out;
+  }
+
+  /* `stages.set_soil_material`: the soil `soil` made of `material` from stage `id`;
+     null, of the stage before's again. The material the stage before gives it is no
+     entry of the stage's own. Each edit is its stage's alone, as a soil's water is. */
+  function setSoilMaterial(project, id, soil, material) {
+    var list = copy(stagesOf(project));
+    var stage = index(project)[id];
+    var inherited = materialsIn(project, stage ? stage.parent : null)[soil];
+    list.forEach(function (each) {
+      if (each.id !== id) return;
+      each.soil_material = Object.assign({}, each.soil_material || {});
+      if (material == null || material === inherited) delete each.soil_material[soil];
+      else each.soil_material[soil] = material;
+    });
+    return childrenKept(project, id, list, function (p, each) {
+      var made = materialsIn(p, each)[soil];
+      return made === undefined ? null : made;
+    }, function (each, was) {
+      if (was == null) return;
+      var pinned = {};
+      pinned[soil] = was;
+      each.soil_material = Object.assign({}, each.soil_material || {}, pinned);
+    });
+  }
+
+  /* ── The material of a structure in a stage ────────────────────────── */
+
+  /* The structures that are made of a material (`Project.sectioned_structures`): the
+     sheet piles, wall panels and members, the anchors and the interfaces, by id. */
+  function sectionedStructures(project) {
+    var out = {};
+    ['beams', 'anchors', 'interfaces'].forEach(function (list) {
+      ((project && project[list]) || []).forEach(function (record) { out[record.id] = record; });
+    });
+    return out;
+  }
+
+  /* The project list of the materials a structure of `kind` takes
+     (`Project.section_library`): a sheet pile and a member the beam sections, a wall
+     panel the panel sections, an anchor the anchor sections, an interface the interface
+     sections. */
+  var SECTION_LISTS = { beam: 'beam_sections', member: 'beam_sections',
+                        panel: 'panel_sections', anchor: 'anchor_sections',
+                        anchor3d: 'anchor_sections', interface: 'interface_sections' };
+
+  function sectionListOf(record) {
+    return SECTION_LISTS[(record && record.kind) || 'beam'] || 'beam_sections';
+  }
+
+  /* `stages.sections_in`: the material of every structure in stage `id`, or of the
+     model as built for null, by the structure's id. Its own `section` with the stages'
+     `structure_section` over it, in order. */
+  function sectionsIn(project, id) {
+    var chosen = {};
+    (id == null ? [] : chainTo(project, id)).forEach(function (stage) {
+      Object.assign(chosen, stage.structure_section || {});
+    });
+    var has = Object.prototype.hasOwnProperty;
+    var structures = sectionedStructures(project);
+    var out = {};
+    Object.keys(structures).forEach(function (key) {
+      out[key] = has.call(chosen, key) ? chosen[key] : structures[key].section;
+    });
+    return out;
+  }
+
+  /* `stages.set_structure_section`: the structure `structure` made of `section` from
+     stage `id`; null, of the stage before's again. The material the stage before gives
+     it is no entry of the stage's own, and the stages after keep theirs. */
+  function setStructureSection(project, id, structure, section) {
+    var list = copy(stagesOf(project));
+    var stage = index(project)[id];
+    var inherited = sectionsIn(project, stage ? stage.parent : null)[structure];
+    list.forEach(function (each) {
+      if (each.id !== id) return;
+      each.structure_section = Object.assign({}, each.structure_section || {});
+      if (section == null || section === inherited) delete each.structure_section[structure];
+      else each.structure_section[structure] = section;
+    });
+    return childrenKept(project, id, list, function (p, each) {
+      var made = sectionsIn(p, each)[structure];
+      return made === undefined ? null : made;
+    }, function (each, was) {
+      if (was == null) return;
+      var pinned = {};
+      pinned[structure] = was;
+      each.structure_section = Object.assign({}, each.structure_section || {}, pinned);
+    });
+  }
+
+  /* `stages.prestress_in`: the prestress of every anchor in stage `id`, or of the
+     model as built for null, by id: its own with the stages' `anchor_prestress` over
+     it, in order. */
+  function prestressIn(project, id) {
+    var chosen = {};
+    (id == null ? [] : chainTo(project, id)).forEach(function (stage) {
+      Object.assign(chosen, stage.anchor_prestress || {});
+    });
+    var has = Object.prototype.hasOwnProperty;
+    var out = {};
+    ((project && project.anchors) || []).forEach(function (anchor) {
+      out[anchor.id] = has.call(chosen, anchor.id) ? chosen[anchor.id] : (anchor.prestress || 0);
+    });
+    return out;
+  }
+
+  /* `stages.set_anchor_prestress`: the anchor `anchor` with the prestress `prestress`
+     from stage `id`; null, the stage before's again. The prestress the stage before
+     gives it is no entry of the stage's own, and the stages after keep theirs. */
+  function setAnchorPrestress(project, id, anchor, prestress) {
+    var list = copy(stagesOf(project));
+    var stage = index(project)[id];
+    var inherited = prestressIn(project, stage ? stage.parent : null)[anchor];
+    list.forEach(function (each) {
+      if (each.id !== id) return;
+      each.anchor_prestress = Object.assign({}, each.anchor_prestress || {});
+      if (prestress == null || prestress === inherited) delete each.anchor_prestress[anchor];
+      else each.anchor_prestress[anchor] = prestress;
+    });
+    return childrenKept(project, id, list, function (p, each) {
+      var given = prestressIn(p, each)[anchor];
+      return given === undefined ? null : given;
+    }, function (each, was) {
+      if (was == null) return;
+      var pinned = {};
+      pinned[anchor] = was;
+      each.anchor_prestress = Object.assign({}, each.anchor_prestress || {}, pinned);
+    });
+  }
+
+  /* `stages.set_values`: the condition or load `condition` with the values `fields`
+     from stage `id`, over the ones it gives already; null, the stage before's values
+     again. */
   function setValues(project, id, condition, fields) {
     var list = copy(stagesOf(project));
-    var record = ((project && project.boundary_conditions) || []).filter(function (c) {
-      return c.id === condition;
-    })[0] || {};
+    var record = valuedRecord(project, condition) || {};
     var mine = (index(project)[id] || {}).condition_values || {};
     var touched = fields != null ? Object.keys(fields) : Object.keys(mine[condition] || {});
     list.forEach(function (stage) {
@@ -915,6 +1101,45 @@ App.Stages = (function () {
     });
   }
 
+  /* The stages once stage `stageId` gives `record` -- a boundary condition or a load --
+     the values in `fields`, only those a stage may change (`STAGE_VALUES`), over what the
+     stage before gives it: replacing what the stage gave it before. A field the same as
+     the stage before's is not the stage's own, so a stage left with none says nothing of
+     the record. What every window that edits a record in a stage saves. */
+  function editedValues(project, stageId, record, fields) {
+    var parent = chainTo(project, stageId).slice(-2, -1)[0] || null;
+    var inherited = Object.assign({}, record,
+                                  parent ? stageValues(project, parent.id)[record.id] || {}
+                                         : {});
+    var changed = {};
+    (STAGE_VALUES[record.kind] || []).forEach(function (field) {
+      if (fields[field] === undefined) return;
+      if (JSON.stringify(fields[field]) !== JSON.stringify(inherited[field] === undefined
+                                                            ? null : inherited[field])) {
+        changed[field] = fields[field];
+      }
+    });
+    var cleared = Object.assign({}, project, { stages: setValues(project, stageId, record.id,
+                                                                 null) });
+    return Object.keys(changed).length
+      ? setValues(cleared, stageId, record.id, changed) : cleared.stages;
+  }
+
+  /* `record` -- a boundary condition or a load -- as it is in stage `stageId`: with the
+     values that stage and the ones before it give it. Itself for null, or a record no
+     stage gives a value. */
+  function valuesIn(project, stageId, record) {
+    if (!record || stageId == null || !index(project)[stageId]) return record;
+    var given = stageValues(project, stageId)[record.id];
+    return given ? Object.assign({}, record, given) : record;
+  }
+
+  /* Whether stage `stageId` gives `record` a value of its own, or one the stages before
+     it gave: what its row in the menus marks. */
+  function hasValuesIn(project, stageId, record) {
+    return !!record && stageId != null && !!stageValues(project, stageId)[record.id];
+  }
+
   /* 'on', 'off' or -- for a group row whose parts differ -- 'mixed', in stage `id`. */
   function stateIn(project, id, keys) {
     var active = activeParts(project, id) || [];
@@ -922,13 +1147,86 @@ App.Stages = (function () {
     return !on ? 'off' : on === keys.length ? 'on' : 'mixed';
   }
 
-  /* Which part keys the viewport should not draw, given the selected stage.
+  /* ── The tabs that show one stage ────────────────────────────────────── */
 
-     Staged mode only. The other four modes are for building the model, and hiding
-     the excavated lifts in Soil mode would make a body the user is trying to draw
-     against vanish for a reason nothing on screen explains -- the stage list is not
-     even visible there. The dock only shows the stages panel in staged mode
-     (js/app.js:25-33), and this matches it.
+  /* The tabs that show the model as it is in the stage chosen in the list beside the
+     mode tabs: Soil, Structures and Flow conditions, where a part is switched on and
+     off in that stage, and Calculation settings (mode id "staged"), where the stage
+     is set up. Not Mesh: Kratos cannot change the mesh between stages, so a part a
+     stage switches off is still meshed, and the Mesh tab shows every part in every
+     stage. Not Results either, which shows the stage of the run on screen. */
+  var STAGE_MODES = ['soil', 'structures', 'flow', 'staged'];
+
+  function followsStage(mode) {
+    return STAGE_MODES.indexOf(mode) >= 0;
+  }
+
+  /* The list beside the mode tabs, as `{options: [{value, label, disabled}], value,
+     disabled, title}`. One list for every tab, so the stage chosen in one is the
+     stage the next one shows.
+
+     In a model tab it offers the project's stages in the order they run, the one
+     the stages panel has selected (`selectedId`) chosen. In the Mesh tab it is
+     greyed: one mesh serves every stage. In Results it offers the stages of the open
+     run, read from `results` (App.Results.state()): a run can be of an older version
+     of the project, so its own stages are what it can show, and a stage that wrote
+     nothing is greyed, as in the Results explorer.
+
+     `label` is what the closed list shows. In a model tab the stages are the
+     project's own, so the open list can change them: `add` puts a "+ New stage"
+     button under it (`added`), `edit` lets a right click on a stage delete it
+     (`removed`). Neither in Results, whose stages are the run's, nor in the Mesh tab. */
+  var PICKER_TITLES = {
+    model: 'The stage this tab shows. A part switched off in it is drawn faded; ' +
+           'its check box in the Model explorer switches it in this stage only.',
+    mesh: 'The mesh is the same in every stage: Kratos cannot change the mesh ' +
+          'between stages, so a part a stage switches off is still meshed.',
+    none: 'This project has no stages. "+ New stage" in this list adds the initial stage.',
+    results: 'The stage whose results are shown.',
+    noRun: 'No calculation is open. Calculate, or open a run in the Results menu.'
+  };
+
+  function picker(project, mode, phase, results) {
+    var model;
+    if (mode === 'results') {
+      var runStages = (results && results.run && results.stages) || [];
+      model = {
+        options: runStages.map(function (each) {
+          return { value: String(each.index), label: each.index + '  ' + each.stage,
+                   disabled: !each.results };
+        }),
+        value: results && results.stage != null ? String(results.stage) : '',
+        disabled: !runStages.length,
+        title: runStages.length ? PICKER_TITLES.results : PICKER_TITLES.noRun,
+        add: false, edit: false, empty: 'No results'
+      };
+    } else {
+      var sequence = order(project) || stagesOf(project);
+      var mesh = mode === 'mesh';
+      model = {
+        options: sequence.map(function (stage, position) {
+          return { value: stage.id, label: (position + 1) + '  ' + stage.name };
+        }),
+        value: sequence.length ? selectedId(project, phase) : '',
+        disabled: mesh,
+        title: mesh ? PICKER_TITLES.mesh
+          : sequence.length ? PICKER_TITLES.model : PICKER_TITLES.none,
+        add: !mesh, edit: !mesh, empty: 'No stages'
+      };
+    }
+    var shown = model.options.filter(function (o) { return o.value === model.value; })[0];
+    model.label = shown ? shown.label : model.empty;
+    delete model.empty;
+    return model;
+  }
+
+  /* Which part keys the viewport should not draw as active, given the selected stage.
+
+     In the tabs that follow the stage (`followsStage`) only. The viewport draws them
+     faded rather than not at all (viewport.js `stageGhosts`), so a part a stage
+     switched off can still be picked, edited, and switched back on -- in Soil and
+     Structures the user may be drawing against it. The Mesh tab hides nothing, for
+     the reason `STAGE_MODES` gives.
 
      Empty for an unstaged project, which is the compatibility case: one model, all of
      it, exported exactly as it always was. Empty too when no stage is selected or the
@@ -947,7 +1245,7 @@ App.Stages = (function () {
   }
 
   function hiddenKeys(project, stageId, mode) {
-    if (mode !== 'staged') return [];
+    if (!followsStage(mode)) return [];
     var active = activeParts(project, stageId);
     if (!active) return [];
     return stageableKeys(project).filter(function (key) {
@@ -983,6 +1281,7 @@ App.Stages = (function () {
     initialOf: initialOf, isInitial: isInitial,
     chainTo: chainTo, activeParts: activeParts, stageableKeys: stageableKeys,
     hiddenKeys: hiddenKeys, partLabel: partLabel, selectedId: selectedId,
+    STAGE_MODES: STAGE_MODES, followsStage: followsStage, picker: picker,
     order: order, branchProblem: branchProblem, rows: rows, overview: overview,
     startOf: startOf,
     added: added, inserted: inserted, removed: removed, copied: copied,
@@ -991,6 +1290,12 @@ App.Stages = (function () {
     waterIn: waterIn, waterView: waterView, stageValues: stageValues,
     setPhreaticLine: setPhreaticLine,
     setSoilWater: setSoilWater, setValues: setValues,
+    materialsIn: materialsIn, setSoilMaterial: setSoilMaterial,
+    sectionsIn: sectionsIn, setStructureSection: setStructureSection,
+    sectionListOf: sectionListOf,
+    prestressIn: prestressIn, setAnchorPrestress: setAnchorPrestress,
+    STAGE_VALUES: STAGE_VALUES, valuedRecord: valuedRecord, editedValues: editedValues,
+    valuesIn: valuesIn, hasValuesIn: hasValuesIn,
     resolveSolver: resolveSolver, solverRows: solverRows, solverSetting: solverSetting,
     solverLabel: solverLabel, iterates: iterates, editedSolver: editedSolver
   };
