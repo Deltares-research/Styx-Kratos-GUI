@@ -181,17 +181,32 @@ def _unpinned_water(project: Project) -> list[str]:
         "(for a dry model: Uniform, value 0, on the whole soil)."]
 
 
-def _soil_materials(project: Project) -> list[Material]:
-    """The materials the soil uses: each soil body's and the custom parts'."""
-    used = ({*project.soil_body_materials.values()}
-            | {part.mat for part in project.custom_parts if part.mat is not None})
+def _soil_materials(project: Project, stage: Stage | None = None) -> list[Material]:
+    """The materials the soil uses: each soil body's and the custom parts', in `stage`
+    -- its soil in the model then -- or in any stage for None. A stage may make a soil
+    of another material (`Stage.soil_material`, `stages.materials_in`); a project with
+    no stages, or whose stages do not linearise, has the materials it is built of."""
+    soils = ({*project.soil_body_materials}
+             | {part.key for part in project.custom_parts if part.mat is not None})
+    if stage is not None:
+        soils &= stages.active_parts(project, stage)
+        states: list[Stage | None] = [stage]
+    else:
+        try:
+            states = [*stages.linearise(project)] or [None]
+        except stages.StageError:
+            states = [None]
+    used = {material for state in states
+            for key, material in stages.materials_in(project, state).items()
+            if key in soils}
     return [m for m in project.materials if m.id in used]
 
 
-def _coupled_soils(project: Project) -> list[str]:
-    """The names of the soil materials in use that couple the water pressure to the
-    deformation (`GEO_DRAINAGE_TYPE` other than `CONSTANT_PW_FIELD`)."""
-    return [m.name for m in _soil_materials(project)
+def _coupled_soils(project: Project, stage: Stage | None = None) -> list[str]:
+    """The names of the soil materials in use -- in `stage`, or in any for None
+    (`_soil_materials`) -- that couple the water pressure to the deformation
+    (`GEO_DRAINAGE_TYPE` other than `CONSTANT_PW_FIELD`)."""
+    return [m.name for m in _soil_materials(project, stage)
             if m.variables.get("GEO_DRAINAGE_TYPE", "CONSTANT_PW_FIELD") != "CONSTANT_PW_FIELD"]
 
 
@@ -208,9 +223,6 @@ def _free_water_in_stages(project: Project) -> list[str]:
     pressures = _water_pressures(project)
     if not project.stages or not pressures:
         return []
-    coupled = _coupled_soils(project)
-    if not coupled:
-        return []
     try:
         order = stages.linearise(project)
     except stages.StageError:
@@ -219,7 +231,10 @@ def _free_water_in_stages(project: Project) -> list[str]:
     out: list[str] = []
     for stage in order:
         now = _fixed_in(project, stage)
-        if not now and not kept and not _wetting(project, stage):
+        # The soil of the stage: one a stage makes coupled is as much in want of a
+        # fixed pressure as one built coupled.
+        coupled = _coupled_soils(project, stage)
+        if coupled and not now and not kept and not _wetting(project, stage):
             out.append(
                 f"in stage {stage.name!r} no fixed water pressure condition is on and "
                 "none that keeps its values (Hydrostatic or Phreatic) was on before, so "

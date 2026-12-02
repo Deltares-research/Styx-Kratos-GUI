@@ -23,9 +23,10 @@ from core import session
 from core.geometry import solid_model
 from core.kratos import parameters, writer
 from core.model import drafts, script_writer, units
-from core.model.schemas import MeshRequest, Project
+from core.model.schemas import MeshRequest, Project, Stage
 from core.model.templates import blank_project, seed_project
 from tests import mdpa
+from tests.models import muskat as muskat_model
 
 MESH = MeshRequest(element_size=3.0, order=1)
 
@@ -481,6 +482,44 @@ def _coupled(project: Project) -> Project:
     for material in payload["materials"]:
         material["variables"]["GEO_DRAINAGE_TYPE"] = "FULLY_COUPLED"
     return Project.model_validate(payload)
+
+
+def test_a_soil_a_stage_makes_coupled_is_warned_about_as_one_built_coupled():
+    """The checks read the soil of each stage (`stages.materials_in`). The seed's ground
+    is loose sand (drained) in the first stage; a second stage that makes it stiff clay
+    (coupled), with nothing fixing its water, is warned about -- and the same stage
+    with the ground left drained is not."""
+    from core.kratos import condition_checks
+    built = section([])
+    drained = {key: "m2" for key in built.soil_body_materials}
+    coupled = {key: "m4" for key in built.soil_body_materials}
+
+    def warned(second: dict) -> list[str]:
+        project = _sequenced(
+            [condition("high", fluid_pressure_type="Uniform", value=0.0)],
+            [{"id": "p1", "name": "Wet", "soil_material": drained},
+             {"id": "p2", "name": "Dry", "parent": "p1", "deactivate": ["high"],
+              **second}])
+        return [w for w in condition_checks.warnings(project) if "is free there" in w]
+    assert not warned({})
+    free = warned({"soil_material": coupled})
+    assert len(free) == 1 and "stage 'Dry'" in free[0] and "'Clay, stiff'" in free[0], free
+
+
+def test_a_soil_a_stage_makes_without_permeability_is_refused_in_flow():
+    from core.kratos import condition_checks
+    built = muskat_model.muskat()
+    tight = built.materials[0].model_copy(update={
+        "id": "tight", "name": "tight",
+        "variables": {k: v for k, v in built.materials[0].variables.items()
+                      if k != "PERMEABILITY_XX"}})
+    project = muskat_model.muskat(
+        materials=[*built.materials, tight],
+        stages=[Stage(id="first", name="First", calculation="flow"),
+                Stage(id="made", name="Made tight", parent="first", calculation="flow",
+                      soil_material={"soil_soil": "tight"})])
+    assert "'tight' has no PERMEABILITY_XX" in (condition_checks.flow_refusal(project) or "")
+    assert condition_checks.flow_refusal(built) is None
 
 
 def test_a_stage_that_leaves_a_coupled_soil_s_water_free_is_warned_about():

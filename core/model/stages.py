@@ -416,7 +416,8 @@ def model_strategy(project: Project, stage: Stage | str) -> str | None:
     faces off is solved as if the project had none. Newton-Raphson where a soil in the
     stage has a retention law that makes its permeability depend on the water pressure
     (Kratos' `tests/Muskat/van_genuchten_hydrostatic`). One linear solve otherwise, as a
-    saturated soil's flow is linear in it (`saturated_hydrostatic`).
+    saturated soil's flow is linear in it (`saturated_hydrostatic`). The soil is the
+    stage's: a stage may make a soil of another material (`materials_in`).
     """
     if isinstance(stage, str):
         stage = next(each for each in project.stages if each.id == stage)
@@ -426,13 +427,8 @@ def model_strategy(project: Project, stage: Stage | str) -> str | None:
     if seepage(project) and any(condition.kind == "seepage" and condition.id in active
                                 for condition in project.boundary_conditions):
         return "newton_raphson_with_seepage"
-    # Keyed by body, as `core.kratos.writer._part_materials` is: a lift is still the
-    # layer it was dug out of.
-    material_of = {f"soil_{layer.id}": layer.mat for layer in project.layers}
-    material_of.update({key: material_of[key.partition("__")[0]]
-                        for key, *_ in project.soil_bodies()
-                        if key.partition("__")[0] in material_of})
-    material_of.update({part.key: part.mat for part in project.custom_parts if part.mat})
+    # Keyed by body, as `core.kratos.writer._part_materials` is.
+    material_of = materials_in(project, stage)
     known = {material.id: material for material in project.materials}
     for key in active:
         material = known.get(material_of.get(key, ""))

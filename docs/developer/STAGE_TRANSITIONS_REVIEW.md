@@ -244,12 +244,24 @@ problem in a single linear step.
 
 **Fix:** read `materials_in(project, stage)`.
 
+**Status: fixed.** `model_strategy` reads `materials_in(project, stage)`, which also
+covers a soil body's own material. Test:
+`test_a_flow_stage_s_strategy_follows_the_soil_the_stage_makes`.
+
 ## 4. The water warnings ignore the stage's materials
 
 `_soil_materials` in [condition_checks.py](../../core/kratos/condition_checks.py) reads the
 materials as built only. It feeds `_unpinned_water`, `_free_water_in_stages` and the flow
 refusal for a missing `PERMEABILITY_XX`. So a stage that makes a soil `FULLY_COUPLED`, with
 nothing holding its water, is not warned about.
+
+**Status: fixed.** `_soil_materials` takes a stage: the materials of the soil active in
+it, or of every stage for none. `_free_water_in_stages` asks for each stage's coupled
+soils, so it warns where a stage makes the soil coupled, and no longer where the soil
+coupled as built is drained in that stage. `_unpinned_water` and the flow refusal read
+the materials of every stage. Tests:
+`test_a_soil_a_stage_makes_coupled_is_warned_about_as_one_built_coupled` and
+`test_a_soil_a_stage_makes_without_permeability_is_refused_in_flow`.
 
 ## 5. A soil's stiffness change moves the Biot term slightly
 
@@ -357,6 +369,7 @@ hardening soil, would confirm the effect.
 1. The structure carry-over fix (section 1), with the null stages as live tests. **Done.**
 2. Clean property sets for each stage file (section 2). **Done.**
 3. `model_strategy` and the water warnings read `materials_in` (sections 3 and 4).
+   **Done.**
 4. Free a fixed water condition in the stage that switches it off, and revisit the test
    and checks that rely on the current behaviour (section 6).
 5. Leave an anchor out of the carry-over in the stage that changes its prestress
