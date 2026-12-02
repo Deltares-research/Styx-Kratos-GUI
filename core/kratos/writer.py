@@ -44,6 +44,7 @@ from core.kratos import deck_files, interfaces
 from core.kratos import materials, parameters
 from core.kratos.materials import material_parameters
 from core.model.schemas import (DRY, INTERPOLATE, STAGED_CONDITIONS, TARGET_ORDER, Beam,
+                                BeamSection,
                                 DisplacementCondition, FluxCondition, ImpermeableCondition,
                                 InterfaceSection, Material,
                                 LineLoad, Member,
