@@ -211,8 +211,9 @@ def write_deck(export: dict, directory: Path) -> list[str]:
     write_text(directory / PARAMETERS_NAME, export["project_parameters"])
     written.append(PARAMETERS_NAME)
     # A process of the deck's own, which Kratos imports from the directory the deck runs
-    # in: what a carried stress is measured with (`core.kratos.deck_files.CARRIED_STRESS_NAME`)
-    # and the flow element switch (`FLOW_ELEMENTS_NAME`).
+    # in: what a carried stress is measured with (`core.kratos.deck_files.CARRIED_STRESS_NAME`),
+    # the flow element switch (`FLOW_ELEMENTS_NAME`) and the free variable
+    # (`FREE_VARIABLE_NAME`).
     for name, text in (export.get("process_files") or {}).items():
         write_text(directory / name, text)
         written.append(name)

@@ -717,11 +717,13 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
         "stage_materials": other_materials,
         "project_parameters": processes,
         # Python processes the deck runs that are not Kratos' own, by the file name they
-        # go under beside the deck. There are two. What a carried stress is measured
+        # go under beside the deck. There are three. What a carried stress is measured
         # with is for a deck that carries the stress of a structure a stage makes of
         # another material, or of a prestressed anchor (`parameters._measure_carried_stress`).
         # The flow element switch is for a flow deck with a stage whose time integration
         # needs other elements than the .mdpa holds (`parameters._switch_flow_elements`).
+        # The free variable is for a deck with a stage that frees the nodes of an
+        # interpolated soil the stage before had (`parameters._free_water_pressure`).
         "process_files": {
             **({deck_files.CARRIED_STRESS_NAME:
                 deck_files.CARRIED_STRESS_SOURCE.read_text(encoding="utf-8")}
@@ -730,6 +732,9 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
             **({deck_files.FLOW_ELEMENTS_NAME:
                 deck_files.FLOW_ELEMENTS_SOURCE.read_text(encoding="utf-8")}
                if any(stage.flow_elements for stage in kratos_stages) else {}),
+            **({deck_files.FREE_VARIABLE_NAME:
+                deck_files.FREE_VARIABLE_SOURCE.read_text(encoding="utf-8")}
+               if any(parameters.freed_soils(water_pressures, kratos_stages)) else {}),
         },
         "stats": mesh.stats.to_dict(),
         "meshed_keys": mesh.meshed_keys,

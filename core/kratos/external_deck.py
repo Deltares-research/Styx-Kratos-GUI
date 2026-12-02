@@ -101,8 +101,9 @@ def input_files(deck: Deck) -> list[str]:
     taken along only when it is a file beside the deck. A module installed elsewhere is
     found where it is installed. A deck this application exported has one only when it
     measures a carried stress with values of its own
-    (`core.kratos.deck_files.CARRIED_STRESS_NAME`) or switches its flow elements
-    (`FLOW_ELEMENTS_NAME`)."""
+    (`core.kratos.deck_files.CARRIED_STRESS_NAME`), switches its flow elements
+    (`FLOW_ELEMENTS_NAME`) or frees the nodes of an interpolated soil
+    (`FREE_VARIABLE_NAME`)."""
     parameters = _parameters(deck)
     names = [deck.parameters]
     meshes: list[str] = []

@@ -80,7 +80,8 @@ App.Export = (function () {
     /* Python processes of the deck's own, which Kratos imports from the directory the
        deck runs in: what a carried stress is measured with, for a deck that carries a
        structure a stage makes of another material, or a prestressed anchor
-       (core/kratos/carried_stress.py), and the flow element switch. */
+       (core/kratos/carried_stress.py), the flow element switch, and the free variable
+       (core/kratos/free_variable_process.py). */
     Object.keys(result.process_files || {}).sort().forEach(function (name) {
       written.push({ name: name, text: result.process_files[name] });
     });

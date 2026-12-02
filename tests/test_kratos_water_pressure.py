@@ -21,7 +21,7 @@ import pytest
 
 from core import session
 from core.geometry import solid_model
-from core.kratos import parameters, writer
+from core.kratos import deck_files, parameters, writer
 from core.model import drafts, script_writer, units
 from core.model.schemas import MeshRequest, Project, Stage
 from core.model.templates import blank_project, seed_project
@@ -487,16 +487,19 @@ def _pressure(part: str | None, key: str, fluid_pressure_type: str = "Hydrostati
 
 def _second_stage_water(pressures: list[parameters.WaterPressure], first: set[str],
                         second: set[str], active: frozenset[str] | None = None
-                        ) -> list[tuple[str, bool]]:
+                        ) -> list[tuple[str, bool | str]]:
     """(part, is_fixed) of each water pressure process of the second of two stages,
-    the first having the keys `first` on and the second `second`."""
+    the first having the keys `first` on and the second `second`; "freed" for the deck's
+    own process that frees a part's nodes and sets nothing."""
     stages = [parameters.Stage(name="1_First", conditions=frozenset(first)),
               parameters.Stage(name="2_Second", conditions=frozenset(second),
                                active=active)]
     doc = json.loads(parameters.project_parameters([], [], stages,
                                                    water_pressures=pressures))
     listed = doc["stages"]["2_Second"]["stage_settings"]["processes"]
-    return [(p["Parameters"]["model_part_name"], p["Parameters"]["is_fixed"])
+    return [(p["Parameters"]["model_part_name"],
+             "freed" if p["python_module"] == deck_files.FREE_VARIABLE_MODULE
+             else p["Parameters"]["is_fixed"])
             for p in listed["constraints_process_list"]
             if p["Parameters"].get("variable_name") == "WATER_PRESSURE"]
 
@@ -519,11 +522,17 @@ DRAIN = _pressure("Left", "drain")
     # The part is gone from the stage: nothing names it there.
     (_pressure("Right", "river"), {"river"}, {"drain"}, frozenset({"Left"}),
      [("PorousDomain.Left", True)]),
-    # Freed, it would act after the stage's own pressures (`parameters._freed`).
+    # Written again, it would act after the stage's own pressures: the deck's own
+    # process frees its nodes, and sets nothing (`parameters._freed_soils`).
     (_pressure("Right", "interpolated", parameters.INTERPOLATE_LINE),
      {"interpolated", "drain"}, {"drain"}, None,
+     [("PorousDomain.Right", "freed"), ("PorousDomain.Left", True)]),
+    # A fixed pressure on the same part fixes its nodes again anyway.
+    (_pressure("Left", "interpolated", parameters.INTERPOLATE_LINE),
+     {"interpolated", "drain"}, {"drain"}, None,
      [("PorousDomain.Left", True)]),
-], ids=["hydrostatic", "phreatic", "uniform", "start values", "part gone", "interpolated"])
+], ids=["hydrostatic", "phreatic", "uniform", "start values", "part gone", "interpolated",
+        "interpolated, fixed again"])
 def test_which_pressure_a_stage_that_switches_it_off_frees(river, first, second, active,
                                                            expected):
     assert _second_stage_water([river, DRAIN], first, second, active) == expected

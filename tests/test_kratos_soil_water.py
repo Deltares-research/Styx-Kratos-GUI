@@ -15,9 +15,9 @@ import pytest
 
 from core import session
 from core.geometry import solid_model
-from core.kratos import condition_checks, writer
+from core.kratos import condition_checks, deck_files, writer
 from core.model import migration
-from core.model.schemas import (INTERPOLATE, ConditionsUpdate, MeshRequest, Project,
+from core.model.schemas import (DRY, INTERPOLATE, ConditionsUpdate, MeshRequest, Project,
                                 WaterPressureCondition)
 from core.model.templates import seed_project
 from core.session import EditRefused
@@ -332,15 +332,27 @@ def test_a_line_switched_off_leaves_its_soil_the_phreatic_line(gmsh_session):
 
 
 def test_an_interpolated_soil_is_off_when_all_the_water_is(gmsh_session):
-    """With its lines switched off, the second stage only frees the nodes they fixed
-    (`parameters._freed`). The interpolated soil is not freed with them: its process
-    would act after the stage's others."""
+    """With all its water switched off, the second stage frees the nodes the stage
+    before fixed: the lines' with their own processes, not fixed (`parameters._freed`),
+    and the interpolated soil's with the deck's own, which frees them first and sets
+    nothing (`parameters._freed_soils`): written again, Kratos' interpolation would act
+    after the stage's other pressures."""
     export = writer.export_project(staged(deactivate=["head", "phreatic"]), MESH)
-    assert [(p["model_part_name"], p["fluid_pressure_type"], p["is_fixed"])
+    assert [(p["model_part_name"], p.get("fluid_pressure_type"), p.get("is_fixed"))
             for p in water(export, "2_Second")] == [
+        ("PorousDomain.Clay", None, None),
         ("PorousDomain", "Phreatic_Multi_Line", False),
         ("PorousDomain.Aquifer", "Phreatic_Multi_Line", False)]
     assert len(water(export, "1_First")) == 3
+    assert deck_files.FREE_VARIABLE_NAME in export["process_files"]
+
+
+def test_an_interpolated_soil_fixed_again_by_the_stage_is_not_freed_first(gmsh_session):
+    """The clay made dry: a fixed zero on its own part fixes its nodes anyway."""
+    export = writer.export_project(staged(soil_water={"soil_L2": DRY}), MESH)
+    assert all("fluid_pressure_type" in p or "value" in p
+               for p in water(export, "2_Second"))
+    assert deck_files.FREE_VARIABLE_NAME not in export["process_files"]
 
 
 # ── Files saved when a drawn phreatic line was a pressure on that line only ──

@@ -70,6 +70,19 @@ FLOW_ELEMENTS_SOURCE = Path(__file__).with_name("flow_elements_process.py")
 """The file the deck's copy is made from. Read as text and never imported, like
 `CARRIED_STRESS_SOURCE`."""
 
+FREE_VARIABLE_NAME = "kratos_gui_free_variable.py"
+"""A process of the deck's own, shipped only in a deck with a stage that frees the nodes
+of an interpolated soil the stage before had: it frees a variable on a part's nodes and
+leaves their values, which no process of Kratos does. See
+`core/kratos/free_variable_process.py`, which is copied here unchanged. Kratos imports it
+by its module name (`FREE_VARIABLE_MODULE`) from the deck's directory."""
+
+FREE_VARIABLE_MODULE = Path(FREE_VARIABLE_NAME).stem
+
+FREE_VARIABLE_SOURCE = Path(__file__).with_name("free_variable_process.py")
+"""The file the deck's copy is made from. Read as text and never imported, like
+`CARRIED_STRESS_SOURCE`."""
+
 
 def write_text(path: Path, text: str) -> None:
     r"""Write `text` to `path` exactly as it is.

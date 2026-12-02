@@ -864,10 +864,10 @@ back to their own and lose what the stages before made of it, so the export warn
 each such stage after the first. To lower the water and let the soil follow it, fix the
 new level on the boundary instead.
 
-A soil that a stage takes off **interpolated** keeps its interpolated pressure, held, until
-a stage gives it water of its own: a head line, dry, or a phreatic line that comes on in
-that stage. If it goes back to the phreatic line that was already on, or to no water, its
-pressure stays held at the interpolated values.
+A soil that a stage takes off **interpolated** is no longer held at its interpolated
+pressure in that stage: it starts from that pressure and takes the water the stage gives
+it. If that is the phreatic line that was already on, or no water at all, its pressure is
+free there, as every other soil's is.
 
 ### Loads and supports in a stage
 

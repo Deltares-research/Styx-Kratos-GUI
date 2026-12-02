@@ -325,16 +325,27 @@ Tests:
   −65 kPa, where it was held at −350 to 0 kPa). A drained soil keeps its values node for
   node. These replace `test_a_stage_switches_the_water_and_a_hydrostatic_condition_s_values_stay`.
 
-**Not covered: an interpolated soil** (`Interpolate_Line`, which the writer fixes). Kratos'
-process sets and fixes its nodes in the first step's `ExecuteInitializeSolutionStep`,
-after every other process of the stage. Written again without fixing, it would do two
-things wrong. It would overwrite the start values the stage gives that soil. It would also
-free the boundary nodes that soil shares with a neighbour whose fixed pressure the stage
-has just set. So it is not freed. Its nodes stay fixed until a pressure of a later stage
-sets them: start values free them, and a fixed pressure fixes them again. A soil that goes
-back to a phreatic line already on, or to no water, keeps its interpolated pressure fixed.
-Freeing it needs a process of the deck's own that frees the nodes and sets nothing, which
-Kratos does not have.
+**An interpolated soil** (`Interpolate_Line`, which the writer fixes) needs a process of
+the deck's own. Kratos' process sets and fixes its nodes in the first step's
+`ExecuteInitializeSolutionStep`, after every other process of the stage. Written again
+without fixing, it would do two things wrong. It would overwrite the start values the
+stage gives that soil. It would also free the boundary nodes that soil shares with a
+neighbour whose fixed pressure the stage has just set.
+
+Every Kratos water pressure process that frees a node also sets its value. So the deck
+ships [free_variable_process.py](../../core/kratos/free_variable_process.py) as
+`kratos_gui_free_variable.py`, which frees `WATER_PRESSURE` on a part's nodes in
+`ExecuteInitialize` and sets nothing. `_freed_soils` writes it for each interpolated soil
+the stage switches off, by the same rule as `_freed`, before the stage's other pressures.
+A pressure the stage gives that soil then sets or fixes its nodes as it would any
+other's. A soil given none (the phreatic line already on, or no water) is free at the
+pressure it has.
+
+In Kratos ([test_live_soil_water.py](../../tests/kratos/test_live_soil_water.py)), a flow
+stage takes the clay off interpolated and gives it the phreatic line, already on as start
+values, while the aquifer's head drops to a flat +2 m. It is hydrostatic about +2 m at
+every node (0.5 Pa). Without the process the clay stays fixed at its interpolated
+pressure, and the stage is 30 kPa off.
 
 ## 7. A start-value water line resets the soil's pore pressure
 
@@ -462,8 +473,8 @@ surcharge.
 3. `model_strategy` and the water warnings read `materials_in` (sections 3 and 4).
    **Done.**
 4. Free a fixed water condition in the stage that switches it off, and revisit the test
-   and checks that rely on the current behaviour (section 6). **Done**, except for an
-   interpolated soil.
+   and checks that rely on the current behaviour (section 6). **Done**, an interpolated
+   soil with a process of the deck's own.
 5. Leave an anchor out of the carry-over in the stage that changes its prestress
    (section 8). **Done.**
 6. Warnings for an anchor's area change (section 1), start values written in a coupled

@@ -500,9 +500,10 @@ kratos-cli boundary dike.json add rain --face top --flux 1e-7   # 1e-7 m/s into 
   deck writes it again, not fixed, in the stage that switches it off: that frees its
   nodes at the values they have. A drained soil keeps those values; in a soil that
   couples the water pressure to the deformation the pressure is then free where nothing
-  else holds it, and the export warns about it. One exception: an interpolated soil
-  that a stage gives other water stays fixed at its interpolated pressure until a water
-  pressure of a stage sets it again. A condition a stage names cannot be removed; take it out of
+  else holds it, and the export warns about it. An interpolated soil that a stage gives
+  other water is freed too, by a process the deck ships (`kratos_gui_free_variable.py`),
+  which frees its nodes and sets nothing: Kratos' own interpolation would act after the
+  stage's other pressures. A condition a stage names cannot be removed; take it out of
   those stages first. A support is switched per stage the same way, and is on in every
   stage until one switches it off.
 - **Seepage face.** `--seepage` makes a seepage face, where water may leave the soil in a
