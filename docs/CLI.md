@@ -637,8 +637,9 @@ kratos-cli stages dike.json water flood                        # what the stage 
   material has another spacing.
 - **The prestress of an anchor in a stage.** `prestress STAGE ANCHOR PRESTRESS` gives an
   anchor another prestress (`TRUSS_PRESTRESS_PK2`, in the project's stress unit) from
-  that stage on: tensioned, re-tensioned or released there. `inherit` takes the stage
-  before's. As `section`, it is the stage's alone, `show` lists it, and the stage's
+  that stage on: tensioned, re-tensioned or released there. The anchor is locked off at
+  it, and starts that stage at that stress, whatever it carried at the end of the stage
+  before. `inherit` takes the stage before's. As `section`, it is the stage's alone, `show` lists it, and the stage's
   prestress goes into its materials file; the anchor's own prestress (`anchor set
   --prestress`) is the one it has as built.
 - **`set STAGE`** changes `--name`, `--calculation mechanical|flow`,

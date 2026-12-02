@@ -363,6 +363,16 @@ def test_a_stage_s_prestress_converts_with_the_project_s_units():
     assert converted.stages[1].anchor_prestress["tie"] == pytest.approx(2.0e4)
 
 
+def carried(export: dict, stage: str) -> list[str]:
+    """The deck parts whose stress `stage` carries from the stage before."""
+    doc = json.loads(export["project_parameters"])
+    listed = doc["stages"][stage]["stage_settings"]["processes"].get(
+        "auxiliary_process_list", [])
+    return [name.partition(".")[2] for p in listed
+            if p["python_module"] == "apply_final_stresses_of_previous_stage_to_initial_state"
+            for name in p["Parameters"]["model_part_name_list"]]
+
+
 def test_a_stage_with_another_prestress_writes_it_in_its_own_file(gmsh_session):
     payload = staged({"anchor_prestress": {"tie": 3.0e7}},
                      {"anchor_prestress": {"tie": 0.0}}).model_dump()
@@ -373,12 +383,48 @@ def test_a_stage_with_another_prestress_writes_it_in_its_own_file(gmsh_session):
                                      "3_Stage_3": deck_files.stage_materials_names(3)[0]}
     assert variables(export["materials"], "Tie")["TRUSS_PRESTRESS_PK2"] == 1.0e7
     assert variables(export["stage_materials"][changed], "Tie")["TRUSS_PRESTRESS_PK2"] == 3.0e7
-    # A carried anchor is measured without its prestress, so it counts it once.
-    assert deck_files.CARRIED_STRESS_NAME in export["process_files"]
 
 
-def test_an_anchor_first_tensioned_in_a_stage_is_measured_without_its_prestress(
-        gmsh_session):
+# ── An anchor tensioned in a stage ───────────────────────────────────────────
+#
+# A stage that gives an anchor another prestress tensions, re-tensions or releases it,
+# and locks it off at the new prestress: the anchor starts the stage at that, as one
+# installed in the stage does. Carried, Kratos would add the new prestress to the stress
+# the anchor ended the stage before with (`_Deck.tensioned`).
+
+def test_an_anchor_a_stage_gives_another_prestress_is_not_carried_into_it(gmsh_session):
+    payload = staged({"anchor_prestress": {"tie": 3.0e7}}, {},
+                     {"anchor_prestress": {"tie": 0.0}}).model_dump()
+    payload["anchors"][0]["prestress"] = 1.0e7
+    export = writer.export_project(Project.model_validate(payload), MESH)
+    tie = [[part for part in carried(export, stage) if part.startswith("Tie")]
+           for stage in ("2_Stage_2", "3_Stage_3", "4_Stage_4")]
+    assert tie == [[], ["Tie"], []], "re-tensioned, kept, released"
+    assert [part for part in carried(export, "2_Stage_2") if part.startswith("Pile")], \
+        "the rest is carried as ever"
+    # Carried in the stage that keeps it, and measured there without its prestress.
+    assert measured(export, "3_Stage_3") == {"Tie": {"TRUSS_PRESTRESS_PK2": 0.0}}
+
+
+def test_an_anchor_first_tensioned_in_a_stage_starts_it_at_its_prestress(gmsh_session):
     export = writer.export_project(staged({"anchor_prestress": {"tie": 3.0e7}}), MESH)
-    assert deck_files.CARRIED_STRESS_NAME in export["process_files"]
-    assert measured(export, "2_Stage_2") == {"Tie": {"TRUSS_PRESTRESS_PK2": 0.0}}
+    assert "Tie" not in carried(export, "2_Stage_2")
+    assert measured(export, "2_Stage_2") is None
+    assert deck_files.CARRIED_STRESS_NAME not in export["process_files"]
+
+
+def test_a_tendon_of_another_prestress_tensions_the_anchor_too(gmsh_session):
+    """The prestress is the one the anchor is written with: its own, or else its
+    tendon's (`materials.anchor_prestress`)."""
+    payload = staged({"structure_section": {"tie": STRONG}}, {}).model_dump()
+    payload["anchor_sections"][1]["variables"]["TRUSS_PRESTRESS_PK2"] = 1.0e8
+    export = writer.export_project(Project.model_validate(payload), MESH)
+    assert "Tie" not in carried(export, "2_Stage_2")
+    assert "Tie" in carried(export, "3_Stage_3")
+
+
+def test_a_stage_that_keeps_the_prestress_carries_the_anchor(gmsh_session):
+    """Another stiffness alone is no new prestress: measured with the one before."""
+    export = writer.export_project(staged({"structure_section": {"tie": STRONG}}), MESH)
+    assert "Tie" in carried(export, "2_Stage_2")
+    assert measured(export, "2_Stage_2") == {"Tie": {"YOUNG_MODULUS": TENDON_E}}

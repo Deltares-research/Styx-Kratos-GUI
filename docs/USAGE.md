@@ -934,7 +934,9 @@ The structure's numbers are shown read-only there, with a **Structural materials
 to change them. An anchor's prestress (`TRUSS_PRESTRESS_PK2`) is its own in a stage too:
 with a stage chosen, its row in the Selection explorer, and the field in its **Edit**
 window, give it that prestress from that stage on -- an anchor tensioned, re-tensioned or
-released in that stage. Its name, points, the ends of an anchor, the side of an interface
+released in that stage. The anchor is locked off at the new prestress: it starts that
+stage at that stress, whatever force it carried at the end of the stage before, as an
+anchor installed in the stage does. Its name, points, the ends of an anchor, the side of an interface
 and **Active** are its own in every stage, as one mesh serves them all. The Mesh
 tab, and a project without stages, show and change the structure's own material, as built,
 whose numbers can also be changed in place there.

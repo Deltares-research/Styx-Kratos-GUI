@@ -365,6 +365,24 @@ carry-over list (`final_stresses` in `_sequenced_stages`). It then starts that s
 exactly `A·P_new`, as it does in the stage that installs it. A release (P = 0) starts it at
 zero force.
 
+**Status: fixed.** `_tensioned` in [writer.py](../../core/kratos/writer.py) lists, for
+each stage, the anchors whose written prestress differs from the stage before's
+(`_Deck.tensioned`). That prestress is the one `materials.anchor_prestress` writes: the
+stage's `anchor_prestress`, or a tendon of another prestress. `_sequenced_stages` leaves
+those anchors out of that stage's carry-over. They are therefore also left out of the
+measure process, which only measures what is carried. An anchor that a stage only makes
+stiffer is still carried and measured with the stiffness of the stage before.
+
+A release starts at zero force only if the anchor's tendon has no prestress of its own.
+`materials.anchor_prestress` reads a prestress of 0 as "the tendon's". That was already
+so and is not changed here.
+
+In Kratos ([test_live_prestress.py](../../tests/kratos/test_live_prestress.py)), the strut
+carries −35.4 MPa after the second lift. A stage that re-tensions it to that stress is a
+null stage: 1.9e-10 m, where the stress is read to six digits off the support reaction.
+Carried as before, the same stage moved 0.47 mm: Kratos added the new prestress to the
+stress the strut carried. Re-tensioning it to +35.4 MPa instead moves it 0.39 mm.
+
 ## 9. Mohr-Coulomb hardening starts again each stage
 
 **Verdict: wrong, but it is Kratos' doing.** This comes from reading the source; no run has
@@ -407,6 +425,6 @@ hardening soil, would confirm the effect.
    and checks that rely on the current behaviour (section 6). **Done**, except for an
    interpolated soil.
 5. Leave an anchor out of the carry-over in the stage that changes its prestress
-   (section 8).
+   (section 8). **Done.**
 6. Warnings for an anchor's area change (section 1), start values written in a coupled
    sequence (section 7) and linear hardening across stages (section 9).

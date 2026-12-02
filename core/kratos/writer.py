@@ -600,6 +600,7 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
             name for state in [built] + [s for *_, s in stage_materials]
             for name, section, prestress, _ in structures_of(state)[2]
             if materials.anchor_prestress(section, prestress))),
+        tensioned=_tensioned([structures_of(state)[2] for *_, state in stage_materials]),
         scheduled=tuple(surface_water.scheduled.items()),
         flow_elements=(tuple((names[key], element) for key, element, rows in soil_blocks
                              if rows) if flow else ()),
@@ -789,6 +790,12 @@ class _Deck:
     """The anchors written with a prestress (`materials.anchor_prestress`). A stage that
     carries one's stress measures it with a prestress of zero, until Kratos counts the
     prestress once (`parameters.Stage.prestressed`, TEMPORARY)."""
+    tensioned: tuple[frozenset[str], ...] = ()
+    """By stage index in execution order, the anchors whose prestress the stage changes
+    from the stage before's (`_tensioned`). Such an anchor is tensioned, re-tensioned or
+    released there and locked off at its new prestress, so the stage does not carry the
+    stress it ended the stage before with. Empty for a deck whose stages change no
+    prestress."""
     scheduled: tuple[tuple[str, frozenset[int]], ...] = ()
     """Parts alive in the stages listed, by index in execution order, and in no other,
     whatever `owners` says: the water on the ground (`_water_surface_loads`), whose
@@ -919,8 +926,14 @@ def _sequenced_stages(project: Project, deck: _Deck,
         # reference leaves the anchor out of stage 5. Kratos' own `building_pit` deck
         # also leaves it out of stages 6 and 7. Running the staged excavation showed that
         # this loses the strut's force at each stage start, so here it is carried.
+        # Except an anchor the stage gives another prestress: it is locked off at that,
+        # and starts the stage at it as one installed in the stage does. Carried, Kratos
+        # would add the new prestress to the stress the anchor ended with
+        # (docs/developer/STAGE_TRANSITIONS_REVIEW.md, section 8).
+        tensioned = deck.tensioned[index] if index < len(deck.tensioned) else frozenset()
         carried = () if first else tuple(name for name in deck.interfaces + deck.structures
-                                         if name in live and name in was)
+                                         if name in live and name in was
+                                         and name not in tensioned)
         beams = tuple(name for name in deck.beams if name in live)
         contacts = tuple(name for name in deck.interfaces if name in live)
 
@@ -1044,6 +1057,22 @@ def _measured_with(kratos_stages: list[parameters.Stage], texts: dict[str, str |
         out.append(dataclasses.replace(stage, measured_with=tuple(measured))
                    if measured else stage)
     return out
+
+
+def _tensioned(anchors_by_stage: list[list[tuple[str, Any, float, int]]]
+               ) -> tuple[frozenset[str], ...]:
+    """By stage index, the anchors whose prestress -- the `TRUSS_PRESTRESS_PK2` they are
+    written with (`materials.anchor_prestress`) -- differs from the stage before's: the
+    stage's own `Stage.anchor_prestress`, or a tendon of another prestress
+    (`Stage.structure_section`). `anchors_by_stage` is each stage's anchor property
+    sets, (part name, section, prestress, dimension), in execution order
+    (`_stage_materials`); empty for a deck whose stages change no material, which
+    tensions none. The first stage has no stage before."""
+    written = [{name: materials.anchor_prestress(section, prestress)
+                for name, section, prestress, _ in anchors} for anchors in anchors_by_stage]
+    return tuple(frozenset(name for name, value in now.items()
+                           if name in before and before[name] != value)
+                 for before, now in zip([{}] + written, written))
 
 
 def _materials_file(deck: _Deck, index: int, k0: bool) -> str:

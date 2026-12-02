@@ -1772,7 +1772,9 @@ class Stage(Base):
     stress -- an anchor tensioned, re-tensioned or released in that stage. An anchor it
     does not name keeps the prestress of the stage before, and the first stage starts
     from the anchor's own. Resolved by `core.model.stages.prestress_in`; the deck writes
-    it into the materials file of the stage, as it does `structure_section`."""
+    it into the materials file of the stage, as it does `structure_section`. The anchor
+    is locked off at it: it starts the stage at that stress, whatever it carried before,
+    as an anchor installed in the stage does (`core.kratos.writer._Deck.tensioned`)."""
     condition_values: dict[Ident, dict[str, Any]] = Field(default_factory=dict)
     """The values a boundary condition or a load has from this stage on, over the ones of
     the stage before: its id to some of its fields (`STAGE_VALUES`), so one water pressure
