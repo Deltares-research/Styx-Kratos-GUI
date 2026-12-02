@@ -144,3 +144,11 @@ def test_rule_14_a_stage_that_reads_the_mesh_twice(export):
     first["stage_settings"]["solver_settings"]["model_import_settings"] = {
         "input_type": "mdpa", "input_filename": "x"}
     assert "rule 14" in rules(check_deck(broken(export, project_parameters=json.dumps(p))))
+
+
+def test_rule_16_a_stage_reading_a_materials_file_that_was_not_written(export):
+    p = params(export)
+    last = list(p["stages"].values())[-1]
+    last["stage_settings"]["solver_settings"]["material_import_settings"] = {
+        "materials_filename": "MaterialParameters_stage_9.json"}
+    assert "rule 16" in rules(check_deck(broken(export, project_parameters=json.dumps(p))))

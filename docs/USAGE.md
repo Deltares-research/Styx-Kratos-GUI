@@ -882,6 +882,55 @@ surface load are one load in 2D and 3D: a switch of dimension takes the forces e
 gives it along. In `kratos-cli` the same change is `stages value` with `--components`,
 `--pressure`, `--reference-coordinate` or `--fix` (see [CLI.md](CLI.md)).
 
+### The material of a soil in a stage
+
+A stage can improve or replace ground: from that stage on, a soil is made of another
+material. Choose the stage in the Stage list beside the mode tabs, select the soil in Soil
+mode -- a layer, a piece of one, or a soil surface -- and choose its material on the
+**Material** row of the Selection explorer. With a stage chosen, a **Stage** row above it
+names that stage, and the material you choose is the soil's from that stage on. The
+soil's own material, as built, stays the same: the Mesh tab, and a project without stages,
+show that one. The Model explorer names the material of the chosen stage after each soil,
+and the viewport draws the soil in that material's colour.
+
+As for the water, each change applies to the selected stage only: the stages after it keep
+the material they had. Choosing the material that the stage before gives the soil takes
+the stage's own change away. A material that a stage uses cannot be deleted. A material
+given to a layer is the material of every piece of the layer that has no material of its
+own in that stage.
+
+The deck gives each stage made of other materials than the model as built a materials
+file of its own, `MaterialParameters_stage_<n>.json`, named after the first stage that
+uses it; Kratos reads the materials again when each stage starts, as it does for the K0
+stage's own file. A K0 stage made of other materials reads
+`initial_materials_stage_<n>.json`. In `kratos-cli` the same change is `stages
+soil-material` (see [CLI.md](CLI.md)).
+
+### The section of a structure in a stage
+
+A stage can change what a structure is made of: from that stage on, a sheet pile, wall,
+member, anchor or interface reads another section of its library -- a wall that
+corrodes, an anchor re-tensioned with another tendon, a contact that softens. Choose the
+stage in the Stage list beside the mode tabs, select the structure in Structures mode, and
+choose its section on the **Section** row (**Tendon** for an anchor, **Contact** for an
+interface) of the Selection explorer. With a stage chosen, a **Stage** row above it names
+that stage, and the rows below show the numbers of the section of that stage. The list
+offers every section of the structure's library, and last **New, from** *section*…: a
+copy of the section shown, named after the stage, which the structure is made of from
+that stage on. Change its numbers in the rows below. A number you change changes that
+section in the library, for every structure and stage that uses it -- which is why a
+stage that needs numbers of its own starts from a new section. The structure's own
+section, as built, stays the same: the Mesh tab, and a project without stages, show that
+one.
+
+As for a soil's material, each change applies to the selected stage only, choosing the
+section the stage before gives takes the stage's own change away, and a section that a
+stage uses cannot be deleted. The stage's numbers go into its materials file
+(`MaterialParameters_stage_<n>.json`), the same file as the soil materials it changes. In
+a 3D model a sheet pile is a wall as wide as its section's spacing when the model is
+built, and keeps that width in every stage. In `kratos-cli` the same change is `stages
+section` (see [CLI.md](CLI.md)).
+
 ### Stage settings
 
 In the **Stages** window, select a stage and set:

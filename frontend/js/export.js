@@ -58,8 +58,9 @@ App.Export = (function () {
     return App.Download.write(target, filename, text, mime || 'text/plain');
   }
 
-  /* The deck's files, named as they are inside the archive. One more for a staged
-     deck: its K0 stage reads a materials file of its own. */
+  /* The deck's files, named as they are inside the archive. More for a staged deck:
+     its K0 stage reads a materials file of its own, as does a stage that makes a soil
+     of another material. */
   function files(result, deckName) {
     var written = [{ name: deckName, text: result.mdpa }];
     if (result.materials) {
@@ -68,6 +69,11 @@ App.Export = (function () {
     if (result.initial_materials) {
       written.push({ name: 'initial_materials.json', text: result.initial_materials });
     }
+    /* And one for each stage made of other soils than the model as built
+       (`Stage.soil_material`), under the name its parameters read it by. */
+    Object.keys(result.stage_materials || {}).sort().forEach(function (name) {
+      written.push({ name: name, text: result.stage_materials[name] });
+    });
     if (result.project_parameters) {
       written.push({ name: 'ProjectParameters.json', text: result.project_parameters });
     }

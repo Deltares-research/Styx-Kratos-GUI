@@ -309,12 +309,19 @@ App.Model = (function () {
     return App.matById(own[key] || layer.mat);
   }
 
+  /* The row of the soil `key`, called `name` and made of `built` as built, in the
+     colour `swatch`. It keeps all three, so that relabelSoil can name the material
+     the stage on screen makes it of instead, and back. */
+  function soilRow(name, key, built, swatch) {
+    return { label: name + '  ·  ' + built.name, swatch: swatch, leaf: true, eye: true,
+             obj: key, soilName: name, builtMaterial: built, builtSwatch: swatch };
+  }
+
   function layerChildren(layer) {
     var labels = (App.PROJECT && App.PROJECT.soil_body_labels) || {};
     return layerBodies(layer).map(function (key) {
       var m = bodyMaterial(layer, key);
-      return { label: (labels[key] || layer.name) + '  ·  ' + m.name,
-               swatch: m.color, leaf: true, eye: true, obj: key };
+      return soilRow(labels[key] || layer.name, key, m, m.color);
     });
   }
 
@@ -337,8 +344,7 @@ App.Model = (function () {
     var labels = (App.PROJECT && App.PROJECT.soil_body_labels) || {};
     return keys.map(function (key) {
       var m = bodyMaterial(part, key);
-      return { label: (labels[key] || part.label) + '  ·  ' + m.name,
-               swatch: m.color, leaf: true, eye: true, obj: key };
+      return soilRow(labels[key] || part.label, key, m, m.color);
     });
   }
 
@@ -800,8 +806,7 @@ App.Model = (function () {
 
   /* Labelled the way a stack layer is: name, then the material it is made of. */
   function soilBodyChild(part) {
-    return { label: part.label + '  ·  ' + App.matById(part.mat).name,
-             swatch: part.color, leaf: true, eye: true, obj: part.key };
+    return soilRow(part.label, part.key, App.matById(part.mat), part.color);
   }
 
   /* A part with a material is a soil body, so it gets the same editable Material
@@ -2199,6 +2204,163 @@ App.Model = (function () {
     return props;
   }
 
+  /* ── A soil's material in the stage on screen ───────────────────────────
+     A stage may make a soil of another material (`Stage.soil_material`). In a tab that
+     shows a stage, the Material row of a layer, a piece of one, or a drawn soil surface
+     is the material of that stage, preceded by a Stage row, and choosing another makes
+     the soil of it from that stage on (App.Stages.setSoilMaterial): `soilViews` holds
+     the choice, which `stagedSoilEdit` hands the commit. The row's own editor, which
+     changes the soil as built, is kept on the row and put back where no stage is
+     shown. The row is changed in place rather than built again, which keeps what the
+     geometry filled in since (the Volume row, `setVolumes`). */
+  var soilViews = {};
+
+  function isSoilKey(key) {
+    var S = App.Stages;
+    return !!key && !!S && !!S.materialsIn && !!App.PROJECT
+      && Object.prototype.hasOwnProperty.call(S.materialsIn(App.PROJECT, null), key);
+  }
+
+  function restageSoil(key, props, stage) {
+    delete soilViews[key];
+    var general = props && props.groups && props.groups.General;
+    if (!general) return;
+    for (var i = general.length - 1; i >= 0; i -= 1) {
+      if (general[i].stagedSoil) general.splice(i, 1);
+    }
+    var row = general.filter(function (each) { return each[0] === 'Material'; })[0];
+    if (!row || !row[4]) return;
+    if (!row.builtEditor) {
+      row.builtEditor = row[4];
+      row.builtName = row[1];
+    }
+    var made = stage && App.Stages && App.Stages.materialsIn
+      ? App.Stages.materialsIn(App.PROJECT, stage.id)[key] : undefined;
+    if (made === undefined) {
+      row[1] = row.builtName;
+      row[4] = row.builtEditor;
+      return;
+    }
+    var view = { mat: made };
+    soilViews[key] = { stageId: stage.id, stageName: stage.name, view: view, shown: made };
+    row[1] = App.matById(made).name;
+    row[4] = {
+      kind: 'select', options: row.builtEditor.options,
+      get: function () { return view.mat; },
+      set: function (value) { view.mat = value || made; return null; }
+    };
+    var said = ['Stage', stage.name, '', true];
+    said.stagedSoil = true;
+    general.splice(general.indexOf(row), 0, said);
+  }
+
+  /* The material the Selection explorer chose for the soil `key` in the stage on
+     screen -- `{soil, material, stageId, stageName}` -- or null when it chose none
+     since the call before. */
+  function stagedSoilEdit(key) {
+    var held = key != null ? soilViews[key] : null;
+    if (!held || held.view.mat === held.shown) return null;
+    held.shown = held.view.mat;
+    return { soil: key, material: held.view.mat, stageId: held.stageId,
+             stageName: held.stageName };
+  }
+
+  /* ── A structure's section in the stage on screen ───────────────────────
+     A stage may make a structure of another section of its library
+     (`Stage.structure_section`): a sheet pile, wall panel or member of another
+     profile, an anchor of another tendon, an interface of another contact. In a tab
+     that shows a stage, the structure's rows are those of the section of that stage --
+     its General row naming the section a choice, preceded by a Stage row, and its
+     Section, Tendon or Contact group that section's numbers. Choosing another section
+     there makes the structure of it from that stage on (App.Stages.setStructureSection):
+     `sectionViews` holds the choice, which `stagedSectionEdit` hands the commit. The
+     last choice, `NEW_SECTION`, is a copy of the section shown, made the structure's
+     from that stage on: the way to give a stage numbers of its own, which the rows then
+     edit. The numbers edit that section of the library, as they edit the structure's
+     own section where no stage is shown. */
+  var sectionViews = {};
+  var NEW_SECTION = '__new_section__';
+
+  /* The General row that names what a structure of each kind is made of. */
+  var SECTION_ROWS = { beam: 'Section', panel: 'Section', member: 'Section',
+                       anchor: 'Tendon', anchor3d: 'Tendon', interface: 'Contact' };
+
+  /* The working copy of the sheet pile, wall, member, anchor or interface `key`, with
+     the function that builds its rows, or null. */
+  function sectionedWorkingRecord(key) {
+    var lists = [[App.BEAMS || [], beamProps], [App.ANCHORS || [], anchorProps],
+                 [App.INTERFACES || [], interfaceProps]];
+    for (var i = 0; i < lists.length; i += 1) {
+      var found = lists[i][0].filter(function (record) { return record.id === key; })[0];
+      if (found) return { record: found, build: lists[i][1] };
+    }
+    return null;
+  }
+
+  /* The sections `record` may be made of (`Project.section_library`). */
+  function sectionLibrary(record) {
+    if (record.kind === 'panel') return App.PANEL_SECTIONS || [];
+    if (record.kind === 'anchor' || record.kind === 'anchor3d') return App.ANCHOR_SECTIONS || [];
+    if (record.kind === 'interface') return App.INTERFACE_SECTIONS || [];
+    return App.BEAM_SECTIONS || [];
+  }
+
+  /* The rows of the structure `record` through `build`: as built, or, with a `stage` on
+     screen, of the section that stage makes it of. Built with the record's section set
+     to that one for the moment, so every row reads it; the record keeps its own. */
+  function sectionedProps(record, build, stage) {
+    delete sectionViews[record.id];
+    var S = App.Stages;
+    var made = stage && S && S.sectionsIn && App.PROJECT
+      ? S.sectionsIn(App.PROJECT, stage.id)[record.id] : undefined;
+    if (made === undefined) return build(record);
+    var own = record.section;
+    var props;
+    record.section = made;
+    try { props = build(record); } finally { record.section = own; }
+    props.stagedSection = true;
+    var general = props.groups && props.groups.General;
+    var row = general && general.filter(function (each) {
+      return each[0] === SECTION_ROWS[record.kind];
+    })[0];
+    if (!row) return props;
+    var view = { section: made };
+    sectionViews[record.id] = { stageId: stage.id, stageName: stage.name, view: view,
+                                shown: made, made: made };
+    row[3] = false;
+    row[4] = {
+      kind: 'select',
+      options: function () {
+        var library = sectionLibrary(record);
+        var current = library.filter(function (each) { return each.id === made; })[0];
+        return library.map(function (each) {
+          return { value: each.id, text: each.name || each.id };
+        }).concat([{ value: NEW_SECTION,
+                     text: 'New, from ' + ((current && current.name) || made) + '…' }]);
+      },
+      get: function () { return view.section; },
+      set: function (value) { view.section = value || made; return null; }
+    };
+    general.splice(general.indexOf(row), 0, ['Stage', stage.name, '', true]);
+    return props;
+  }
+
+  /* The section the Selection explorer chose for the structure `key` in the stage on
+     screen -- `{structure, section, copyOf, stageId, stageName}`, `copyOf` the section
+     to copy for "New, from" (and `section` null) -- or null when it chose none since
+     the call before. */
+  function stagedSectionEdit(key) {
+    var held = key != null ? sectionViews[key] : null;
+    if (!held || held.view.section === held.shown) return null;
+    held.shown = held.view.section;
+    // A new section: a copy of the one the stage gave it, which the commit adds to the
+    // library (`copyOf`), with no id yet.
+    var fresh = held.view.section === NEW_SECTION;
+    return { structure: key, section: fresh ? null : held.view.section,
+             copyOf: fresh ? held.made : null, stageId: held.stageId,
+             stageName: held.stageName };
+  }
+
   /* The working copy of the load, normal load or condition `key`, or null. */
   function valuedWorkingRecord(key) {
     var lists = [App.LOADS || [], App.NORMAL_LOADS || [], App.BOUNDARY_CONDITIONS || []];
@@ -2251,6 +2413,21 @@ App.Model = (function () {
      runs before it shows `key`: the tab or the stage may have changed since. */
   function syncStagedProps(key) {
     if (!key || !App.OBJECT_PROPS) return;
+    if (isSoilKey(key)) {
+      restageSoil(key, App.OBJECT_PROPS[key], shownStage());
+      return;
+    }
+    // A structure: built again where a stage is shown, or where one was.
+    var sectioned = sectionedWorkingRecord(key);
+    if (sectioned) {
+      var stage = shownStage();
+      var current = App.OBJECT_PROPS[key];
+      if (!stage && !(current && current.stagedSection)) return;
+      var rows = sectionedProps(sectioned.record, sectioned.build, stage);
+      addMeshRows(key, rows);
+      App.OBJECT_PROPS[key] = rows;
+      return;
+    }
     var record = valuedWorkingRecord(key);
     if (!record) return;
     var build = (App.LOADS || []).indexOf(record) >= 0 ? loadProps
@@ -2260,11 +2437,40 @@ App.Model = (function () {
     App.OBJECT_PROPS[key] = props;
   }
 
+  /* The soil rows of the Model explorer named for the tab and the stage on screen:
+     each names the material that stage makes it of, in its colour, or its own as built
+     (`soilRow`). Changed in place, so a row keeps everything else it has. Run by
+     rebuildDerived, and before the tree is mounted (js/patches.js), as the tab or the
+     stage may have changed since. Answers whether a row reads otherwise than it did. */
+  function relabelSoil() {
+    var stage = shownStage();
+    var made = stage && App.Stages && App.Stages.materialsIn
+      ? App.Stages.materialsIn(App.PROJECT, stage.id) : {};
+    var changed = false;
+    soilNodes().forEach(function (node) {
+      (node.children || []).forEach(function (row) {
+        if (!row.soilName || !row.builtMaterial) return;
+        var m = made[row.obj] && made[row.obj] !== row.builtMaterial.id
+          ? App.matById(made[row.obj]) : row.builtMaterial;
+        var label = row.soilName + '  ·  ' + m.name;
+        var swatch = m === row.builtMaterial ? row.builtSwatch : m.color;
+        if (label !== row.label || swatch !== row.swatch) {
+          row.label = label;
+          row.swatch = swatch;
+          changed = true;
+        }
+      });
+    });
+    return changed;
+  }
+
   function rebuildDerived() {
     var layers = App.LAYERS || [];
     var loads = App.LOADS || [];
     var stage = shownStage();
     stageViews = {};
+    soilViews = {};
+    sectionViews = {};
     var customParts = (App.PROJECT && App.PROJECT.custom_parts) || [];
 
     /* A custom part with a material is soil, so it sits under Soil beside the
@@ -2287,6 +2493,8 @@ App.Model = (function () {
       node.count = layerRows.length + partRows.length;
       node.children = layerRows.concat(partRows);
     });
+    // Named for the stage on screen, which may make a soil of another material.
+    relabelSoil();
 
     customGeometryNode.count = plainParts.length;
     customGeometryNode.children = plainParts.map(customPartChild);
@@ -2331,6 +2539,12 @@ App.Model = (function () {
         if (body) App.OBJECT_PROPS[key] = bodyProps(partOwner(part), body, key);
       });
     });
+    // Each soil's Material row is that of the stage on screen.
+    if (App.Stages && App.Stages.materialsIn && App.PROJECT) {
+      Object.keys(App.Stages.materialsIn(App.PROJECT, null)).forEach(function (key) {
+        if (App.OBJECT_PROPS[key]) restageSoil(key, App.OBJECT_PROPS[key], stage);
+      });
+    }
 
     var loadNode = findLoadConditionsNode();
     loadNode.count = loads.length;
@@ -2350,7 +2564,10 @@ App.Model = (function () {
       return { label: beam.name, icon: 'wall', leaf: true, eye: true, obj: beam.id };
     });
     previousBeamKeys.forEach(function (key) { delete App.OBJECT_PROPS[key]; });
-    beams.forEach(function (beam) { App.OBJECT_PROPS[beam.id] = beamProps(beam); });
+    // Each of the section the stage on screen makes it of (`sectionedProps`).
+    beams.forEach(function (beam) {
+      App.OBJECT_PROPS[beam.id] = sectionedProps(beam, beamProps, stage);
+    });
     previousBeamKeys = beams.map(function (beam) { return beam.id; });
 
     var anchors = App.ANCHORS || [];
@@ -2361,7 +2578,9 @@ App.Model = (function () {
                obj: anchor.id };
     });
     previousAnchorKeys.forEach(function (key) { delete App.OBJECT_PROPS[key]; });
-    anchors.forEach(function (a) { App.OBJECT_PROPS[a.id] = anchorProps(a); });
+    anchors.forEach(function (a) {
+      App.OBJECT_PROPS[a.id] = sectionedProps(a, anchorProps, stage);
+    });
     previousAnchorKeys = anchors.map(function (anchor) { return anchor.id; });
 
     var contacts = App.INTERFACES || [];
@@ -2373,7 +2592,7 @@ App.Model = (function () {
     });
     previousInterfaceKeys.forEach(function (key) { delete App.OBJECT_PROPS[key]; });
     contacts.forEach(function (record) {
-      App.OBJECT_PROPS[record.id] = interfaceProps(record);
+      App.OBJECT_PROPS[record.id] = sectionedProps(record, interfaceProps, stage);
     });
     previousInterfaceKeys = contacts.map(function (record) { return record.id; });
 
@@ -2541,6 +2760,8 @@ App.Model = (function () {
     projectTitle: projectTitle, syncTitle: syncTitle,
     rebuildDerived: rebuildDerived, setVolumes: setVolumes, setMeshStats: setMeshStats,
     stagedEdit: stagedEdit, syncStagedProps: syncStagedProps,
+    stagedSoilEdit: stagedSoilEdit, relabelSoil: relabelSoil,
+    stagedSectionEdit: stagedSectionEdit,
     surfaceWaterStages: surfaceWaterStages,
     clearMeshStats: clearMeshStats,
     setImportedParts: setImportedParts,

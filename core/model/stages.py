@@ -278,6 +278,40 @@ def with_values(condition: R, fields: dict | None) -> R:
     return type(condition).model_validate({**condition.model_dump(), **fields})
 
 
+def materials_in(project: Project, stage: Stage | str | None) -> dict[str, str]:
+    """The material of every soil in `stage`, or of the model as built for None: each
+    layer (`soil_<id>`), each soil body cut off a layer or a surface, and each custom
+    part with a material, keyed as `Project.soil_part_keys` names them, to a material's
+    id.
+
+    Each is its own as built (`Project.soil_body_materials`, a layer's or part's `mat`)
+    with the stages' `soil_material` over it, in order. A body's own entry wins over its
+    layer's or surface's, which stands for every piece without one -- as `water_in`
+    reads `soil_water`."""
+    own = {f"soil_{layer.id}": layer.mat for layer in project.layers}
+    own.update(project.soil_body_materials)
+    own.update({part.key: part.mat for part in project.custom_parts if part.mat})
+    chosen: dict[str, str] = {}
+    for each in _chain_to(project, stage) if stage is not None else []:
+        chosen.update(each.soil_material)
+    return {key: chosen.get(key, chosen.get(key.partition("__")[0], mat))
+            for key, mat in own.items()}
+
+
+def sections_in(project: Project, stage: Stage | str | None) -> dict[str, str]:
+    """The section of every structure in `stage`, or of the model as built for None:
+    each sheet pile, wall panel, member, anchor and interface, by id, to the id of a
+    section of its library (`Project.section_library`).
+
+    Each is its own `section` as built with the stages' `structure_section` over it, in
+    order, as `materials_in` reads `soil_material`."""
+    chosen: dict[str, str] = {}
+    for each in _chain_to(project, stage) if stage is not None else []:
+        chosen.update(each.structure_section)
+    return {key: chosen.get(key, record.section)
+            for key, record in project.sectioned_structures().items()}
+
+
 def loads_in(project: Project, stage: Stage | str | None) -> dict[str, AnyLoad]:
     """Every load and normal load, by id, with the values `stage` gives it
     (`Stage.condition_values`): what the deck writes for it in that stage, and the
@@ -700,6 +734,58 @@ def set_soil_water(project: Project, id: str, soil: str, water: str | None) -> l
 
     def pin(stage: Stage, was: str) -> None:
         stage.soil_water = {**stage.soil_water, soil: was}
+
+    return _children_kept(project, id, listed, read, pin)
+
+
+def set_soil_material(project: Project, id: str, soil: str,
+                      material: str | None) -> list[Stage]:
+    """The soil `soil` made of `material` from stage `id`; None, of the stage before's
+    again. A material that is the one the stage before gives the soil is no entry of the
+    stage's own: then the stage says nothing of the soil, which is the same."""
+    listed = _copies(project)
+    before = next((stage.parent for stage in project.stages if stage.id == id), None)
+    inherited = materials_in(project, before).get(soil)
+    for stage in listed:
+        if stage.id == id:
+            stage.soil_material = dict(stage.soil_material)
+            if material is None or material == inherited:
+                stage.soil_material.pop(soil, None)
+            else:
+                stage.soil_material[soil] = material
+
+    def read(p: Project, stage: str) -> str | None:
+        return materials_in(p, stage).get(soil)
+
+    def pin(stage: Stage, was: str | None) -> None:
+        if was is not None:
+            stage.soil_material = {**stage.soil_material, soil: was}
+
+    return _children_kept(project, id, listed, read, pin)
+
+
+def set_structure_section(project: Project, id: str, structure: str,
+                          section: str | None) -> list[Stage]:
+    """The structure `structure` made of `section` from stage `id`; None, of the stage
+    before's section again. As `set_soil_material`: the section the stage before gives
+    it is no entry of the stage's own, and the stages after keep the section they had."""
+    listed = _copies(project)
+    before = next((stage.parent for stage in project.stages if stage.id == id), None)
+    inherited = sections_in(project, before).get(structure)
+    for stage in listed:
+        if stage.id == id:
+            stage.structure_section = dict(stage.structure_section)
+            if section is None or section == inherited:
+                stage.structure_section.pop(structure, None)
+            else:
+                stage.structure_section[structure] = section
+
+    def read(p: Project, stage: str) -> str | None:
+        return sections_in(p, stage).get(structure)
+
+    def pin(stage: Stage, was: str | None) -> None:
+        if was is not None:
+            stage.structure_section = {**stage.structure_section, structure: was}
 
     return _children_kept(project, id, listed, read, pin)
 

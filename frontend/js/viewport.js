@@ -1695,6 +1695,14 @@ App.Viewport = (function () {
                                       tip.clone().addScaledVector(direction, -entry.length),
                                       entry.length, SURFACE_WATER_COLOR, head, head * 0.6));
     });
+    // The arrows across a face, joined through their tails: the pressure's outline.
+    spec.across.forEach(function (points) {
+      group.add(new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(points.map(function (p) {
+          return new THREE.Vector3(p[0], p[1], z);
+        })),
+        new THREE.LineBasicMaterial({ color: SURFACE_WATER_COLOR })));
+    });
     group.traverse(function (child) {
       child.userData.noPick = true;
       if (child.material) {
@@ -3068,6 +3076,23 @@ App.Viewport = (function () {
       .map(function (part) { return part.key; }));
   }
 
+  /* The colour of each soil a tab's stage makes of another material than the model as
+     built (`Stage.soil_material`, stages.js `materialsIn`), by its key: the soil is
+     drawn in it there. Empty in a tab that shows no stage. */
+  function stageMaterialColors(mode) {
+    var S = App.Stages, project = App.PROJECT;
+    if (!followsStage(mode) || !S.materialsIn || !project || project.deck
+        || !(project.stages || []).length) return {};
+    var stage = viewedStage(App.state && App.state.phase);
+    if (stage == null) return {};
+    var built = S.materialsIn(project, null), made = S.materialsIn(project, stage);
+    var out = {};
+    Object.keys(made).forEach(function (key) {
+      if (made[key] !== built[key]) out[key] = App.matById(made[key]).color;
+    });
+    return out;
+  }
+
   function applySoilWaterColors(mode) {
     var BC = App.BoundaryConditions;
     var keys = soilWaterKeys();
@@ -3078,11 +3103,14 @@ App.Viewport = (function () {
     var colors = mode === 'flow'
       && App.PROJECT && !App.PROJECT.deck && BC
       && BC.soilWaterColors ? BC.soilWaterColors(App.PROJECT, keys, stage) : null;
+    var made = stageMaterialColors(mode);
     keys.forEach(function (key) {
       var g = groups[key];
       if (!g) return;
       var entry = colors && colors[key];
-      var fill = entry ? entry.fill : null;
+      // The water's colour where Flow conditions gives one, else the colour of the
+      // material the stage on screen makes the soil of, where that is another.
+      var fill = entry ? entry.fill : made[key] || null;
       var hatch = entry && entry.pattern === 'hatch' ? entry.color : null;
       g.children.forEach(function (o) {
         var m = o.isMesh && o.material;

@@ -39,6 +39,14 @@
         ctx.patches.push({ path: path, body: body });
         var next = JSON.parse(JSON.stringify(App.PROJECT));
         next.stages = body.stages;
+        // A structures patch carries the structures and their libraries, not the stages.
+        if (path === '/api/project/structures') {
+          next.stages = App.PROJECT.stages;
+          ['beams', 'anchors', 'interfaces', 'beam_sections', 'panel_sections',
+           'anchor_sections', 'interface_sections'].forEach(function (key) {
+            if (body[key]) next[key] = JSON.parse(JSON.stringify(body[key]));
+          });
+        }
         return Promise.resolve({ project: next });
       },
       post: function (path, body) {
@@ -695,6 +703,209 @@
       'saved').then(function () {
       T.eq(shown(ctx, 'qy'), '-5000.000');
     }));
+  });
+
+  /* ── A soil's material in the stage on screen ──────────────────────────
+     A stage may make a soil of another material (`Stage.soil_material`): the Material
+     row of a soil shows the material of the stage on screen, choosing another there
+     makes the soil of it from that stage on, and the Model explorer's row names it. */
+
+  /* gridRig, with the middle layer -- soft clay as built -- made of dense sand from
+     First excavation. */
+  function soilRig() {
+    var ctx = gridRig();
+    App.PROJECT.stages.forEach(function (stage) {
+      if (stage.id === 'dig_1') stage.soil_material = { soil_L_mid: 'm_lower' };
+    });
+    App.Model.rebuildDerived();
+    return ctx;
+  }
+
+  function treeText(ctx) {
+    App.Explorer.mountTree(App.state.mode);
+    return ctx['tree-model'].textContent;
+  }
+
+  test('selection explorer: a soil shows the material the stage on screen makes it of',
+       function () {
+    var ctx = soilRig();
+    try {
+      showIn('soil_L_mid', 'soil', 'dig_1');
+      T.eq(shown(ctx, 'Material'), 'm_lower', 'dense sand from First excavation');
+      T.eq(gridRow('soil_L_mid', 'General', 'Stage')[1], 'First excavation');
+      showIn('soil_L_mid', 'soil', 'dig_3');
+      T.eq(shown(ctx, 'Material'), 'm_lower', 'and in the stages after it');
+      showIn('soil_L_mid', 'soil', 'install_sheetpile');
+      T.eq(shown(ctx, 'Material'), 'm_upper', 'soft clay in the stages before it');
+      showIn('soil_L_mid', 'mesh', 'dig_1');
+      T.eq(shown(ctx, 'Material'), 'm_upper', 'the Mesh tab shows the soil as built');
+      T.eq(gridRow('soil_L_mid', 'General', 'Stage'), undefined);
+    } finally { ctx.restore(); }
+  });
+
+  test("selection explorer: a material chosen in a stage is the soil's from that stage on",
+       function () {
+    var ctx = soilRig();
+    showIn('soil_L_top', 'soil', 'install_strut');
+    T.eq(gridRow('soil_L_top', 'General', 'Material')[4].set('m_lower'), null);
+    return done(ctx, App.commitSelectionEdit('soil_L_top').then(function () {
+      T.eq(ctx.patches.map(function (each) { return each.path; }), ['/api/project/stages'],
+           'the stages are written, not the layers');
+      var stages = {};
+      ctx.patches[0].body.stages.forEach(function (stage) { stages[stage.id] = stage; });
+      T.eq(stages.install_strut.soil_material, { soil_L_top: 'm_lower' });
+      // The edit is Strut installation's alone, as every edit of a stage is.
+      T.eq(stages.dig_2.soil_material, { soil_L_top: 'm_upper' });
+      T.eq(App.LAYERS[0].mat, 'm_upper', 'the layer as built is the same');
+      T.eq(shown(ctx, 'Material'), 'm_lower', 'the grid shows what was saved');
+      T.ok(ctx.lines.some(function (line) {
+        return /Soil_Top is made of Dense sand from Strut installation\./.test(line);
+      }), ctx.lines.join('\n'));
+    }));
+  });
+
+  test('selection explorer: the material the stage before gives is no change of the stage',
+       function () {
+    var ctx = soilRig();
+    showIn('soil_L_mid', 'soil', 'dig_1');
+    gridRow('soil_L_mid', 'General', 'Material')[4].set('m_upper');
+    return done(ctx, App.commitSelectionEdit('soil_L_mid').then(function () {
+      var dig1 = ctx.patches[0].body.stages.filter(function (s) { return s.id === 'dig_1'; })[0];
+      T.eq(dig1.soil_material, {}, 'soft clay is what the stage before gives it');
+    }));
+  });
+
+  test("selection explorer: in a stage, a layer's level is still the layer's own",
+       function () {
+    var ctx = soilRig();
+    showIn('soil_L_mid', 'soil', 'dig_1');
+    // Nothing chosen on the Material row: the commit is the layers', as built.
+    T.eq(App.Model.stagedSoilEdit('soil_L_mid'), null);
+    T.eq(App.LAYERS[1].mat, 'm_upper');
+    ctx.restore();
+  });
+
+  test('model explorer: a soil row names the material of the stage on screen', function () {
+    var ctx = soilRig();
+    try {
+      App.state.mode = 'soil';
+      App.LivePatches.selectStage('dig_1');
+      T.ok(/Soil_Middle\s+·\s+Dense sand/.test(treeText(ctx)), treeText(ctx));
+      App.LivePatches.selectStage('initial');
+      T.ok(/Soil_Middle\s+·\s+Soft clay/.test(treeText(ctx)), treeText(ctx));
+      App.state.phase = 'dig_1';
+      App.state.mode = 'mesh';
+      T.ok(/Soil_Middle\s+·\s+Soft clay/.test(treeText(ctx)), 'as built in the Mesh tab');
+    } finally { ctx.restore(); }
+  });
+
+  /* ── A structure's section in the stage on screen ──────────────────────
+     A stage may make a structure of another section (`Stage.structure_section`): the
+     structure's rows are those of the section of the stage on screen, and choosing
+     another there makes the structure of it from that stage on. */
+
+  /* gridRig, with a second sheet pile profile -- rusted, on wider centres -- that the
+     sheet pile is made of from First excavation. */
+  function sectionRig() {
+    var ctx = gridRig();
+    var rusted = JSON.parse(JSON.stringify(App.PROJECT.beam_sections[0]));
+    rusted.id = 'rusted';
+    rusted.name = 'Rusted sheet pile';
+    rusted.spacing = 2;
+    App.PROJECT.beam_sections.push(rusted);
+    App.BEAM_SECTIONS.push(JSON.parse(JSON.stringify(rusted)));
+    App.PROJECT.stages.forEach(function (stage) {
+      if (stage.id === 'dig_1') stage.structure_section = { sheetpile: 'rusted' };
+    });
+    App.Model.rebuildDerived();
+    return ctx;
+  }
+
+  test('selection explorer: a structure shows the section the stage on screen makes it of',
+       function () {
+    var ctx = sectionRig();
+    try {
+      showIn('sheetpile', 'structures', 'dig_1');
+      T.eq(shown(ctx, 'Section'), 'rusted', 'rusted from First excavation');
+      T.eq(gridRow('sheetpile', 'General', 'Stage')[1], 'First excavation');
+      T.eq(gridRow('sheetpile', 'Section', 'Spacing')[1], '2', "the section's numbers");
+      showIn('sheetpile', 'structures', 'dig_3');
+      T.eq(shown(ctx, 'Section'), 'rusted', 'and in the stages after it');
+      showIn('sheetpile', 'structures', 'install_sheetpile');
+      T.eq(shown(ctx, 'Section'), 'sheetpile', 'its own in the stages before it');
+      T.eq(gridRow('sheetpile', 'Section', 'Spacing')[1], '1');
+      showIn('sheetpile', 'mesh', 'dig_1');
+      T.eq(gridRow('sheetpile', 'General', 'Stage'), undefined,
+           'the Mesh tab shows the structure as built');
+      T.eq(gridRow('sheetpile', 'General', 'Section')[1], 'Sheet pile');
+      T.eq((App.BEAMS[0] || {}).section, 'sheetpile', 'the sheet pile keeps its own');
+    } finally { ctx.restore(); }
+  });
+
+  test("selection explorer: a section chosen in a stage is the structure's from that stage on",
+       function () {
+    var ctx = sectionRig();
+    showIn('sheetpile', 'structures', 'install_strut');
+    T.eq(gridRow('sheetpile', 'General', 'Section')[4].set('sheetpile'), null);
+    return done(ctx, App.commitSelectionEdit('sheetpile').then(function () {
+      T.eq(ctx.patches.map(function (each) { return each.path; }), ['/api/project/stages'],
+           'the stages are written, not the structures');
+      var stages = {};
+      ctx.patches[0].body.stages.forEach(function (stage) { stages[stage.id] = stage; });
+      T.eq(stages.install_strut.structure_section, { sheetpile: 'sheetpile' });
+      // The edit is Strut installation's alone, as every edit of a stage is.
+      T.eq(stages.dig_2.structure_section, { sheetpile: 'rusted' });
+      T.ok(ctx.lines.some(function (line) {
+        return /is made of Sheet pile from Strut installation\./.test(line);
+      }), ctx.lines.join('\n'));
+    }));
+  });
+
+  test('selection explorer: the section the stage before gives is no change of the stage',
+       function () {
+    var ctx = sectionRig();
+    showIn('sheetpile', 'structures', 'dig_1');
+    gridRow('sheetpile', 'General', 'Section')[4].set('sheetpile');
+    return done(ctx, App.commitSelectionEdit('sheetpile').then(function () {
+      var dig1 = ctx.patches[0].body.stages.filter(function (s) { return s.id === 'dig_1'; })[0];
+      T.eq(dig1.structure_section, {}, 'its own section is what the stage before gives it');
+    }));
+  });
+
+  test('selection explorer: "New, from" gives a stage a copy of its section to change',
+       function () {
+    var ctx = sectionRig();
+    showIn('sheetpile', 'structures', 'install_strut');
+    var editor = gridRow('sheetpile', 'General', 'Section')[4];
+    var choice = editor.options().filter(function (each) {
+      return /^New, from Rusted sheet pile/.test(each.text);
+    })[0];
+    T.ok(choice, 'offered beside the library');
+    editor.set(choice.value);
+    return done(ctx, App.commitSelectionEdit('sheetpile').then(function () {
+      T.eq(ctx.patches.map(function (each) { return each.path; }),
+           ['/api/project/structures', '/api/project/stages'],
+           'the library first, then the stage');
+      var added = ctx.patches[0].body.beam_sections.filter(function (each) {
+        return each.id === 'rusted_install_strut';
+      })[0];
+      T.ok(added, 'the copy is in the library');
+      T.eq(added.name, 'Rusted sheet pile (Strut installation)');
+      T.eq(added.spacing, 2, 'with the numbers of the section it was copied from');
+      var stage = ctx.patches[1].body.stages.filter(function (s) {
+        return s.id === 'install_strut';
+      })[0];
+      T.eq(stage.structure_section, { sheetpile: 'rusted_install_strut' });
+    }));
+  });
+
+  test('selection explorer: in a stage, a pile with no section chosen saves as before',
+       function () {
+    var ctx = sectionRig();
+    showIn('sheetpile', 'structures', 'dig_1');
+    // Nothing chosen on the Section row: the commit is the structure's, with its library.
+    T.eq(App.Model.stagedSectionEdit('sheetpile'), null);
+    ctx.restore();
   });
 
   /* ── The expert solver settings ──────────────────────────────────────── */

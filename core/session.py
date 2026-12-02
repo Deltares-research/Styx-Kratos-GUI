@@ -734,7 +734,8 @@ def with_intersection(project: Project, plan: IntersectionPlan,
                       built: Sequence[dict]) -> Project:
     """`project` with the pieces of `plan` (`intersection_plan`) in it, each built by gmsh
     into `built` (`core.gmsh_worker.create_job`, one per recipe, in order). A new piece is
-    in every stage its surface is in, and takes its surface's water and mesh size."""
+    in every stage its surface is in, is made of what its surface is made of in each
+    stage, and takes its surface's water and mesh size."""
     if len(plan) != len(built):
         raise ValueError("one built solid is needed for each piece of the plan")
     edited = project
@@ -750,6 +751,10 @@ def with_intersection(project: Project, plan: IntersectionPlan,
         for field in ("activate", "deactivate"):
             stage[field] = stage[field] + [key for key, source in follows.items()
                                            if source in stage[field]]
+        # And is made of what its surface is made of in each stage.
+        stage["soil_material"].update({key: stage["soil_material"][source]
+                                       for key, source in follows.items()
+                                       if source in stage["soil_material"]})
     for table in (payload["soil_water"], payload["mesh"]["body_sizes"],
                   payload["mesh"]["size_bands"]):
         table.update({key: table[source] for key, source in follows.items()
@@ -1637,6 +1642,41 @@ def set_stage_soil_water(project: Project, stage: str, soil: str,
         _refuse_unknown_soil_water(project, {soil: PHREATIC}, back=True)
     return replace_stages(project, StagesUpdate(
         stages=stages.set_soil_water(project, stage, soil, water)))
+
+
+def set_stage_soil_material(project: Project, stage: str, soil: str,
+                            material: str | None) -> Project:
+    """The soil `soil` made of `material` from stage `stage` on; None, of the stage
+    before's material again (`stages.set_soil_material`)."""
+    _index(project.stages, stage, "stage")
+    soils = project.soil_part_keys()
+    if soil not in soils:
+        raise EditRefused(f"{soil!r} is not a soil of this project; the soils are "
+                          + (", ".join(soils) or "none"))
+    if material is not None:
+        _index(project.materials, material, "material")
+    return replace_stages(project, StagesUpdate(
+        stages=stages.set_soil_material(project, stage, soil, material)))
+
+
+def set_stage_section(project: Project, stage: str, structure: str,
+                      section: str | None) -> Project:
+    """The structure `structure` -- a sheet pile, wall panel, member, anchor or
+    interface -- made of `section` from stage `stage` on; None, of the stage before's
+    section again (`stages.set_structure_section`)."""
+    _index(project.stages, stage, "stage")
+    structures = project.sectioned_structures()
+    if structure not in structures:
+        raise EditRefused(f"{structure!r} is not a structure of this project; the "
+                          "structures are " + (", ".join(structures) or "none"))
+    if section is not None:
+        noun, library = project.section_library(structures[structure])
+        if section not in {each.id for each in library}:
+            raise EditRefused(
+                f"there is no {noun} {section!r} for {structure}; the {noun}s are "
+                + (", ".join(each.id for each in library) or "none"))
+    return replace_stages(project, StagesUpdate(
+        stages=stages.set_structure_section(project, stage, structure, section)))
 
 
 def set_stage_values(project: Project, stage: str, condition: str,

@@ -43,6 +43,7 @@ from core.kratos import materials, parameters
 from core.kratos.materials import material_parameters
 from core.model.schemas import (DRY, INTERPOLATE, STAGED_CONDITIONS, TARGET_ORDER, Beam,
                                 DisplacementCondition, FluxCondition, ImpermeableCondition,
+                                InterfaceSection, Material,
                                 LineLoad, Member,
                                 MeshRequest, Panel, PanelSection, PointLoad, Project,
                                 SeepageCondition, Stage, SurfaceLoad, WaterPressureCondition)
@@ -450,24 +451,37 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
     supports_fixed = [] if flow else _displacements(project, dim, boundaries, resolved,
                                                     stage_keys)
     warnings.extend(condition_checks.warnings(project))
-    beam_properties = [(names[key], project.beam_section(_beam_of(project, key).section),
-                        dim)
-                       for key, _, _ in beam_blocks]
-    panel_properties = [(names[key], _shell_section_of(project, key))
-                        for key, _, _ in panel_blocks]
-    anchor_properties = [(names[key], project.anchor_section(_anchor_of(project, key).section),
-                          _anchor_of(project, key).prestress, dim)
-                         for key, _, _ in anchor_blocks]
+    # The structures' property sets, of the sections `section_of` gives them: the model
+    # as built's (`stages.sections_in(project, None)`), or a stage's, which may make a
+    # structure of another section (`Stage.structure_section`, `_stage_materials`).
+    built_sections = stages.sections_in(project, None)
+
+    def structures_of(section_of: dict[str, str]):
+        return (
+            [(names[key], project.beam_section(section_of[key]), dim)
+             for key, _, _ in beam_blocks],
+            [(names[key], _shell_section_of(project, key, section_of.get(key)))
+             for key, _, _ in panel_blocks],
+            [(names[key], project.anchor_section(section_of[key]),
+              _anchor_of(project, key).prestress, dim)
+             for key, _, _ in anchor_blocks])
+
+    beam_properties, panel_properties, anchor_properties = structures_of(built_sections)
+
     # Third entry: the material of the soil body this stretch of contact runs against,
     # which is what its stiffness and strength are derived from unless the section names
     # one of its own. The body is in the block's own key -- `<interface>__<body>` -- and
     # `part_materials` has already worked out what every body is made of, so this is a
     # lookup rather than a second copy of that rule.
-    material_by_part = dict(part_materials)
-    interface_properties = [
-        (names[key], project.interface_section(_interface_of(project, key).section),
-         _adjacent_material(project, key, names, material_by_part))
-        for key, _, _ in interface_blocks]
+    def contacts_against(soils: list[tuple[str, str]], section_of: dict[str, str]
+                         ) -> list[tuple[str, InterfaceSection, Material | None]]:
+        material_by_part = dict(soils)
+        return [(names[key],
+                 project.interface_section(section_of[_interface_of(project, key).id]),
+                 _adjacent_material(project, key, names, material_by_part))
+                for key, _, _ in interface_blocks]
+
+    interface_properties = contacts_against(part_materials, built_sections)
     # What the export worked out for the user rather than warns them about: the numbers
     # an interface took from its soil.
     notes: list[str] = list(surface_water.notes)
@@ -550,6 +564,19 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
     owners.update({name: () for name, *_ in face_parts})
 
     interface_parts = tuple(names[key] for key, _, _ in interface_blocks)
+    stage_materials = _stage_materials(project, names, blocks, part_materials)
+    # A sheet pile in a solid model is a wall as wide as its section's spacing
+    # (`solid_model`), and one mesh serves every stage: a stage's section of another
+    # spacing gives the wall its numbers, not its width. Said rather than left to find.
+    piles = {beam.id: beam for beam in project.sheet_piles}
+    for key in sorted({key for *_, sections in stage_materials for key, _, _ in panel_blocks
+                       if key in piles and sections.get(key) != piles[key].section
+                       and project.beam_section(sections[key]).spacing
+                       != project.beam_section(piles[key].section).spacing}):
+        warnings.append(
+            f"a stage makes sheet pile {key} of a section of another spacing; the wall "
+            "keeps the width of the section it was built with, and takes the stage's "
+            "numbers alone")
     deck = _Deck(
         name=deck_name(project),
         owners=owners,
@@ -565,11 +592,16 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
         faces=face_outputs,
         seepage=tuple(names[key] for key, _, rows in conditions
                       if flow and rows and key in seepage_keys),
-        prestressed=tuple(name for name, section, prestress, _ in anchor_properties
-                          if materials.anchor_prestress(section, prestress)),
+        # Prestressed in any stage: a stage may make an anchor of a tendon that carries
+        # a prestress of its own (`Stage.structure_section`).
+        prestressed=tuple(dict.fromkeys(
+            name for section_of in [built_sections] + [s for *_, s in stage_materials]
+            for name, section, prestress, _ in structures_of(section_of)[2]
+            if materials.anchor_prestress(section, prestress))),
         scheduled=tuple(surface_water.scheduled.items()),
         flow_elements=(tuple((names[key], element) for key, element, rows in soil_blocks
                              if rows) if flow else ()),
+        material_files=tuple(files for files, *_ in stage_materials),
     )
     kratos_stages = _stages(project, deck, wall_parts, staged_ties, stage_keys)
     if dim == 3:
@@ -578,15 +610,36 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
             panels=[names[key] for key, _, _ in panel_blocks],
             members=[(names[key], len(rows[0]) == 3) for key, _, rows in beam_blocks
                      if rows]))
-    # The initial stage reads a materials file of its own. Rendered only when a stage
-    # actually names it, so an unstaged deck is not shipped a file nothing opens.
+    # The initial stage reads a materials file of its own, and so does a stage whose
+    # soils or structures are made of other materials or sections than the model as
+    # built's (`_stage_materials`). Each is rendered only when a stage actually names
+    # it, so a deck is not shipped a file nothing opens.
     initial_materials = None
-    if include_materials and any(
-            stage.materials_filename == deck_files.INITIAL_MATERIALS_NAME
-            for stage in kratos_stages):
-        initial_materials, _ = material_parameters(
-            project, part_materials, dim, beam_properties, anchor_properties,
-            panel_properties, interface_properties, k0=True)
+    other_materials: dict[str, str] = {}
+    soils_of = {deck_files.INITIAL_MATERIALS_NAME: (part_materials, built_sections, True)}
+    soils_of.update({name: (soils, sections, k0) for files, soils, sections in stage_materials
+                     for name, k0 in zip(files, (False, True))})
+    read = dict.fromkeys(stage.materials_filename for stage in kratos_stages)
+    for name in read if include_materials else ():
+        if name == deck_files.MATERIALS_NAME or name not in soils_of:
+            continue
+        soils, sections, k0 = soils_of[name]
+        beams_in, panels_in, anchors_in = structures_of(sections)
+        try:
+            text, more = material_parameters(
+                project, soils, dim, beams_in, anchors_in, panels_in,
+                contacts_against(soils, sections), k0=k0, flow=False if k0 else flow)
+        except materials.MaterialError as failure:
+            raise ExportError(str(failure)) from None
+        if name == deck_files.INITIAL_MATERIALS_NAME:
+            initial_materials = text
+        else:
+            other_materials[name] = text
+            # A material only a stage uses has its say too. A K0 file's own are left
+            # out, as the initial one's always were: its stage repeats every material
+            # the next stage has, with the elastic law in place of the others.
+            if not k0:
+                warnings.extend(w for w in more if w not in warnings)
     processes = parameters.project_parameters(
         [] if flow else supports_fixed + anchor_fixities,
         [(name, variable, load_mask, value, key)
@@ -629,6 +682,11 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
         "elements": _element_labels(coordinates, node_id, numbered),
         "materials": material_file,
         "initial_materials": initial_materials,
+        # The materials files of the stages whose soils are made of other materials than
+        # the model as built's, by the name the stage's parameters read them under
+        # (`deck_files.stage_materials_names`). Empty unless a stage gives a soil a
+        # material (`Stage.soil_material`).
+        "stage_materials": other_materials,
         "project_parameters": processes,
         # Python processes the deck runs that are not Kratos' own, by the file name they
         # go under beside the deck. There are two. The prestress workaround is TEMPORARY,
@@ -723,6 +781,10 @@ class _Deck:
     """(soil part, its class in the .mdpa) for each soil part of a groundwater flow deck,
     which is a `FLOW_ELEMENTS` class: what a dynamic stage switches to the transient
     class (`_flow_element_switch`)."""
+    material_files: tuple[tuple[str, str], ...] = ()
+    """The materials files each stage reads, by index in execution order: the one it
+    reads, and the one it reads if it runs the K0 procedure (`_stage_materials`). A stage
+    with none reads `MaterialParameters.json` (or `initial_materials.json`)."""
 
 
 def _deck_active(deck: _Deck, keys: set[str]) -> frozenset[str]:
@@ -894,8 +956,7 @@ def _sequenced_stages(project: Project, deck: _Deck,
             max_iterations=stage.max_iterations,
             tolerated_error=stage.tolerated_error,
             absolute_tolerance=stage.absolute_tolerance,
-            materials_filename=(deck_files.INITIAL_MATERIALS_NAME if k0
-                                else deck_files.MATERIALS_NAME),
+            materials_filename=_materials_file(deck, index, k0),
             conditions=(frozenset(key for key in keys if key in switched and key not in keyed)
                         | stage_keys.get(index, frozenset())),
             # The model's, not the deck's, so that the stage panel shows the default
@@ -908,6 +969,47 @@ def _sequenced_stages(project: Project, deck: _Deck,
             flow_elements=flow_elements,
         ))
         start_time += stage.duration
+    return out
+
+
+def _materials_file(deck: _Deck, index: int, k0: bool) -> str:
+    """The materials file the stage of `index` reads (`_Deck.material_files`)."""
+    files = (deck.material_files[index] if index < len(deck.material_files)
+             else (deck_files.MATERIALS_NAME, deck_files.INITIAL_MATERIALS_NAME))
+    return files[1] if k0 else files[0]
+
+
+def _stage_materials(project: Project, names: dict[str, str],
+                     blocks: list[tuple[str, str, list[list[int]]]],
+                     part_materials: list[tuple[str, str]]
+                     ) -> list[tuple[tuple[str, str], list[tuple[str, str]], dict[str, str]]]:
+    """For each stage, in execution order: the materials files it reads (the one, and
+    the one with the K0 variables, `deck_files.stage_materials_names`), with the soils
+    of those files -- (sub-model part name, material id), as `_part_materials` -- and
+    the section of each structure in them (`stages.sections_in`).
+
+    A stage may make a soil of a material of its own (`Stage.soil_material`), or a
+    structure of a section of its own (`Stage.structure_section`), and Kratos reads the
+    materials again at the start of every stage, so a stage made of other materials or
+    sections than the model as built's reads a file of its own, shared with every later
+    stage made of the same; one made of the model's reads `MaterialParameters.json`, as
+    every stage did before. Empty for a project with no stage that changes either: its
+    deck is the one it always was."""
+    states = _states(project)
+    if not any(stage is not None and (stage.soil_material or stage.structure_section)
+               for _, stage in states):
+        return []
+    built = stages.sections_in(project, None)
+    files: dict[tuple, tuple[str, str]] = {
+        (tuple(part_materials), tuple(sorted(built.items()))):
+            (deck_files.MATERIALS_NAME, deck_files.INITIAL_MATERIALS_NAME)}
+    out: list[tuple[tuple[str, str], list[tuple[str, str]], dict[str, str]]] = []
+    for position, (_, stage) in enumerate(states, start=1):
+        soils = _part_materials(project, names, blocks, stages.materials_in(project, stage))
+        sections = stages.sections_in(project, stage)
+        found = files.setdefault((tuple(soils), tuple(sorted(sections.items()))),
+                                 deck_files.stage_materials_names(position))
+        out.append((found, soils, sections))
     return out
 
 
@@ -1582,8 +1684,11 @@ def _panel_of(project: Project, key: str):
     return next(panel for panel in project.panels if panel.id == key)
 
 
-def _shell_section_of(project: Project, key: str) -> PanelSection:
-    """The shell property set behind a surface structure, whichever kind drew it.
+def _shell_section_of(project: Project, key: str,
+                      section_id: str | None = None) -> PanelSection:
+    """The shell property set behind a surface structure, whichever kind drew it: of
+    its own section, or of `section_id`, the one a stage makes it of
+    (`Stage.structure_section`).
 
     A panel carries a thickness already. A sheet pile carries `area` in m2 per metre
     run -- which *is* a thickness in metres, the plane-strain reduction `PanelSection`
@@ -1594,8 +1699,8 @@ def _shell_section_of(project: Project, key: str) -> PanelSection:
     """
     panel = next((p for p in project.panels if p.id == key), None)
     if panel is not None:
-        return project.panel_section(panel.section)
-    beam = project.beam_section(_beam_of(project, key).section)
+        return project.panel_section(section_id or panel.section)
+    beam = project.beam_section(section_id or _beam_of(project, key).section)
     return PanelSection.from_beam_section(beam, beam.id, beam.name)
 
 
@@ -3225,14 +3330,18 @@ def _overlapping_water_pressures(
 
 
 def _part_materials(project: Project, names: dict[str, str],
-                    blocks: list[tuple[str, str, list[list[int]]]]) -> list[tuple[str, str]]:
-    """(sub-model part name, material id) for every exported body that has a material."""
-    # Keyed by body, not by layer: a lift is still the layer it was dug out of, so
-    # `soil_L1__lift1` has to find `soil_L1`'s material or the deck exports a body with
-    # no material at all.
-    material_of = {f"soil_{layer.id}": layer.mat for layer in project.layers}
-    material_of.update(project.soil_body_materials)
-    material_of.update({p.key: p.mat for p in project.custom_parts if p.mat})
+                    blocks: list[tuple[str, str, list[list[int]]]],
+                    material_of: dict[str, str] | None = None) -> list[tuple[str, str]]:
+    """(sub-model part name, material id) for every exported body that has a material:
+    the model as built's, or, given `material_of` (`stages.materials_in`), the material
+    of each soil in a stage."""
+    if material_of is None:
+        # Keyed by body, not by layer: a lift is still the layer it was dug out of, so
+        # `soil_L1__lift1` has to find `soil_L1`'s material or the deck exports a body
+        # with no material at all.
+        material_of = {f"soil_{layer.id}": layer.mat for layer in project.layers}
+        material_of.update(project.soil_body_materials)
+        material_of.update({p.key: p.mat for p in project.custom_parts if p.mat})
     seen: list[tuple[str, str]] = []
     for key, _, _ in blocks:
         material = material_of.get(key)

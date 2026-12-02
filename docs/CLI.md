@@ -575,6 +575,10 @@ kratos-cli stages dike.json value flood rain --inherit         # the rain of the
 kratos-cli stages pit.json value dig_2 surcharge --components 0 -25  # a larger surcharge from dig_2
 kratos-cli stages pit.json value dig_2 push --pressure 8             # a normal load's pressure
 kratos-cli stages pit.json value dig_2 roller_left --fix x y         # a support that holds x and y
+kratos-cli stages pit.json soil-material dig_2 soil_L2 grout     # the clay grouted from dig_2
+kratos-cli stages pit.json soil-material props soil_L2 inherit  # the stage before's material
+kratos-cli stages pit.json section dig_3 sheetpile_1 az26_rusted # a corroded wall from dig_3
+kratos-cli stages pit.json section dig_3 interface_1 inherit     # the stage before's contact
 kratos-cli stages dike.json water flood                        # what the stage has
 ```
 
@@ -605,6 +609,26 @@ kratos-cli stages dike.json water flood                        # what the stage 
   flux `--value`; `--inherit` takes the stage before's values. As `activate`, each is the
   stage's alone: the stages after it keep the water they had, and a stage added later
   starts with the water of the stage before it. `show` lists the same.
+- **The material of a soil in a stage.** `soil-material STAGE SOIL MATERIAL` makes a
+  soil -- a layer `soil_<id>` with every piece of it, one body, or a custom part with a
+  material -- of another material from that stage on: ground improved or replaced in
+  the stage. `inherit` takes the stage before's. As `soil-water`, it is the stage's
+  alone: the stages after it keep the material they had. `show` lists each soil the
+  stage makes of another material than the model as built, marked `*` where the stage
+  itself says it. The deck gives each stage made of other materials a materials file of
+  its own (`MaterialParameters_stage_<n>.json`), which Kratos reads when the stage
+  starts; a material a stage still uses cannot be removed.
+- **The section of a structure in a stage.** `section STAGE STRUCTURE SECTION` makes a
+  sheet pile, wall panel, member, anchor or interface of another section of its own
+  library from that stage on -- a wall that corrodes, an anchor of another tendon, a
+  softer contact: a beam section for a sheet pile or member, a panel section for a wall,
+  an anchor section for an anchor, an interface section for an interface. `inherit`
+  takes the stage before's. As `soil-material`, it is the stage's alone, `show` lists
+  each structure the stage makes of another section than the model as built, and the
+  stage's numbers go into its materials file; a section a stage still uses cannot be
+  removed. In a solid model a sheet pile keeps the width of the section it was built
+  with -- the mesh is one for every stage -- and the export says so where a stage's
+  section has another spacing.
 - **`set STAGE`** changes `--name`, `--calculation mechanical|flow`,
   `--stress-initialisation k0|gravity|none`, `--time-integration static|dynamic`,
   `--reset-displacements` / `--keep-displacements`, `--convergence-criterion`,

@@ -116,6 +116,45 @@ def test_a_stage_gives_a_soil_its_water(cli, staged):
     assert session.load(staged).stages[1].soil_water == {}
 
 
+def test_a_stage_makes_a_soil_of_another_material(cli, staged):
+    """As a soil's water: from that stage, and the stage after keeps what it had."""
+    built = session.load(staged).layers[0].mat
+    ran = cli("stages", staged, "soil-material", "later", "soil_L1", "m5")
+    assert ran.code == 0, ran.err
+    assert "soil soil_L1 is made of m5 from stage later" in ran.out
+    assert "soil soil_L1: Sand, dense (m5) *" in ran.out
+    project = session.load(staged)
+    assert [stages.materials_in(project, stage)["soil_L1"]
+            for stage in ("initial", "later", "last")] == [built, "m5", built]
+    shown = cli("stages", staged, "show", "later")
+    assert "soil soil_L1: Sand, dense (m5) *" in shown.out
+    assert cli("stages", staged, "soil-material", "later", "soil_L1", "inherit").code == 0
+    assert session.load(staged).stages[1].soil_material == {}
+    refused = cli("stages", staged, "soil-material", "later", "soil_L1", "nothing")
+    assert refused.code == 1 and "there is no material 'nothing'" in refused.err
+
+
+def test_a_stage_makes_a_structure_of_another_section(cli, staged):
+    """As a soil's material: from that stage, and the stage after keeps what it had."""
+    assert cli("beam", staged, "add", "front", "--points", "10", "0", "10", "-8").code == 0
+    assert cli("section", staged, "add", "beam", "rusted", "--name", "Rusted",
+               "YOUNG_MODULUS=1.6e8").code == 0
+    ran = cli("stages", staged, "section", "later", "front", "rusted")
+    assert ran.code == 0, ran.err
+    assert "front is made of rusted from stage later" in ran.out
+    assert "beam front: Rusted (rusted) *" in ran.out
+    project = session.load(staged)
+    assert [stages.sections_in(project, stage)["front"]
+            for stage in ("initial", "later", "last")] == [
+        "beamsection_1", "rusted", "beamsection_1"]
+    shown = cli("stages", staged, "show", "later")
+    assert "beam front: Rusted (rusted) *" in shown.out
+    assert cli("stages", staged, "section", "later", "front", "inherit").code == 0
+    assert session.load(staged).stages[1].structure_section == {}
+    refused = cli("stages", staged, "section", "later", "front", "nothing")
+    assert refused.code == 1 and "there is no beam section 'nothing'" in refused.err
+
+
 def test_a_stage_gives_a_condition_its_value(cli, staged):
     cli("boundary", staged, "add", "clay", "--part", "soil_L2", "--water-pressure",
         "Uniform", "--value", "-10")

@@ -98,6 +98,19 @@ test('a process file the deck runs goes into the archive beside it', function ()
   T.eq(files[3].text, 'import x\n');
 });
 
+test('a stage made of other soils has its materials file in the archive', function () {
+  // Its parameters name it: without it, Kratos stops when that stage starts.
+  var result = { mdpa: 'Begin Properties 0\r\n', materials: '{"properties": []}',
+                 initial_materials: '{"properties": [1]}',
+                 project_parameters: '{"stages": {}}',
+                 stage_materials: { 'MaterialParameters_stage_3.json': '{"properties": [3]}' } };
+  var files = App.Export.files(result, 'model.mdpa');
+  T.eq(files.map(function (f) { return f.name; }),
+       ['model.mdpa', 'MaterialParameters.json', 'initial_materials.json',
+        'MaterialParameters_stage_3.json', 'ProjectParameters.json']);
+  T.eq(files[3].text, '{"properties": [3]}');
+});
+
 test('the real export save writes its archive to the picked file', function () {
   var save = App.Export.save;
   return withExportStubs(function () {

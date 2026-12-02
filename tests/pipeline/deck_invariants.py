@@ -39,6 +39,9 @@ def check_deck(export: dict) -> list[str]:
     params = json.loads(export["project_parameters"])
     files = {name: json.loads(export[key]) for name, key in MATERIAL_FILES.items()
              if export.get(key)}
+    # A stage made of other soils reads a file of its own (`Stage.soil_material`).
+    files.update({name: json.loads(text)
+                  for name, text in (export.get("stage_materials") or {}).items()})
     out: list[str] = []
     out += _connectivity(deck)
     out += _properties(deck)
@@ -53,6 +56,7 @@ def check_deck(export: dict) -> list[str]:
     out += _condition_order(deck)
     out += _mesh_read_once(params)
     out += _own_processes(params, export)
+    out += _materials_read(params, files)
     return out
 
 
@@ -368,4 +372,19 @@ def _own_processes(params, export) -> list[str]:
                                f"{sorted(hidden - carried)}, which are not carried")
     out += [f"rule 15: the deck ships {module}, which no stage runs"
             for module in sorted(shipped - used)]
+    return out
+
+
+# 16. every stage reads a materials file the deck ships -- one made of other soils than
+#     the model as built reads a file of its own (`Stage.soil_material`)
+def _materials_read(params, files) -> list[str]:
+    if not files:
+        return []        # `include_materials=False`, as rule 12
+    out = []
+    for name, body in (params.get("stages") or {}).items():
+        solver = (body.get("stage_settings") or {}).get("solver_settings") or {}
+        read = (solver.get("material_import_settings") or {}).get("materials_filename")
+        if read and read not in files:
+            out.append(f"rule 16: stage {name} reads {read!r}, which the export did not "
+                       "write")
     return out

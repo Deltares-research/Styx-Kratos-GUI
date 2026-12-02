@@ -77,6 +77,13 @@ REGISTER = [
      "status": "open", "evidence": "the condition names and their nodal NORMAL_FLUID_FLUX "
      "read are Kratos master's source; test_live_flux (written, not yet run) holds the "
      "process and that a positive user flux puts water in"},
+    {"id": "R18", "where": "kratos/writer._stage_materials / parameters material_import_settings",
+     "what": "a stage made of other soils (Stage.soil_material) reads a materials file of its "
+     "own, which Kratos reads when the stage starts: the new law and numbers in that stage, "
+     "the stresses carried from the stage before",
+     "status": "open", "evidence": "the deck already gives the K0 stage a file of its own; "
+     "test_live_soil_material (written, not yet run) holds that a section made dense sand in "
+     "its loaded stage settles as one built of dense sand"},
     {"id": "K1", "where": "solver settings newmark_*", "what": "Kratos defaults used",
      "status": "closed", "evidence": "wall curves validated outside this repository "
      "against Kratos' own reference results, without them"},

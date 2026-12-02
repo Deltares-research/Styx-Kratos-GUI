@@ -78,6 +78,35 @@
     });
   });
 
+  /* The material of each soil in each stage, held to core/model/stages.py's
+     `materials_in`. */
+  Object.keys(FIXTURE.materials_in || {}).forEach(function (id) {
+    test('materialsIn(' + id + ') agrees with the server', function () {
+      T.eq(App.Stages.materialsIn(project(), id === 'as_built' ? null : id),
+           FIXTURE.materials_in[id]);
+    });
+  });
+
+  test('the fixture has a stage that makes a soil of another material', function () {
+    var made = FIXTURE.materials_in || {};
+    T.ok(made.prop && made.as_built && made.prop.soil_L2 !== made.as_built.soil_L2);
+  });
+
+  /* The section of each structure in each stage, held to core/model/stages.py's
+     `sections_in`. */
+  Object.keys(FIXTURE.sections_in || {}).forEach(function (id) {
+    test('sectionsIn(' + id + ') agrees with the server', function () {
+      T.eq(App.Stages.sectionsIn(project(), id === 'as_built' ? null : id),
+           FIXTURE.sections_in[id]);
+    });
+  });
+
+  test('the fixture has a stage that makes a structure of another section', function () {
+    var made = FIXTURE.sections_in || {};
+    T.ok(made.prop && made.as_built && made.prop.pile !== made.as_built.pile);
+    T.ok(made.dig_2 && made.dig_2.tie !== made.as_built.tie);
+  });
+
   test('a stage that names its phreatic line types every other line a head line',
        function () {
     var water = App.Stages.waterIn(project(), 'dig_1');

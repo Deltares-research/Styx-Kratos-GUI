@@ -25,6 +25,18 @@ INITIAL_MATERIALS_NAME = "initial_materials.json"
 deck has a stage that reads it. The reference deck pairs its own two files exactly this
 way (plan sec C4)."""
 
+def stage_materials_names(position: int) -> tuple[str, str]:
+    """The materials files of a stage whose soils or structures are made of other
+    materials or sections than the model as built's (`Stage.soil_material`,
+    `Stage.structure_section`): the one it reads, and the one it reads
+    instead with the K0 variables in it, if it runs the K0 procedure (as
+    `INITIAL_MATERIALS_NAME` is to `MATERIALS_NAME`). `position` is the first stage, by
+    its number in the sequence from 1, that is made of these materials; every later stage
+    made of the same reads the same file."""
+    return (f"MaterialParameters_stage_{position}.json",
+            f"initial_materials_stage_{position}.json")
+
+
 UNITS_NAME = "kratos_gui_units.json"
 """Beside the deck: the unit system its numbers are in, so its results are labelled in it
 (`core.results.catalog.run_unit_system`). Kratos never reads it."""

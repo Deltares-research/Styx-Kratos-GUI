@@ -1749,6 +1749,22 @@ class Stage(Base):
     what the stage before gave it: a water line's id, `INTERPOLATE`, `DRY`, or `PHREATIC`
     for the phreatic line again. A soil it does not name keeps the water of the stage
     before."""
+    soil_material: dict[str, Ident] = Field(default_factory=dict)
+    """The material a soil is made of from this stage on, over what the stage before
+    gave it: a soil part key (`Project.soil_part_keys`) to a material's id -- ground
+    improved, or replaced, in that stage. A soil it does not name keeps the material of
+    the stage before, and the first stage starts from the model as built's. A layer's or
+    a soil surface's entry is that of every piece of it with no entry of its own, as in
+    `soil_water`. Resolved by `core.model.stages.materials_in`; the deck gives each stage
+    whose soils differ a materials file of its own (`core.kratos.writer`)."""
+    structure_section: dict[Ident, Ident] = Field(default_factory=dict)
+    """The section a structure is made of from this stage on, over what the stage before
+    gave it: a sheet pile's, wall panel's, member's, anchor's or interface's id to a
+    section of its own library (`Project.section_library`) -- a wall that corrodes, an
+    anchor re-tensioned, a contact that softens. A structure it does not name keeps the
+    section of the stage before, and the first stage starts from the model as built's.
+    Resolved by `core.model.stages.sections_in`; the deck writes it into the materials
+    file of the stage, as it does `soil_material`."""
     condition_values: dict[Ident, dict[str, Any]] = Field(default_factory=dict)
     """The values a boundary condition or a load has from this stage on, over the ones of
     the stage before: its id to some of its fields (`STAGE_VALUES`), so one water pressure
@@ -2688,6 +2704,14 @@ class Project(Base):
                 raise ValueError(
                     f"custom part {part.key} references unknown material {part.mat!r}"
                 )
+        # A material a stage makes a soil of is in use as a layer's is: deleting it is
+        # refused, naming the stage, rather than the stage quietly losing its soil.
+        for stage in self.stages:
+            for soil, mat in stage.soil_material.items():
+                if mat not in known:
+                    raise ValueError(
+                        f"stage {stage.id!r} makes soil {soil} of unknown material "
+                        f"{mat!r}")
         # Structures are placed against the *extent*, not the domain: a load or a pile
         # standing on a drawn embankment above `y_top` is on model geometry, and the
         # domain is only the layer block. See `Project.extent`.
@@ -2790,6 +2814,7 @@ class Project(Base):
                         raise ValueError(
                             f"panel {panel.id!r} lies outside the domain at ({x}, {y}, {z})"
                         )
+        self._check_stage_sections()
         validate_layer_stack(self.layers)
 
         if self.dimension == 2:
@@ -2940,6 +2965,43 @@ class Project(Base):
 
     def interface_section(self, section_id: str) -> InterfaceSection:
         return next(s for s in self.interface_sections if s.id == section_id)
+
+    def sectioned_structures(self) -> dict[str, Beam | Panel | Member | Anchor
+                                           | SpaceAnchor | Interface]:
+        """Every structure that is made of a section, by id: the sheet piles, wall
+        panels and members, the anchors, and the interfaces -- what a stage may give
+        another section (`Stage.structure_section`)."""
+        return {record.id: record
+                for record in [*self.beams, *self.anchors, *self.interfaces]}
+
+    def section_library(self, structure: Beam | Panel | Member | Anchor | SpaceAnchor
+                        | Interface) -> tuple[str, list[KratosPropertySet]]:
+        """(what its sections are called, the sections) `structure` may be made of: a
+        sheet pile and a member share the beam sections, a wall panel has its own, both
+        kinds of anchor share the tendons, and an interface reads a contact."""
+        if isinstance(structure, Panel):
+            return "panel section", list(self.panel_sections)
+        if isinstance(structure, (Beam, Member)):
+            return "beam section", list(self.beam_sections)
+        if isinstance(structure, (Anchor, SpaceAnchor)):
+            return "anchor section", list(self.anchor_sections)
+        return "interface section", list(self.interface_sections)
+
+    def _check_stage_sections(self) -> None:
+        """The section each stage makes a structure of (`Stage.structure_section`) is
+        one of that structure's own library. A structure that is gone takes its entries
+        with it, as a soil takes its material; a section a stage uses is in use as a
+        structure's is, so deleting it is refused, naming the stage."""
+        structures = self.sectioned_structures()
+        for stage in self.stages:
+            stage.structure_section = {key: section
+                                       for key, section in stage.structure_section.items()
+                                       if key in structures}
+            for key, section in stage.structure_section.items():
+                noun, library = self.section_library(structures[key])
+                if section not in {each.id for each in library}:
+                    raise ValueError(
+                        f"stage {stage.id!r} makes {key} of unknown {noun} {section!r}")
 
     def interface_path(self, interface: Interface) -> list[tuple[float, float]]:
         """The polyline `interface` runs along: its own points, the whole of its pile,
@@ -3190,7 +3252,9 @@ class Project(Base):
     def _check_stage_water(self) -> None:
         """The water each stage gives (`Stage.phreatic_line`, `soil_water`,
         `condition_values`) names real lines, soils and conditions, and its values make
-        records that hold.
+        records that hold. So does the material it makes a soil of (`soil_material`),
+        whose soil is pruned here as the water's is; its material is checked with the
+        layers'.
 
         What a deleted line, soil or condition took with it goes, as it does from
         `Project.soil_water`: a stage's phreatic line that is no water line any more is
@@ -3210,6 +3274,10 @@ class Project(Base):
             stage.soil_water = {key: water for key, water in stage.soil_water.items()
                                 if key in soil and (water in SOIL_WATERS or water == PHREATIC
                                                     or water in lines)}
+            # A soil a line no longer cuts off, or a deleted surface, takes its material
+            # with it, as it takes its water.
+            stage.soil_material = {key: mat for key, mat in stage.soil_material.items()
+                                   if key in soil}
             kept: dict[str, dict[str, Any]] = {}
             for id, fields in stage.condition_values.items():
                 condition = conditions.get(id)

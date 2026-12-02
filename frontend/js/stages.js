@@ -367,8 +367,11 @@ App.Stages = (function () {
       absolute_tolerance: ABSOLUTE_TOLERANCES[CONVERGENCE_CRITERIA.mechanical[0][0]],
       start_time: 0, duration: DEFAULTS.duration, time_step: DEFAULTS.time_step,
       solver_settings: {},
-      // The water it gives (`schemas.Stage.phreatic_line` ...): none of its own.
-      phreatic_line: null, soil_water: {}, condition_values: {}
+      // The water it gives (`schemas.Stage.phreatic_line` ...): none of its own. Nor
+      // a soil made of another material (`schemas.Stage.soil_material`), nor a
+      // structure of another section (`schemas.Stage.structure_section`).
+      phreatic_line: null, soil_water: {}, condition_values: {}, soil_material: {},
+      structure_section: {}
     };
   }
 
@@ -908,6 +911,113 @@ App.Stages = (function () {
     });
   }
 
+  /* ── The material of a soil in a stage ───────────────────────────────── */
+
+  /* `stages.materials_in`: the material of every soil in stage `id`, or of the model as
+     built for null -- each layer (`soil_<id>`), each piece a line cut off a layer or a
+     surface, and each custom part with a material -- to a material's id. Its own as
+     built with the stages' `soil_material` over it, in order; a piece's own entry wins
+     over its layer's or surface's, which stands for every piece without one. */
+  function materialsIn(project, id) {
+    var own = {};
+    ((project && project.layers) || []).forEach(function (layer) {
+      own['soil_' + layer.id] = layer.mat;
+    });
+    Object.assign(own, (project && project.soil_body_materials) || {});
+    ((project && project.custom_parts) || []).forEach(function (part) {
+      if (part.mat) own[part.key] = part.mat;
+    });
+    var chosen = {};
+    (id == null ? [] : chainTo(project, id)).forEach(function (stage) {
+      Object.assign(chosen, stage.soil_material || {});
+    });
+    var has = Object.prototype.hasOwnProperty;
+    var out = {};
+    Object.keys(own).forEach(function (key) {
+      var stem = key.split('__')[0];
+      out[key] = has.call(chosen, key) ? chosen[key]
+        : has.call(chosen, stem) ? chosen[stem] : own[key];
+    });
+    return out;
+  }
+
+  /* `stages.set_soil_material`: the soil `soil` made of `material` from stage `id`;
+     null, of the stage before's again. The material the stage before gives it is no
+     entry of the stage's own. Each edit is its stage's alone, as a soil's water is. */
+  function setSoilMaterial(project, id, soil, material) {
+    var list = copy(stagesOf(project));
+    var stage = index(project)[id];
+    var inherited = materialsIn(project, stage ? stage.parent : null)[soil];
+    list.forEach(function (each) {
+      if (each.id !== id) return;
+      each.soil_material = Object.assign({}, each.soil_material || {});
+      if (material == null || material === inherited) delete each.soil_material[soil];
+      else each.soil_material[soil] = material;
+    });
+    return childrenKept(project, id, list, function (p, each) {
+      var made = materialsIn(p, each)[soil];
+      return made === undefined ? null : made;
+    }, function (each, was) {
+      if (was == null) return;
+      var pinned = {};
+      pinned[soil] = was;
+      each.soil_material = Object.assign({}, each.soil_material || {}, pinned);
+    });
+  }
+
+  /* ── The section of a structure in a stage ──────────────────────────── */
+
+  /* The structures that are made of a section (`Project.sectioned_structures`): the
+     sheet piles, wall panels and members, the anchors and the interfaces, by id. */
+  function sectionedStructures(project) {
+    var out = {};
+    ['beams', 'anchors', 'interfaces'].forEach(function (list) {
+      ((project && project[list]) || []).forEach(function (record) { out[record.id] = record; });
+    });
+    return out;
+  }
+
+  /* `stages.sections_in`: the section of every structure in stage `id`, or of the model
+     as built for null, by the structure's id. Its own `section` with the stages'
+     `structure_section` over it, in order. */
+  function sectionsIn(project, id) {
+    var chosen = {};
+    (id == null ? [] : chainTo(project, id)).forEach(function (stage) {
+      Object.assign(chosen, stage.structure_section || {});
+    });
+    var has = Object.prototype.hasOwnProperty;
+    var structures = sectionedStructures(project);
+    var out = {};
+    Object.keys(structures).forEach(function (key) {
+      out[key] = has.call(chosen, key) ? chosen[key] : structures[key].section;
+    });
+    return out;
+  }
+
+  /* `stages.set_structure_section`: the structure `structure` made of `section` from
+     stage `id`; null, of the stage before's again. The section the stage before gives
+     it is no entry of the stage's own, and the stages after keep theirs. */
+  function setStructureSection(project, id, structure, section) {
+    var list = copy(stagesOf(project));
+    var stage = index(project)[id];
+    var inherited = sectionsIn(project, stage ? stage.parent : null)[structure];
+    list.forEach(function (each) {
+      if (each.id !== id) return;
+      each.structure_section = Object.assign({}, each.structure_section || {});
+      if (section == null || section === inherited) delete each.structure_section[structure];
+      else each.structure_section[structure] = section;
+    });
+    return childrenKept(project, id, list, function (p, each) {
+      var made = sectionsIn(p, each)[structure];
+      return made === undefined ? null : made;
+    }, function (each, was) {
+      if (was == null) return;
+      var pinned = {};
+      pinned[structure] = was;
+      each.structure_section = Object.assign({}, each.structure_section || {}, pinned);
+    });
+  }
+
   /* `stages.set_values`: the condition or load `condition` with the values `fields`
      from stage `id`, over the ones it gives already; null, the stage before's values
      again. */
@@ -1127,6 +1237,8 @@ App.Stages = (function () {
     waterIn: waterIn, waterView: waterView, stageValues: stageValues,
     setPhreaticLine: setPhreaticLine,
     setSoilWater: setSoilWater, setValues: setValues,
+    materialsIn: materialsIn, setSoilMaterial: setSoilMaterial,
+    sectionsIn: sectionsIn, setStructureSection: setStructureSection,
     STAGE_VALUES: STAGE_VALUES, valuedRecord: valuedRecord, editedValues: editedValues,
     valuesIn: valuesIn, hasValuesIn: hasValuesIn,
     resolveSolver: resolveSolver, solverRows: solverRows, solverSetting: solverSetting,

@@ -222,9 +222,55 @@
     T.ok(down.some(function (a) { return Math.abs(a.length - 4) < 1e-9; }),
          'the pit floor\'s reach the line 4 m up');
     var sides = spec.arrows.filter(function (a) { return a.direction[1] >= -0.2; });
+    T.ok(sides.length > 0, 'arrows on the pit\'s sides');
     sides.forEach(function (a) {
-      T.ok(a.length <= 1 + 1e-9, 'an upright face keeps its arrows in proportion');
+      T.near(a.length, 1 - a.tip[1], 1e-9,
+             'an upright face\'s arrow as long as a vertical one up to the line');
     });
+    // The arrows across the pit's sides are joined through their tails; those on the
+    // ground hang from the line and are not.
+    T.ok(spec.across.length > 0, 'a line along the sides\' arrows');
+    T.ok(spec.across.length < spec.tails.length, 'none along the ground\'s');
+    sides.forEach(function (a) {
+      var end = [a.tip[0] - a.direction[0] * a.length, a.tip[1] - a.direction[1] * a.length];
+      T.ok(spec.across.some(function (line) {
+        var p = line[0], q = line[1];
+        var cross = (q[0] - p[0]) * (end[1] - p[1]) - (q[1] - p[1]) * (end[0] - p[0]);
+        return Math.abs(cross) < 1e-9
+          && end[1] >= Math.min(p[1], q[1]) - 1e-9 && end[1] <= Math.max(p[1], q[1]) + 1e-9;
+      }), 'the arrow\'s tail on the line');
+    });
+    T.eq(W.glyph(pieces, 1, 1).across.length, 0, 'without a line, nothing joined');
+  });
+
+  T.test('the arrows across a face: one at its deep end, evenly spaced up to the line', function () {
+    /* A slope from (10, -4) up to (11, 2), the soil to its right; the water at 0. */
+    var len = Math.sqrt(37);
+    var slope = { a: [10, -4], b: [10 + 4 / 6, 0], depth: [4, 0],
+                  inward: [6 / len, -1 / len], water: 'phreatic' };
+    var lines = { phreatic: { x_coordinates: [0, 20], y_coordinates: [0, 0] } };
+    var spec = W.glyph([slope], 1, 1, lines);
+    var run = Math.sqrt(16 + 16 / 36), steps = Math.round(run);
+    T.eq(spec.arrows.length, steps, 'every step but the water line\'s, which has no length');
+    var tips = spec.arrows.map(function (a) { return a.tip; })
+      .sort(function (p, q) { return p[1] - q[1]; });
+    T.near(tips[0][0], 10, 1e-9, 'one on the foot');
+    T.near(tips[0][1], -4, 1e-9);
+    T.near(spec.arrows.filter(function (a) { return a.tip[1] === -4; })[0].length, 4, 1e-9,
+           'as long as the water is deep there');
+    for (var k = 1; k < tips.length; k += 1) {
+      var gap = Math.sqrt(Math.pow(tips[k][0] - tips[k - 1][0], 2)
+                          + Math.pow(tips[k][1] - tips[k - 1][1], 2));
+      T.near(gap, run / steps, 1e-9, 'evenly spaced');
+    }
+    // Split in two where they meet, the shared corner has one arrow.
+    var mid = [10 + 2 / 6, -2];
+    var halves = [Object.assign({}, slope, { b: mid, depth: [4, 2] }),
+                  Object.assign({}, slope, { a: mid, depth: [2, 0] })];
+    var split = W.glyph(halves, 1, 1, lines);
+    T.eq(split.arrows.filter(function (a) {
+      return Math.abs(a.tip[1] + 2) < 1e-9;
+    }).length, 1, 'one arrow where the pieces meet');
   });
 
   T.test('the reach to a sloping phreatic line, against the arrow', function () {
@@ -300,6 +346,20 @@
       return a - b;
     });
     T.eq(xs, [8, 8, 12, 12]);
+  });
+
+  T.test('the open water fills over a steep slope too', function () {
+    /* A slope from (10, -4) up to (11, 2), the soil to its right; the water at 0. It
+       faces up only a little, so its arrows point across the water, but the wedge of
+       water over it is filled all the same. An upright face adds nothing. */
+    var len = Math.sqrt(37);
+    var slope = { a: [10, -4], b: [10 + 4 / 6, 0], depth: [4, 0],
+                  inward: [6 / len, -1 / len], water: 'phreatic' };
+    var upright = { a: [20, -4], b: [20, 0], depth: [4, 0], inward: [1, 0], water: 'phreatic' };
+    var body = W.waterBody([slope, upright]);
+    T.eq(body.length, 1, 'the slope only');
+    T.eq(body[0][3], [10, 0], 'up to the line over its foot');
+    T.eq(body[0][2], [10 + 4 / 6, 0], 'its top on the line');
   });
 
   T.test('no water, no arrows', function () {
