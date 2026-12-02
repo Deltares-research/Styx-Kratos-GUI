@@ -78,9 +78,9 @@ App.Export = (function () {
       written.push({ name: 'ProjectParameters.json', text: result.project_parameters });
     }
     /* Python processes of the deck's own, which Kratos imports from the directory the
-       deck runs in. Today that is only the temporary prestress workaround, for a deck
-       that carries a prestressed anchor into a later stage
-       (core/kratos/prestress_workaround.py). */
+       deck runs in: what a carried stress is measured with, for a deck that carries a
+       structure a stage makes of another material, or a prestressed anchor
+       (core/kratos/carried_stress.py), and the flow element switch. */
     Object.keys(result.process_files || {}).sort().forEach(function (name) {
       written.push({ name: name, text: result.process_files[name] });
     });

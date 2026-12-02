@@ -100,8 +100,9 @@ def input_files(deck: Deck) -> list[str]:
     `kratos_module`, which Kratos imports from the directory the deck runs in. It is
     taken along only when it is a file beside the deck. A module installed elsewhere is
     found where it is installed. A deck this application exported has one only when it
-    needs the temporary prestress workaround
-    (`core.kratos.deck_files.PRESTRESS_WORKAROUND_NAME`)."""
+    measures a carried stress with values of its own
+    (`core.kratos.deck_files.CARRIED_STRESS_NAME`) or switches its flow elements
+    (`FLOW_ELEMENTS_NAME`)."""
     parameters = _parameters(deck)
     names = [deck.parameters]
     meshes: list[str] = []

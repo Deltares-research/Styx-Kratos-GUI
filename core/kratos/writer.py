@@ -27,6 +27,8 @@ would clear it.
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import math
 import re
 from collections.abc import Callable, Sequence
@@ -640,6 +642,16 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
             # the next stage has, with the elastic law in place of the others.
             if not k0:
                 warnings.extend(w for w in more if w not in warnings)
+    # A structure a stage makes of another material carries the stress it ended the
+    # stage before with only if Kratos measures it with the stiffness of then. Read off
+    # the files themselves, so an interface that takes its stiffness from a soil the
+    # stage changes is measured as it should be too. A deck without its materials is
+    # not run, and needs none.
+    if include_materials:
+        kratos_stages = _measured_with(kratos_stages, {
+            deck_files.MATERIALS_NAME: material_file,
+            deck_files.INITIAL_MATERIALS_NAME: initial_materials,
+            **other_materials})
     processes = parameters.project_parameters(
         [] if flow else supports_fixed + anchor_fixities,
         [(name, variable, load_mask, value, key)
@@ -689,15 +701,16 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
         "stage_materials": other_materials,
         "project_parameters": processes,
         # Python processes the deck runs that are not Kratos' own, by the file name they
-        # go under beside the deck. There are two. The prestress workaround is TEMPORARY,
-        # for a deck that carries a prestressed anchor into a later stage
-        # (`parameters._exclude_prestress`). The flow element switch is for a flow deck
-        # with a stage whose time integration needs other elements than the .mdpa holds
-        # (`parameters._switch_flow_elements`).
+        # go under beside the deck. There are two. What a carried stress is measured
+        # with is for a deck that carries the stress of a structure a stage makes of
+        # another material, or of a prestressed anchor (`parameters._measure_carried_stress`).
+        # The flow element switch is for a flow deck with a stage whose time integration
+        # needs other elements than the .mdpa holds (`parameters._switch_flow_elements`).
         "process_files": {
-            **({deck_files.PRESTRESS_WORKAROUND_NAME:
-                deck_files.PRESTRESS_WORKAROUND_SOURCE.read_text(encoding="utf-8")}
-               if any(stage.prestressed for stage in kratos_stages) else {}),
+            **({deck_files.CARRIED_STRESS_NAME:
+                deck_files.CARRIED_STRESS_SOURCE.read_text(encoding="utf-8")}
+               if any(stage.prestressed or stage.measured_with
+                      for stage in kratos_stages) else {}),
             **({deck_files.FLOW_ELEMENTS_NAME:
                 deck_files.FLOW_ELEMENTS_SOURCE.read_text(encoding="utf-8")}
                if any(stage.flow_elements for stage in kratos_stages) else {}),
@@ -770,8 +783,8 @@ class _Deck:
     of each it has on. Each goes with its face's condition (`owners`)."""
     prestressed: tuple[str, ...] = ()
     """The anchors written with a prestress (`materials.anchor_prestress`). A stage that
-    carries one's stress also runs the temporary prestress workaround for it
-    (`parameters.Stage.prestressed`)."""
+    carries one's stress measures it with a prestress of zero, until Kratos counts the
+    prestress once (`parameters.Stage.prestressed`, TEMPORARY)."""
     scheduled: tuple[tuple[str, frozenset[int]], ...] = ()
     """Parts alive in the stages listed, by index in execution order, and in no other,
     whatever `owners` says: the water on the ground (`_water_surface_loads`), whose
@@ -969,6 +982,63 @@ def _sequenced_stages(project: Project, deck: _Deck,
             flow_elements=flow_elements,
         ))
         start_time += stage.duration
+    return out
+
+
+MEASURED_WITH = ("YOUNG_MODULUS", "POISSON_RATIO", "SHEAR_MODULUS", "CROSS_AREA", "I33",
+                 "I22", "IT", "TORSIONAL_INERTIA", "AREA_EFFECTIVE_Y", "AREA_EFFECTIVE_Z",
+                 "INTERFACE_NORMAL_STIFFNESS", "INTERFACE_SHEAR_STIFFNESS")
+"""The variables a carried stress is measured with: what the laws of a beam
+(`TimoshenkoBeamElasticConstitutiveLaw` and its 3D twin), an anchor
+(`TrussConstitutiveLaw`) and an interface (`GeoIncrementalLinearElasticInterfaceLaw`,
+`InterfaceCoulombLaw`) read when Kratos evaluates the stress it carries into the next
+stage (`_measured_with`). No retention variable: the solver clones an interface's
+retention law while these hold the values of the stage before. No strength: the Coulomb
+law that measures the stress keeps the copy it made at the start of the stage before."""
+
+
+def _measured_with(kratos_stages: list[parameters.Stage], texts: dict[str, str | None]
+                   ) -> list[parameters.Stage]:
+    """`kratos_stages`, each with what its carried parts' stresses are measured with
+    (`parameters.Stage.measured_with`): for a part whose `MEASURED_WITH` values the stage's
+    materials file changes from the file of the stage before, the values of the stage
+    before. `texts` is each materials file by name.
+
+    `ApplyFinalStressesOfPreviousStageToInitialState` does not read back the stress a
+    structure ended the stage with: it evaluates it again, from the displacement of the
+    stage before, with the properties the new stage has just read. A beam and an anchor
+    carry a total stress, and so in effect does an interface (its element never finalises
+    its law), so a stage that made one stiffer would carry a larger force than it ended
+    with, and move. In the staged excavation of `tests/models/excavation.py`, a wall made
+    twice as stiff moved the model 0.36 mm in a stage that changed nothing else, and an
+    interface twice as stiff 5.6 mm. Measured with the stiffness of the stage before, the
+    stage moves by round-off only (`tests/kratos/test_live_stage_materials.py`). The soil
+    needs none of this: its element keeps its own stress.
+
+    Only a value both files have is given, and only where they differ: a stage that
+    changes nothing a carried stress is measured with is written as it was."""
+    read = {name: {entry["model_part_name"].removeprefix("PorousDomain."):
+                   entry["Material"]["Variables"]
+                   for entry in json.loads(text)["properties"]}
+            for name, text in texts.items() if text}
+
+    def number(value: Any) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+    out = kratos_stages[:1]
+    for before, stage in zip(kratos_stages, kratos_stages[1:]):
+        was_read = read.get(before.materials_filename, {})
+        now_read = read.get(stage.materials_filename, {})
+        measured = []
+        for part in stage.final_stresses:
+            was, now = was_read.get(part, {}), now_read.get(part, {})
+            changed = tuple((variable, float(was[variable])) for variable in MEASURED_WITH
+                            if number(was.get(variable)) and number(now.get(variable))
+                            and was[variable] != now[variable])
+            if changed:
+                measured.append((part, changed))
+        out.append(dataclasses.replace(stage, measured_with=tuple(measured))
+                   if measured else stage)
     return out
 
 

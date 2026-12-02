@@ -596,8 +596,9 @@ def anchor_prestress(section: AnchorSection, prestress: float):
     """The `TRUSS_PRESTRESS_PK2` an anchor is written with. That is the anchor's own
     prestress, or the one its tendon's variables carry when the anchor has none.
 
-    The stage builder also reads this. A prestressed anchor needs the temporary prestress
-    workaround in every stage that carries its stress (`core.kratos.parameters._exclude_prestress`).
+    The stage builder also reads this. A prestressed anchor's carried stress is measured
+    with a prestress of zero in every stage that carries it, until Kratos counts the
+    prestress once (`core.kratos.parameters._measure_carried_stress`).
     """
     return prestress or section.variables.get("TRUSS_PRESTRESS_PK2", prestress)
 

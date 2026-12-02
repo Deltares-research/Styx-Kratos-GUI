@@ -70,10 +70,12 @@ follows the same process's own Kratos source
 (`GeoMechanicsApplication/custom_processes/apply_normal_load_table_process.cpp`) for
 which fields that branch reads, but check it against the first real run.
 
-One process here is not Kratos' own, and it is temporary: `_exclude_prestress`. It works
-around Kratos counting an anchor's prestress twice when the anchor's stress is carried
-into the next stage. It is written only for prestressed anchors, and it is removed once
-Kratos is fixed (`core/kratos/prestress_workaround.py`).
+One process here is not Kratos' own: `_measure_carried_stress`. Kratos measures the
+stress it carries into the next stage with the properties the stage has just read, so a
+structure the stage makes of another material would carry another stress than it ended
+with, and a prestressed anchor would carry its prestress and then get it again. The
+process gives the properties the values to measure with while Kratos does. Its prestress
+part is temporary (`core/kratos/carried_stress.py`).
 
 The other is not a workaround: `_switch_flow_elements` gives a groundwater flow stage the
 water pressure elements its time integration needs, because the .mdpa holds one class
@@ -89,8 +91,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from core.kratos.deck_files import (FLOW_ELEMENTS_MODULE, MATERIALS_NAME,
-                                    PRESTRESS_WORKAROUND_MODULE)
+from core.kratos.deck_files import (CARRIED_STRESS_MODULE, FLOW_ELEMENTS_MODULE,
+                                    MATERIALS_NAME)
 from core.model import solver, units
 
 ORCHESTRATOR = "Orchestrators.KratosMultiphysics.SequentialOrchestrator"
@@ -302,8 +304,11 @@ class Stage:
     is the deck's: the stage runs from `start_time` to `start_time + duration` in steps
     of `time_step`.
 
-    `prestressed` is the anchors in `final_stresses` that have a prestress. The temporary
-    prestress workaround runs for them (`_exclude_prestress`).
+    `prestressed` is the anchors in `final_stresses` that have a prestress: their stress
+    is measured with a prestress of zero, until Kratos counts it once
+    (`_measure_carried_stress`, TEMPORARY). `measured_with` is, for the parts in
+    `final_stresses` whose stiffness this stage changes, (part, ((variable, the value of
+    the stage before), ...)): their stress is measured with those.
 
     `flow_elements` is (sub-model part, water pressure element class) for each soil part
     of a groundwater flow stage whose time integration needs other elements than the
@@ -322,6 +327,7 @@ class Stage:
     find_neighbours: tuple[str, ...] = ()
     final_stresses: tuple[str, ...] = ()
     prestressed: tuple[str, ...] = ()
+    measured_with: tuple[tuple[str, tuple[tuple[str, float], ...]], ...] = ()
     extrapolate: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = ()
     json_output: tuple[tuple[str, str, tuple[str, ...]], ...] = ()
     reset_displacements: bool = False
@@ -605,9 +611,10 @@ def _auxiliary(stage: Stage) -> list[dict]:
     then the interface neighbour search, then the extrapolations that read what they
     set up.
 
-    The temporary prestress workaround comes directly before the stress carry-over. It
-    has to: it hides the prestress in its `ExecuteInitialize`, and the carry-over stores
-    the stresses in its own `ExecuteInitialize`, which Kratos runs next.
+    What the carried stress is measured with comes directly before the stress
+    carry-over. It has to: it sets the values in its `ExecuteInitialize`, and the
+    carry-over measures the stresses in its own `ExecuteInitialize`, which Kratos runs
+    next.
 
     A flow stage's element switch comes first of all, so whatever follows it already
     finds the elements the stage solves with.
@@ -616,8 +623,8 @@ def _auxiliary(stage: Stage) -> list[dict]:
     if stage.k0_parts:
         out.append(_k0_procedure(stage.k0_parts))
     if stage.final_stresses:
-        if stage.prestressed:
-            out.append(_exclude_prestress(stage.prestressed))
+        if stage.prestressed or stage.measured_with:
+            out.append(_measure_carried_stress(stage))
         out.append(_apply_final_stresses(stage.final_stresses))
     if stage.find_neighbours:
         out.append(_find_neighbours_of_interfaces(stage.find_neighbours))
@@ -779,28 +786,38 @@ def _switch_flow_elements(stage: Stage) -> list[dict]:
     } for element, parts in by_class.items()]
 
 
-PRESTRESS_WORKAROUND_PROCESS = "ExcludePrestressFromCarriedStress"
+CARRIED_STRESS_PROCESS = "MeasureCarriedStress"
+
+PRESTRESS = "TRUSS_PRESTRESS_PK2"
 
 
-def _exclude_prestress(parts: tuple[str, ...]) -> dict:
-    """TEMPORARY WORKAROUND for a Kratos limitation. Remove it when Kratos is fixed.
+def _measure_carried_stress(stage: Stage) -> dict:
+    """What the stage's carried stresses are measured with, by part and variable.
 
-    `ApplyFinalStressesOfPreviousStageToInitialState` carries an anchor's stress *with*
-    its prestress, and the truss element then adds the prestress again. Without this,
-    every stage after the anchor's installation adds the full prestress to the anchor
-    once more. This process hides the prestress while Kratos stores the stresses.
-    `core/kratos/prestress_workaround.py` explains how, and what to delete once Kratos
-    counts the prestress once.
+    `ApplyFinalStressesOfPreviousStageToInitialState` measures the stress it carries with
+    the properties the stage has just read. A structure the stage makes of another
+    material is measured with the stiffness of the stage before (`Stage.measured_with`),
+    so it carries the stress it ended with. A prestressed anchor is measured with a
+    prestress of zero (`Stage.prestressed`): Kratos would carry its prestress *with* its
+    stress, and the truss element then adds the prestress again. That part is TEMPORARY,
+    until Kratos counts the prestress once. `core/kratos/carried_stress.py` explains how,
+    and what to delete when.
 
     This is a user-defined process: there is no `kratos_module`, so Kratos imports
     `python_module` as it is, from the deck's own directory. The exporter ships the file
-    with the deck (`deck_files.PRESTRESS_WORKAROUND_NAME`).
+    with the deck (`deck_files.CARRIED_STRESS_NAME`).
     """
+    values: dict[str, dict[str, float]] = {}
+    for name, measured in stage.measured_with:
+        values.setdefault(f"PorousDomain.{name}", {}).update(measured)
+    for name in stage.prestressed:
+        values.setdefault(f"PorousDomain.{name}", {})[PRESTRESS] = 0.0
     return {
-        "python_module": PRESTRESS_WORKAROUND_MODULE,
-        "process_name": PRESTRESS_WORKAROUND_PROCESS,
+        "python_module": CARRIED_STRESS_MODULE,
+        "process_name": CARRIED_STRESS_PROCESS,
         "Parameters": {
-            "model_part_name_list": [f"PorousDomain.{name}" for name in parts],
+            "model_part_name_list": list(values),
+            "values": values,
         },
     }
 

@@ -337,13 +337,14 @@ def _mesh_read_once(params) -> list[str]:
     return out
 
 
-# 15. a process that is not Kratos' own ships with the deck, and the temporary prestress
-#     workaround sits directly before the stress carry-over and names only what it carries
+# 15. a process that is not Kratos' own ships with the deck, and what a carried stress is
+#     measured with sits directly before the stress carry-over and names only what it
+#     carries
 CARRY = "apply_final_stresses_of_previous_stage_to_initial_state"
 
 
 def _own_processes(params, export) -> list[str]:
-    from core.kratos.deck_files import PRESTRESS_WORKAROUND_MODULE
+    from core.kratos.deck_files import CARRIED_STRESS_MODULE
     shipped = set(export.get("process_files") or {})
     used: set[str] = set()
     out = []
@@ -358,17 +359,19 @@ def _own_processes(params, export) -> list[str]:
                 if module not in shipped:
                     out.append(f"rule 15: stage {name} runs {module}, which the deck does "
                                "not ship")
-                if process["python_module"] != PRESTRESS_WORKAROUND_MODULE:
+                if process["python_module"] != CARRIED_STRESS_MODULE:
                     continue
                 following = processes[index + 1] if index + 1 < len(processes) else {}
                 if following.get("python_module") != CARRY:
-                    out.append(f"rule 15: in stage {name} ({listing}) the prestress "
-                               f"workaround is not directly before {CARRY}")
+                    out.append(f"rule 15: in stage {name} ({listing}) what the carried "
+                               f"stress is measured with is not directly before {CARRY}")
                     continue
-                hidden = set(process["Parameters"]["model_part_name_list"])
+                hidden = (set(process["Parameters"]["model_part_name_list"])
+                          | set(process["Parameters"]["values"]))
                 carried = set(following["Parameters"]["model_part_name_list"])
                 if not hidden <= carried:
-                    out.append(f"rule 15: in stage {name} the prestress workaround names "
+                    out.append(f"rule 15: in stage {name} the carried stress is measured "
+                               "with values for "
                                f"{sorted(hidden - carried)}, which are not carried")
     out += [f"rule 15: the deck ships {module}, which no stage runs"
             for module in sorted(shipped - used)]

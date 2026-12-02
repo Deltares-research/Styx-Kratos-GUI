@@ -84,21 +84,23 @@ REGISTER = [
      "status": "open", "evidence": "the deck already gives the K0 stage a file of its own; "
      "test_live_soil_material (written, not yet run) holds that a section made dense sand in "
      "its loaded stage settles as one built of dense sand"},
-    {"id": "R19", "where": "kratos/writer._stage_materials / prestress_workaround",
+    {"id": "R19", "where": "kratos/writer._stage_materials / _measured_with / carried_stress",
      "what": "a stage that makes a structure of another material (Stage.structure_section) "
      "or gives an anchor another prestress (Stage.anchor_prestress) reads a materials file "
-     "of its own: the structure's new numbers, and the anchor's new TRUSS_PRESTRESS_PK2 "
-     "counted once, its carried stress without the old prestress",
-     "status": "open", "evidence": "the same mechanism as R18, and the prestress workaround "
-     "(K3) hides the stage's own prestress while the carried stress is stored; "
-     "tests/test_stage_sections.py holds the deck, no Kratos run yet"},
+     "of its own: the structure's new numbers, its carried stress measured with the "
+     "stiffness of the stage before, and the anchor's new TRUSS_PRESTRESS_PK2 counted once",
+     "status": "fixed", "evidence": "test_live_stage_materials: null stages that make the "
+     "wall, the strut, the contact or the soil twice as stiff moved 0.36, 0.10, 5.6 and "
+     "4.9 mm measured with the new stiffness, and 1e-13 m with the stiffness before. The "
+     "canary test_kratos_still_measures_the_carried_stress_with_the_new_material fails "
+     "once Kratos stores the stress it carries; a stage's new prestress is not yet run"},
     {"id": "K1", "where": "solver settings newmark_*", "what": "Kratos defaults used",
      "status": "closed", "evidence": "wall curves validated outside this repository "
      "against Kratos' own reference results, without them"},
     {"id": "K2", "where": "gid_output output_interval", "what": "GiD writes every sub-step",
      "status": "closed", "evidence": "core.results.gid_reader takes the last step (finding F6, "
      "test_results_round_trip)"},
-    {"id": "K3", "where": "kratos/prestress_workaround.py",
+    {"id": "K3", "where": "kratos/carried_stress.py (the prestress part)",
      "what": "TEMPORARY: a prestressed anchor's stress carried without its prestress",
      "status": "fixed", "evidence": "test_live_prestress: null stages after a prestressed "
      "strut moved 0.28 mm each without it and do not move with it. The canary "

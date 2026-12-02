@@ -1,5 +1,6 @@
-"""The temporary prestress workaround, proven by running it, and the check that says when
-it can go (core/kratos/prestress_workaround.py). Opt-in: `pytest --run-kratos`.
+"""The temporary prestress part of what a carried stress is measured with, proven by
+running it, and the check that says when it can go (core/kratos/carried_stress.py).
+Opt-in: `pytest --run-kratos`.
 
 Kratos carries a truss's stress into the next stage with its prestress, and the truss
 then adds the prestress again. The test is a null stage: a stage that changes nothing.
@@ -81,14 +82,15 @@ def export() -> dict:
 
 
 def without_the_workaround(export: dict) -> dict:
-    """The same deck as Kratos would run it if the exporter wrote no workaround."""
+    """The same deck as Kratos would run it if the exporter measured the strut's carried
+    stress with its prestress."""
     doc = json.loads(export["project_parameters"])
     for stage in doc["stages"].values():
         processes = stage["stage_settings"]["processes"]
         if "auxiliary_process_list" in processes:
             processes["auxiliary_process_list"] = [
                 p for p in processes["auxiliary_process_list"]
-                if p["python_module"] != deck_files.PRESTRESS_WORKAROUND_MODULE]
+                if p["python_module"] != deck_files.CARRIED_STRESS_MODULE]
     return dict(export, project_parameters=json.dumps(doc, indent=4), process_files={})
 
 
@@ -104,7 +106,7 @@ def movement(export: dict) -> dict[int, float]:
 
 
 def test_the_deck_runs_the_workaround(export):
-    assert list(export["process_files"]) == [deck_files.PRESTRESS_WORKAROUND_NAME]
+    assert list(export["process_files"]) == [deck_files.CARRIED_STRESS_NAME]
 
 
 def test_a_prestressed_anchor_is_prestressed_once(export):
@@ -117,7 +119,8 @@ def test_kratos_still_counts_the_prestress_twice(export):
     every stage, so a null stage moves.
 
     When this fails, Kratos counts the prestress once, and the workaround has to go:
-    delete what `core/kratos/prestress_workaround.py` lists, and this test with it.
+    delete what `core/kratos/carried_stress.py` lists under "Removing the prestress
+    part", and this test with it.
     """
     moved = movement(without_the_workaround(export))
     assert all(value > 1e-5 for value in moved.values()), moved

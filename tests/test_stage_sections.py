@@ -196,6 +196,82 @@ def test_a_stage_s_contact_reads_its_own_material(gmsh_session):
         own["INTERFACE_SHEAR_STIFFNESS"] / 4)
 
 
+# ── The stress a structure of another material carries ──────────────────────
+#
+# Kratos measures the stress it carries into a stage with the properties that stage has
+# just read: a structure made stiffer would carry more than it ended with, and move. Its
+# stress is measured with the stiffness of the stage before
+# (`writer._measured_with`, core/kratos/carried_stress.py).
+
+def measured(export: dict, stage: str) -> dict | None:
+    """What the carried stresses of `stage` are measured with, by part, or None when
+    they are measured with the stage's own values."""
+    doc = json.loads(export["project_parameters"])
+    listed = doc["stages"][stage]["stage_settings"]["processes"].get(
+        "auxiliary_process_list", [])
+    modules = [p["python_module"] for p in listed]
+    if deck_files.CARRIED_STRESS_MODULE not in modules:
+        return None
+    index = modules.index(deck_files.CARRIED_STRESS_MODULE)
+    assert modules[index + 1] == "apply_final_stresses_of_previous_stage_to_initial_state"
+    return {name.partition(".")[2]: values
+            for name, values in listed[index]["Parameters"]["values"].items()}
+
+
+def test_a_structure_made_of_another_material_is_measured_with_the_one_before(
+        gmsh_session):
+    project = staged({"structure_section": {"pile": RUSTED, "tie": STRONG}}, {},
+                     {"structure_section": {"pile": STEEL, "tie": TENDON}})
+    export = writer.export_project(project, MESH)
+    assert measured(export, "1_First") is None, "the first stage carries nothing"
+    assert measured(export, "2_Stage_2") == {"Pile": {"YOUNG_MODULUS": STEEL_E},
+                                             "Tie": {"YOUNG_MODULUS": TENDON_E}}
+    assert measured(export, "3_Stage_3") is None, "the material of the stage before"
+    assert measured(export, "4_Stage_4") == {"Pile": {"YOUNG_MODULUS": RUSTED_E},
+                                             "Tie": {"YOUNG_MODULUS": STRONG_E}}
+    assert export["process_files"] == {
+        deck_files.CARRIED_STRESS_NAME:
+            deck_files.CARRIED_STRESS_SOURCE.read_text(encoding="utf-8")}
+
+
+def test_a_contact_of_another_material_is_measured_with_its_stiffness_before(
+        gmsh_session):
+    project = staged({"structure_section": {"skin": SOFT}})
+    export = writer.export_project(project, MESH)
+    own = {part: variables(export["materials"], part)
+           for part in measured(export, "2_Stage_2")}
+    assert own, "every face of the contact is carried"
+    assert measured(export, "2_Stage_2") == {
+        part: {"INTERFACE_NORMAL_STIFFNESS": v["INTERFACE_NORMAL_STIFFNESS"],
+               "INTERFACE_SHEAR_STIFFNESS": v["INTERFACE_SHEAR_STIFFNESS"]}
+        for part, v in own.items()}
+    assert all(part.startswith("Skin") for part in own)
+
+
+def test_a_contact_whose_soil_changes_is_measured_with_its_stiffness_before(
+        gmsh_session):
+    """A contact without a stiffness of its own takes it from the soil it runs against:
+    a stage that makes that soil stiffer makes the contact stiffer too. The soil itself
+    keeps its own stress, and is not measured."""
+    grout = layered(()).materials[-1].id
+    export = writer.export_project(staged({"soil_material": {"soil_L2": grout}}), MESH)
+    against = measured(export, "2_Stage_2")
+    assert against and all(part.startswith("Skin_Clay") for part in against), against
+    changed = deck_files.stage_materials_names(2)[0]
+    for part, values in against.items():
+        assert values["INTERFACE_SHEAR_STIFFNESS"] == \
+            variables(export["materials"], part)["INTERFACE_SHEAR_STIFFNESS"]
+        assert values["INTERFACE_SHEAR_STIFFNESS"] != \
+            variables(export["stage_materials"][changed], part)["INTERFACE_SHEAR_STIFFNESS"]
+
+
+def test_a_stage_that_changes_no_stiffness_is_measured_with_its_own(gmsh_session):
+    export = writer.export_project(staged({}, {}), MESH)
+    assert [measured(export, stage) for stage in ("1_First", "2_Stage_2", "3_Stage_3")] \
+        == [None] * 3
+    assert export["process_files"] == {}
+
+
 def test_the_file_of_a_stage_lists_the_parts_the_model_s_does_in_their_order(
         gmsh_session):
     """Kratos binds a property set to a part by name, and the .mdpa's elements to it by
@@ -217,14 +293,16 @@ def test_a_stage_that_changes_a_soil_and_a_structure_reads_one_file(gmsh_session
     assert list(export["stage_materials"]) == [deck_files.stage_materials_names(2)[0]]
 
 
-def test_a_stage_whose_tendon_is_prestressed_runs_the_prestress_workaround(gmsh_session):
-    payload = staged({"structure_section": {"tie": STRONG}}).model_dump()
+def test_a_stage_whose_tendon_is_prestressed_measures_it_without_its_prestress(
+        gmsh_session):
+    payload = staged({"structure_section": {"tie": STRONG}}, {}).model_dump()
     payload["anchor_sections"][1]["variables"]["TRUSS_PRESTRESS_PK2"] = 1.0e8
     export = writer.export_project(Project.model_validate(payload), MESH)
-    assert deck_files.PRESTRESS_WORKAROUND_NAME in export["process_files"], (
-        "a tendon a stage prestresses needs the workaround")
+    assert deck_files.CARRIED_STRESS_NAME in export["process_files"], (
+        "a tendon a stage prestresses is measured without its prestress")
+    assert measured(export, "3_Stage_3") == {"Tie": {"TRUSS_PRESTRESS_PK2": 0.0}}
     plain = writer.export_project(staged({}), MESH)
-    assert deck_files.PRESTRESS_WORKAROUND_NAME not in plain["process_files"]
+    assert deck_files.CARRIED_STRESS_NAME not in plain["process_files"]
 
 
 def test_a_deck_whose_stages_change_no_material_is_the_one_it_was(gmsh_session):
@@ -291,14 +369,12 @@ def test_a_stage_with_another_prestress_writes_it_in_its_own_file(gmsh_session):
                                      "3_Stage_3": deck_files.stage_materials_names(3)[0]}
     assert variables(export["materials"], "Tie")["TRUSS_PRESTRESS_PK2"] == 1.0e7
     assert variables(export["stage_materials"][changed], "Tie")["TRUSS_PRESTRESS_PK2"] == 3.0e7
-    # The workaround keeps a carried anchor from counting a prestress twice.
-    assert deck_files.PRESTRESS_WORKAROUND_NAME in export["process_files"]
+    # A carried anchor is measured without its prestress, so it counts it once.
+    assert deck_files.CARRIED_STRESS_NAME in export["process_files"]
 
 
-def test_an_anchor_first_tensioned_in_a_stage_runs_the_prestress_workaround(gmsh_session):
+def test_an_anchor_first_tensioned_in_a_stage_is_measured_without_its_prestress(
+        gmsh_session):
     export = writer.export_project(staged({"anchor_prestress": {"tie": 3.0e7}}), MESH)
-    assert deck_files.PRESTRESS_WORKAROUND_NAME in export["process_files"]
-    doc = json.loads(export["project_parameters"])
-    later = doc["stages"]["2_Stage_2"]["stage_settings"]["processes"]
-    assert any(process.get("process_name") == "ExcludePrestressFromCarriedStress"
-               for group in later.values() for process in group), later
+    assert deck_files.CARRIED_STRESS_NAME in export["process_files"]
+    assert measured(export, "2_Stage_2") == {"Tie": {"TRUSS_PRESTRESS_PK2": 0.0}}
