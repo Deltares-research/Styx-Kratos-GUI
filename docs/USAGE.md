@@ -960,7 +960,8 @@ of the plot does. Below it, the plot has two panels:
 | Dashed line | The target |
 | Green X | An iteration where the criterion was met |
 | Red mark after an iteration | A step that reached the maximum number of iterations, or that Kratos cut back to a smaller step |
-| Red dot on the top edge | A residual that is not a number (`nan`) or infinite: the solution diverged |
+| Purple X near the top edge | A value that is not a number (`nan`): the solution diverged |
+| Purple arrow to the top edge | An infinite value (`inf`): the solution diverged. An arrow to the bottom edge is `-inf`. |
 | Grey bands | The stages, with the stage name where it fits |
 | Red line and right axis | The fraction of unbalance, from 0 to 1. Kratos prints it only when the stage uses load stepping, so most runs do not show it. |
 
