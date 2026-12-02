@@ -1123,6 +1123,69 @@
     } finally { ctx.restore(); }
   });
 
+  function windowRow(dialog, label) {
+    return Array.prototype.filter.call(dialog.form.querySelectorAll('.pgrid-row'),
+      function (row) {
+        return row.querySelector('.pgrid-key').textContent.indexOf(label) === 0;
+      })[0] || null;
+  }
+
+  test('structural materials: picked from the list, renamed, duplicated, a tendon\'s limit ' +
+       'taken away and a contact\'s law chosen, all saved by OK', function () {
+    var ctx = materialRig();
+    App.ANCHOR_SECTIONS.forEach(function (each) {
+      if (each.id === 'strong') each.tension_limit = 900000;
+    });
+    var opened = dialogsOf(ctx);
+    App.StructureMaterials.open('anchor');
+    var dialog = opened[0];
+    dialog.form.querySelector('tr[data-material="strong"]').click();
+    T.ok(dialog.form.querySelector('tr.sel[data-material="strong"]'), 'picked in the list');
+    var name = dialog.form.querySelector('input[data-field="name"]');
+    name.value = '  ';
+    name.dispatchEvent(new Event('change'));
+    T.eq(name.value, 'Strong tendon', 'a material keeps a name');
+    T.ok(/needs a name/.test(dialog.form.textContent));
+    name = dialog.form.querySelector('input[data-field="name"]');
+    name.value = 'Stronger tendon';
+    name.dispatchEvent(new Event('change'));
+    windowRow(dialog, 'Limit').querySelector('button').click();
+    T.eq(windowRow(dialog, 'Limit'), null, 'no limit, so nothing to take away');
+    T.eq(windowRow(dialog, 'Tension limit').querySelector('input').value, '');
+    windowButton(dialog, 'duplicate').click();
+    T.ok(materialNames(dialog).indexOf('Stronger tendon (copy)') >= 0, materialNames(dialog));
+    dialog.form.querySelector('button[data-kind="interface"]').click();
+    var law = windowRow(dialog, 'Law').querySelector('select');
+    T.ok(law.options.length >= 2, 'the laws offered');
+    law.value = App.Interfaces.COULOMB_LAW;
+    law.dispatchEvent(new Event('change'));
+    T.eq(windowRow(dialog, 'Law').querySelector('select').value, App.Interfaces.COULOMB_LAW);
+    return done(ctx, pressed(dialog, 'OK').then(function () {
+      var body = ctx.patches[0].body;
+      var strong = body.anchor_sections.filter(function (s) { return s.id === 'strong'; })[0];
+      T.eq(strong.name, 'Stronger tendon');
+      T.eq(strong.tension_limit, null);
+      T.eq(body.anchor_sections.length, App.PROJECT.anchor_sections.length);
+      T.ok(body.anchor_sections.some(function (s) { return s.name === 'Stronger tendon (copy)'; }));
+      T.eq(body.interface_sections[0].constitutive_law, App.Interfaces.COULOMB_LAW);
+    }));
+  });
+
+  test('structural materials: a save the server refuses keeps the window open and says why',
+       function () {
+    var ctx = materialRig();
+    var opened = dialogsOf(ctx);
+    App.Api.patch = function () { return Promise.reject(new Error('refused: no reason')); };
+    App.StructureMaterials.open('beam');
+    var dialog = opened[0];
+    return done(ctx, pressed(dialog, 'OK').then(function () {
+      T.ok(!dialog.closed, 'still open');
+      var hint = dialog.form.querySelector('.lay-hint');
+      T.eq(hint.textContent, 'refused: no reason');
+      T.ok(hint.classList.contains('invalid'));
+    }));
+  });
+
   /* ── The expert solver settings ──────────────────────────────────────── */
 
   function expert(ctx) {
