@@ -306,11 +306,16 @@ anchor.
     ![The Create anchor window with the values of the strut. The Create anchor tool is outlined.](images/crow/08_strut.png)
 
 6. Click **Save**. Styx adds the strut and selects it.
-7. In the Selection explorer, in the **Tension limit** row, click **No tension limit**.
+7. In the Selection explorer of the strut, click **Structural materials…**. The
+   **Structural materials** window opens on the strut's tendon. The numbers of a tendon
+   are its material's, the same for every anchor and stage made of it, so they change
+   here.
+8. In the **Tension limit** row, click **No tension limit**. Leave **Compression limit**
+   empty. The strut then has no force limits.
 
-    Leave **Compression limit** empty. The strut then has no force limits.
+    ![The Structural materials window on the strut's tendon. The Tension limit row is outlined.](images/crow/08_strut_limits.png)
 
-    ![The Selection explorer of the strut. The Tension limit row is outlined.](images/crow/08_strut_limits.png)
+9. Click **OK**.
 
 The head of the strut is on the wall, so it becomes a node of the wall. The tail is a fixed
 support.
@@ -335,14 +340,18 @@ by the soil's own **Rinter** from step 2.
 
     ![The Create interface window. The Create interface tool is outlined.](images/crow/09_interface_window.png)
 
-5. In the Selection explorer of the interface, in **Law**, select **Coulomb**.
-6. Keep the other values of a new interface. **Stiffness** shows **From the soil** and
+6. In the Selection explorer of the interface, click **Structural materials…**. The
+   **Structural materials** window opens on the interface's contact.
+7. In **Law**, select **Coulomb**.
+8. Keep the other values of a new interface. **Stiffness** shows **From the soil** and
    **R_inter** shows **Each soil's own**, so each part of the interface uses the
    stiffness and the Rinter of its soil. **Virtual thickness** is 1 m, so the stiffness of
    the interface comes directly from the shear modulus of the soil, as the next paragraph
    shows.
 
-![The Selection explorer of the interface. The Law, Stiffness, R_inter and Virtual thickness rows are outlined.](images/crow/09_interface_contact.png)
+    ![The Structural materials window on the interface's contact. The Law, Stiffness, R_inter and Virtual thickness rows are outlined.](images/crow/09_interface_contact.png)
+
+9. Click **OK**.
 
 A Coulomb interface slips when the shear stress reaches the reduced strength of the soil.
 Styx derives the stiffness of the interface from the soil: the shear stiffness is G / t

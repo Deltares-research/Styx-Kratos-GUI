@@ -12,9 +12,9 @@ in the Model explorer.
 
 from __future__ import annotations
 
-from tests.e2e.tutorials.harness import (LONG, TOOL, Step, Tour, choose_in_selection,
+from tests.e2e.tutorials.harness import (LONG, TOOL, Step, Tour,
                                          field, fill, menu, mode, project, rail, rail_tool,
-                                         rename, selection_row,
+                                         rename,
                                          tool, tree_row, tree_rows, type_command,
                                          window, window_fits)
 from tests.models import crow
@@ -291,9 +291,17 @@ def strut(tour: Tour) -> None:
     window(page).get_by_role("button", name="Save").click()
     tour.until("(App.PROJECT.anchors || []).length === 1")
     tour.settle()
-    page.locator("#grid-selection button", has_text="No tension limit").click()
+    # A tendon's numbers are its material's, changed in the Structural materials window:
+    # in the stage on screen the Selection explorer only shows them.
+    page.locator("#grid-selection button", has_text="Structural materials").click()
+    materials = window(page)
+    materials.locator("button", has_text="No tension limit").click()
+    tour.picture("limits", of=materials,
+                 mark=materials.locator(".pgrid-row").filter(has_text="Tension limit"))
+    materials.get_by_role("button", name="OK").click()
+    tour.until("(App.PROJECT.anchor_sections || [])"
+               ".every(s => s.tension_limit === null || s.tension_limit === undefined)")
     tour.settle()
-    tour.picture("limits", mark=selection_row(page, "Tension limit"))
 
 
 def one_strut(tour: Tour) -> None:
@@ -306,6 +314,8 @@ def one_strut(tour: Tour) -> None:
 
     (section,) = got["anchor_sections"]
     assert section["variables"] == STRUT_SECTION.variables
+    assert section.get("tension_limit") is STRUT_SECTION.tension_limit is None
+    assert section.get("compression_limit") is STRUT_SECTION.compression_limit is None
 
 
 # ── 8. The interface ───────────────────────────────────────────────────────
@@ -331,12 +341,23 @@ def interface(tour: Tour) -> None:
     tour.until("(App.PROJECT.interfaces || []).length === 1")
     tour.settle()
     # A new contact already has the CROW values: the stiffness from the soil, each soil's
-    # own R_inter and a virtual thickness of 1 m. Only the law is chosen.
-    choose_in_selection(tour, "Law", "Coulomb")
-    tour.picture("contact", mark=[selection_row(page, "Law"),
-                                  selection_row(page, "Stiffness"),
-                                  selection_row(page, "R_inter"),
-                                  selection_row(page, "Virtual thickness")])
+    # own R_inter and a virtual thickness of 1 m. Only the law is chosen, in the
+    # Structural materials window, where a contact's numbers change.
+    page.locator("#grid-selection button", has_text="Structural materials").click()
+    materials = window(page)
+
+    def row(label: str):
+        return materials.locator(".pgrid-row").filter(
+            has=page.locator(f"xpath=./*[1][starts-with(normalize-space(), '{label}')]")).first
+
+    row("Law").locator("select").first.select_option(label="Coulomb")
+    tour.picture("contact", of=materials,
+                 mark=[row("Law"), row("Stiffness"), row("R_inter"),
+                       row("Virtual thickness")])
+    materials.get_by_role("button", name="OK").click()
+    tour.until("(App.PROJECT.interface_sections || [])"
+               f".every(s => s.constitutive_law === '{CONTACT_SECTION.constitutive_law}')")
+    tour.settle()
 
 
 def one_interface(tour: Tour) -> None:
