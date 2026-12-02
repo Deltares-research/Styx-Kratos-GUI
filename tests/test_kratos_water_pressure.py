@@ -529,6 +529,58 @@ def test_which_pressure_a_stage_that_switches_it_off_frees(river, first, second,
     assert _second_stage_water([river, DRAIN], first, second, active) == expected
 
 
+def test_the_start_values_a_stage_writes_are_its_own_new_ones():
+    """A water line's start values in the stage it comes on, or comes on with other
+    values (another key); any other start value in every stage it is on in; never a
+    fixed pressure, nor the writer's own, which have no condition."""
+    from dataclasses import replace
+    line = replace(_pressure(None, "line", is_fixed=False), initial=True, name="Line")
+    lowered = replace(line, condition="line#1")
+    face = replace(_pressure("Left", "face", is_fixed=False), name="Face")
+    river = replace(_pressure("Right", "river"), name="River")
+    dried = _pressure("Dried", "", is_fixed=False)
+    stages = [parameters.Stage(name=f"{number}_S", conditions=frozenset(on))
+              for number, on in enumerate([{"line", "face", "river"},
+                                           {"line", "face", "river"},
+                                           {"line#1", "face"}], start=1)]
+    written = parameters.start_values_written([line, lowered, face, river, dried], stages)
+    assert [[p.name for p in each] for each in written] == [
+        ["Line", "Face"], ["Face"], ["Line", "Face"]]
+
+
+def test_start_values_a_coupled_stage_writes_again_are_warned_about():
+    """They set the water pressure back to their own values, and the excess pore
+    pressure of the stages before is lost (`condition_checks.start_values_again`). Not
+    in the first stage, where the water starts, and not in a drained soil, whose
+    pressure only a lowered line changes."""
+    from core.kratos import condition_checks
+    project = _sequenced([condition("high", reference_coordinate=0.0, is_fixed=False),
+                          condition("low", reference_coordinate=-5.0, is_fixed=False)],
+                         HIGH_THEN_LOW)
+    written = [["High"], ["Low"], ["Low"]]
+    drained = project.model_dump()
+    for material in drained["materials"]:
+        material["variables"]["GEO_DRAINAGE_TYPE"] = "CONSTANT_PW_FIELD"
+    assert condition_checks.start_values_again(Project.model_validate(drained),
+                                               written) == []
+    warned = condition_checks.start_values_again(_coupled(project), written)
+    assert len(warned) == 1, warned
+    assert warned[0].startswith("'Low' gives start values, which the deck writes again "
+                                "in stage 'Low water', 'Dry'")
+
+
+def test_start_values_a_dynamic_flow_stage_writes_again_are_warned_about():
+    """A static flow stage is solved to its steady state wherever it starts."""
+    from core.kratos import condition_checks
+    stages = [Stage(id="flow", name="Flow", calculation="flow"),
+              Stage(id="lower", name="Lower", parent="flow", calculation="flow",
+                    time_integration="dynamic", duration=50.0, time_step=5.0),
+              Stage(id="hold", name="Hold", parent="lower", calculation="flow")]
+    project = muskat_model.muskat(stages=stages)
+    warned = condition_checks.start_values_again(project, [["Head"]] * 3)
+    assert len(warned) == 1 and "stage 'Lower'" in warned[0] and "the flow" in warned[0]
+
+
 def test_a_pressure_fixed_again_where_it_was_is_not_freed_first():
     """A new value on the same part, or a fixed pressure on the whole soil, fixes the
     nodes again anyway."""

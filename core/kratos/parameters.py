@@ -371,7 +371,9 @@ class WaterPressure:
 
     `initial` is a water line's start values (`schemas.Project.water_lines`): the soils'
     initial pressure, written in a stage that has it on only if the stage before did
-    not, so a stage that keeps it carries on from the pressure the one before left."""
+    not, so a stage that keeps it carries on from the pressure the one before left.
+    `name` is the name of the condition or water line it comes from, for what the export
+    says about it (`start_values_written`)."""
     part: str | None
     fluid_pressure_type: str
     is_fixed: bool
@@ -384,6 +386,7 @@ class WaterPressure:
     specific_weight: float
     condition: str = ""
     initial: bool = False
+    name: str = ""
 
 
 @dataclass(frozen=True)
@@ -492,36 +495,14 @@ def project_parameters(
         constraint_processes = [_constraint(name, is_fixed)
                                 for name, is_fixed, *of in constraints
                                 if keep(name) and _switched_on(stage, of)]
-        # On the whole soil a condition is filtered by nothing, as the soil is the porous
-        # domain itself; on a face or a part it goes with the stretch or body it names.
-        # And it is in the stages whose stage has it switched on. An interpolated soil
-        # reads its pressure off the others, so it is on in the stages that have any --
-        # and, where it carries a key, that interpolate it.
-        # A water line's start values are written where it comes on, not again in each
-        # stage that keeps it: Kratos carries the pressure from stage to stage, and a
-        # flow or coupled stage would lose what the one before made of it.
-        watered = (stage.conditions is None
-                   or any(pressure.condition in stage.conditions
-                          for pressure in water_pressures
-                          if pressure.fluid_pressure_type != INTERPOLATE_LINE))
-
-        def on(pressure: WaterPressure) -> bool:
-            if pressure.part is not None and not keep(pressure.part):
-                return False
-            if pressure.fluid_pressure_type == INTERPOLATE_LINE:
-                return watered and (not pressure.condition or stage.conditions is None
-                                    or pressure.condition in stage.conditions)
-            return (not pressure.condition or stage.conditions is None
-                    or pressure.condition in stage.conditions)
-
-        now = {at for at, pressure in enumerate(water_pressures) if on(pressure)}
+        now = _water_on(stage, water_pressures)
         # A fixed one the stage before had on and this one has not goes first, unfixed:
         # Kratos would go on holding its nodes otherwise (`_freed`).
         constraint_processes += [_water_pressure(pressure) for pressure in
                                  _freed(water_pressures, before, now, keep)]
         constraint_processes += [_water_pressure(pressure)
                                  for at, pressure in enumerate(water_pressures)
-                                 if at in now and not (pressure.initial and at in before)]
+                                 if _written(pressure, at, before, now)]
         before = now
         constraint_processes += [_master_slave_constraint(master, slave)
                                  for master, slave in stage.ties]
@@ -559,6 +540,60 @@ def _line_and_key(rest: Sequence[PhreaticLine | str | None]
     line = rest[0] if rest and isinstance(rest[0], tuple) else None
     key = rest[1] if len(rest) > 1 and isinstance(rest[1], str) else ""
     return line, key
+
+
+def _water_on(stage: Stage, water_pressures: Sequence[WaterPressure]) -> set[int]:
+    """The index of each of `water_pressures` that `stage` has on.
+
+    On the whole soil a pressure is filtered by nothing, as the soil is the porous domain
+    itself; on a face or a part it goes with the stretch or body it names. And it is in
+    the stages whose stage has it switched on. An interpolated soil reads its pressure
+    off the others, so it is on in the stages that have any -- and, where it carries a
+    key, that interpolate it."""
+    live = stage.active
+    watered = (stage.conditions is None
+               or any(pressure.condition in stage.conditions
+                      for pressure in water_pressures
+                      if pressure.fluid_pressure_type != INTERPOLATE_LINE))
+
+    def on(pressure: WaterPressure) -> bool:
+        if pressure.part is not None and live is not None and pressure.part not in live:
+            return False
+        switched = (not pressure.condition or stage.conditions is None
+                    or pressure.condition in stage.conditions)
+        if pressure.fluid_pressure_type == INTERPOLATE_LINE:
+            return watered and switched
+        return switched
+
+    return {at for at, pressure in enumerate(water_pressures) if on(pressure)}
+
+
+def _written(pressure: WaterPressure, at: int, before: set[int], now: set[int]) -> bool:
+    """Whether a stage that has the pressures `now` on, after one that had `before`,
+    writes the pressure of index `at`. A water line's start values are written where it
+    comes on, not again in each stage that keeps it: Kratos carries the pressure from
+    stage to stage, and a flow or coupled stage would lose what the one before made of
+    it."""
+    return at in now and not (pressure.initial and at in before)
+
+
+def start_values_written(water_pressures: Sequence[WaterPressure], stages: list[Stage]
+                         ) -> list[list[WaterPressure]]:
+    """By stage, the start values of the user's conditions and water lines the stage
+    writes: each pressure that is not fixed, where `project_parameters` writes it. A
+    water line's where it comes on, or comes on with other values; any other start
+    value in every stage that has it on. Not the writer's own pressures, which have no
+    condition: the wet surface a stage frees sets the values its nodes have
+    (`core.kratos.writer._wet_surface`), as `_freed` does."""
+    out: list[list[WaterPressure]] = []
+    before: set[int] = set()
+    for stage in stages:
+        now = _water_on(stage, water_pressures)
+        out.append([pressure for at, pressure in enumerate(water_pressures)
+                    if not pressure.is_fixed and pressure.condition
+                    and _written(pressure, at, before, now)])
+        before = now
+    return out
 
 
 def _switched_on(stage: Stage, of: list[str]) -> bool:

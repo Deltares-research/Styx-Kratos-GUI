@@ -856,6 +856,14 @@ The deck writes each value a condition has as a process of its own, in the stage
 have that value. In `kratos-cli` the same changes are `stages water`, `stages soil-water`
 and `stages value` (see [CLI.md](CLI.md)).
 
+A water line that is **Initial only** gives start values in the stage it comes on, and
+again in a stage that gives it other points; any other condition that is not fixed gives
+them in every stage it is on in. In a soil that couples the water pressure to the
+deformation, or in a dynamic groundwater flow stage, start values set the water pressure
+back to their own and lose what the stages before made of it, so the export warns about
+each such stage after the first. To lower the water and let the soil follow it, fix the
+new level on the boundary instead.
+
 A soil that a stage takes off **interpolated** keeps its interpolated pressure, held, until
 a stage gives it water of its own: a head line, dry, or a phreatic line that comes on in
 that stage. If it goes back to the phreatic line that was already on, or to no water, its

@@ -194,6 +194,11 @@ class CarryWithPreviousSection(Kratos.Process):
   area is a new force (×A_new/A_old). The strut with twice its area moves 0.10 mm with or
   without the fix. Carrying the force would mean scaling the carried stress, which the
   Python interface cannot do (it has no `InitialState`). Until then, an export warning would do.
+  **Warned about:** `_carried_anchor_areas` in [writer.py](../../core/kratos/writer.py)
+  names each anchor a stage carries onto another area of steel per metre. That is a
+  tendon of another `CROSS_AREA`, or in 2D another spacing. The warning gives the factor
+  and suggests re-tensioning the anchor in that stage (section 8), which starts it at its
+  new prestress on its new area.
 - **A wall of another area.** Its self weight changes with it (`DENSITY`·`CROSS_AREA`).
   That is a real load change, not a carry-over error. With the fix the moment carries over
   (36 877 → 36 847), and the stage moves 1.2 mm under the added weight.
@@ -348,6 +353,19 @@ switches the line on, or gives it new values (`WaterPressure.initial`, `_Variant
 **Fix:** a warning when start values are written in a coupled or flow stage after the
 first, saying that the pore pressure is reset there.
 
+**Status: warned about.** `parameters.start_values_written` lists, by stage, the start
+values the deck writes there. It uses the same rule as `project_parameters` (`_water_on`,
+`_written`):
+
+- A water line's start values are written where it comes on, or comes on with other
+  values.
+- Any other condition that is not fixed is written in every stage it is on in. So in a
+  coupled soil it resets the pressure in each of those stages.
+
+`condition_checks.start_values_again` warns once per condition, naming its stages after
+the first. It does so for a stage with a coupled soil, or a dynamic flow stage. A static
+flow stage is solved to its steady state wherever it starts, so it is left out.
+
 ## 8. Re-tensioning an anchor adds to its stress
 
 **Verdict: wrong, against what `Stage.anchor_prestress` promises.**
@@ -398,6 +416,28 @@ then yield and move for no physical reason. Without hardening, kappa changes not
 than one stage uses linear hardening. A null stage like the ones in section 1, on a
 hardening soil, would confirm the effect.
 
+**Status: warned about.** The source confirms the reset. Kappa is
+`CoulombYieldSurface::mKappa`, inside the law. `UPwBaseElement::Initialize` clones the law
+from the properties at every stage start. It gives back only `STATE_VARIABLES`, which this
+law does not have.
+
+`_hardening_across_stages` in [writer.py](../../core/kratos/writer.py) warns when a
+project with more than one stage uses a Mohr-Coulomb soil with linear hardening and a
+slope above 0. The warning states the reset, not a movement.
+
+Null stages on the staged excavation, with Mohr-Coulomb soils, did not show the effect
+plainly. Each ran up to the first lift, then a stage that changed nothing, solved to 1e-6:
+
+| Cohesion slope | Null stage |
+|---|---|
+| none | moved 70 µm (the plastic soil's own floor at that tolerance) |
+| 1e6 Pa | moved 0.5 µm |
+| 2e5 Pa | did not converge |
+| 5e6 Pa | the wall installation did not converge |
+
+A cleaner test would need a model that yields uniformly, such as a block under a
+surcharge.
+
 ## Verified correct
 
 - **Soil effective stress** carries over, including through a soil material change
@@ -427,4 +467,4 @@ hardening soil, would confirm the effect.
 5. Leave an anchor out of the carry-over in the stage that changes its prestress
    (section 8). **Done.**
 6. Warnings for an anchor's area change (section 1), start values written in a coupled
-   sequence (section 7) and linear hardening across stages (section 9).
+   sequence (section 7) and linear hardening across stages (section 9). **Done.**

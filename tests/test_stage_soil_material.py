@@ -243,3 +243,39 @@ def test_a_deck_written_to_disk_has_each_stage_s_materials(gmsh_session, tmp_pat
     name = deck_files.stage_materials_names(2)[0]
     assert name in written
     assert (tmp_path / name).read_text(encoding="utf-8") == export["stage_materials"][name]
+
+
+# ── A hardening soil across stages ──────────────────────────────────────────
+
+def hardening(slope: float, *later: dict, **first) -> Project:
+    """`staged`, with `GROUT` a Mohr-Coulomb soil whose cohesion grows by `slope` with
+    its equivalent plastic strain (linear Coulomb hardening)."""
+    payload = staged(*later, **first).model_dump()
+    grout = next(m for m in payload["materials"] if m["id"] == GROUT)
+    grout["constitutive_law"] = "GeoMohrCoulombLawPlaneStrain"
+    grout["variables"].update({
+        "GEO_DILATANCY_ANGLE": 0.0, "GEO_COULOMB_HARDENING_TYPE": "Linear",
+        "GEO_COHESION_FUNCTION_COEFFICIENTS": slope,
+        "GEO_FRICTION_ANGLE_FUNCTION_COEFFICIENTS": 0.0,
+        "GEO_DILATANCY_ANGLE_FUNCTION_COEFFICIENTS": 0.0})
+    return Project.model_validate(payload)
+
+
+def test_a_soil_that_hardens_in_more_than_one_stage_is_warned_about():
+    """Kratos keeps the hardening inside the law, which it makes anew at the start of
+    every stage (`writer._hardening_across_stages`)."""
+    made = {"soil_material": {"soil_L2": GROUT}}
+    warned = writer._hardening_across_stages(hardening(1.0e6, made))
+    assert len(warned) == 1 and warned[0].startswith("'Sand, dense' hardens (linear"), warned
+    assert writer._hardening_across_stages(hardening(0.0, made)) == [], \
+        "a slope of 0 hardens nothing"
+    assert writer._hardening_across_stages(hardening(1.0e6, {})) == [], \
+        "no stage uses it"
+    assert writer._hardening_across_stages(hardening(1.0e6, soil_material={
+        "soil_L2": GROUT})) == [], "one stage starts no other"
+
+
+def test_the_export_warns_about_a_soil_that_hardens_across_stages(gmsh_session):
+    export = writer.export_project(
+        hardening(1.0e6, {"soil_material": {"soil_L2": GROUT}}), MESH)
+    assert any("Kratos keeps a soil's hardening" in w for w in export["warnings"])

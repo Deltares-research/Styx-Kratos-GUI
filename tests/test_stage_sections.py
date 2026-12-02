@@ -428,3 +428,48 @@ def test_a_stage_that_keeps_the_prestress_carries_the_anchor(gmsh_session):
     export = writer.export_project(staged({"structure_section": {"tie": STRONG}}), MESH)
     assert "Tie" in carried(export, "2_Stage_2")
     assert measured(export, "2_Stage_2") == {"Tie": {"YOUNG_MODULUS": TENDON_E}}
+
+
+# ── An anchor carried onto another area ─────────────────────────────────────
+#
+# Kratos carries an anchor's stress, not its force: on another area the same stress is
+# another force, which the deck cannot scale, and so says (`writer._carried_anchor_areas`).
+
+THICK = "thick"
+
+
+def with_thick_tendon(*later: dict) -> Project:
+    """`staged`, with a tendon of twice the steel of `TENDON` for a stage to use."""
+    payload = staged().model_dump()
+    area = SECTION_DEFAULTS_SI["anchor"]["variables"]["CROSS_AREA"]
+    payload["anchor_sections"].append(section("anchor", THICK, "Thick tendon",
+                                              CROSS_AREA=2 * area))
+    for number, fields in enumerate(later, start=2):
+        payload["stages"].append({"id": f"s{number}", "name": f"Stage {number}",
+                                  "parent": f"s{number - 1}", **fields})
+    return Project.model_validate(payload)
+
+
+def area_warnings(export: dict) -> list[str]:
+    return [w for w in export["warnings"] if "times the steel it had" in w]
+
+
+def test_an_anchor_carried_onto_another_area_is_warned_about(gmsh_session):
+    export = writer.export_project(
+        with_thick_tendon({"structure_section": {"tie": THICK}}, {}), MESH)
+    warned = area_warnings(export)
+    assert len(warned) == 1, warned
+    assert "stage 'Stage 2' gives anchor 'Tie' 2 times the steel" in warned[0]
+
+
+def test_an_anchor_re_tensioned_onto_another_area_is_not_carried_or_warned_about(
+        gmsh_session):
+    export = writer.export_project(with_thick_tendon(
+        {"structure_section": {"tie": THICK}, "anchor_prestress": {"tie": 2.0e7}}), MESH)
+    assert "Tie" not in carried(export, "2_Stage_2")
+    assert area_warnings(export) == []
+
+
+def test_an_anchor_of_another_stiffness_alone_is_not_warned_about(gmsh_session):
+    export = writer.export_project(staged({"structure_section": {"tie": STRONG}}), MESH)
+    assert area_warnings(export) == []

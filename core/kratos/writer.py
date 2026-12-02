@@ -37,7 +37,7 @@ from typing import Any
 
 import gmsh
 
-from core.model import polylines, stages
+from core.model import polylines, soil_models, stages
 from core.geometry import solid_model, meshing
 from core.kratos import condition_checks
 from core.kratos import deck_files, interfaces
@@ -613,6 +613,17 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
             panels=[names[key] for key, _, _ in panel_blocks],
             members=[(names[key], len(rows[0]) == 3) for key, _, rows in beam_blocks
                      if rows]))
+    # What a stage cannot carry over from the one before, said rather than left to find
+    # (docs/developer/STAGE_TRANSITIONS_REVIEW.md).
+    anchor_names = {names[anchor.id]: anchor.name for anchor in project.anchors
+                    if anchor.id in names}
+    warnings.extend(_carried_anchor_areas(
+        [stage for _, stage in _states(project)], kratos_stages,
+        [structures_of(state)[2] for *_, state in stage_materials], anchor_names))
+    warnings.extend(condition_checks.start_values_again(
+        project, [[pressure.name for pressure in written] for written in
+                  parameters.start_values_written(water_pressures, kratos_stages)]))
+    warnings.extend(_hardening_across_stages(project))
     # The initial stage reads a materials file of its own, and so does a stage whose
     # soils or structures are made of other materials or sections than the model as
     # built's (`_stage_materials`). Each is rendered only when a stage actually names
@@ -1173,6 +1184,90 @@ def _kept_across_a_stage(kratos_stages: list[parameters.Stage],
     return [name for name in names
             if any(within(before, name) and within(after, name)
                    for before, after in zip(kratos_stages, kratos_stages[1:]))]
+
+
+def _carried_anchor_areas(order: list[Stage | None], kratos_stages: list[parameters.Stage],
+                          anchors_by_stage: list[list[tuple[str, Any, float, int]]],
+                          anchor_names: dict[str, str]) -> list[str]:
+    """An anchor a stage carries while giving it another area of steel per metre of wall
+    -- a tendon of another `CROSS_AREA`, or in 2D of another spacing.
+
+    A truss carries a stress, not a force: Kratos gives the anchor the stress it ended
+    the stage before with (`ApplyFinalStressesOfPreviousStageToInitialState`), and the
+    same stress on another area is another force. The force jumps by the ratio of the
+    areas as the stage starts, and the model moves for no load of its own. The deck
+    cannot scale the stress it carries, so it says so. An anchor the stage gives another
+    prestress is not carried (`_Deck.tensioned`), and starts at its new prestress on its
+    new area. `order` is the model's stages in execution order, and `anchors_by_stage`
+    each one's anchor property sets (`_stage_materials`); empty when no stage changes
+    a material."""
+    def area(section: Any, dim: int) -> float | None:
+        value = section.variables.get("CROSS_AREA")
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            return None
+        return value / section.spacing if dim == 2 else value
+
+    areas = [{name: area(section, dim) for name, section, _, dim in anchors}
+             for anchors in anchors_by_stage]
+    out = []
+    for index in range(1, min(len(areas), len(kratos_stages), len(order))):
+        stage = order[index]
+        for part in kratos_stages[index].final_stresses:
+            was, now = areas[index - 1].get(part), areas[index].get(part)
+            if stage is None or not was or not now or was == now:
+                continue
+            out.append(
+                f"stage {stage.name!r} gives anchor {anchor_names.get(part, part)!r} "
+                f"{now / was:.3g} times the steel it had in the stage before (a tendon "
+                "of another area, or in 2D of another spacing): Kratos carries an "
+                "anchor's stress into "
+                "a stage, not its force, so the anchor's force jumps by that factor as "
+                "the stage starts, and the model moves. Keep the anchor's area, or "
+                "re-tension it in that stage, which starts it at its new prestress.")
+    return out
+
+
+def _hardening_across_stages(project: Project) -> list[str]:
+    """The soils that harden (Mohr-Coulomb, `GEO_COULOMB_HARDENING_TYPE` Linear, a slope
+    above 0) in a project of more than one stage.
+
+    Kratos keeps a soil's hardening -- its equivalent plastic strain, `mKappa` of
+    `CoulombYieldSurface` -- in the constitutive law, which the soil's element makes anew
+    at the start of every stage (`UPwBaseElement::Initialize` clones it from the
+    properties, and gives back only the state variables of a law that has them, which
+    this one does not). So each stage starts from the strengths the soil had before it
+    hardened. Read off Kratos' source; null stages on the staged excavation with
+    hardening soils did not show it plainly (docs/developer/STAGE_TRANSITIONS_REVIEW.md,
+    section 9). The deck cannot carry the hardening, so it says so."""
+    try:
+        order = stages.linearise(project) if project.stages else []
+    except stages.StageError:
+        return []
+    if len(order) < 2:
+        return []
+    used = {material for stage in order
+            for material in stages.materials_in(project, stage).values()}
+
+    def slope(value: Any) -> float:
+        if isinstance(value, list) and value:
+            value = value[0]
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) \
+            else 0.0
+
+    hardening = [m.name for m in project.materials
+                 if m.id in used
+                 and soil_models.model_of(m.constitutive_law) == soil_models.MOHR_COULOMB
+                 and str(m.variables.get("GEO_COULOMB_HARDENING_TYPE", "None")).lower()
+                 == "linear"
+                 and any(slope(m.variables.get(name)) > 0 for name in soil_models.VECTORS)]
+    if not hardening:
+        return []
+    verb = "hardens" if len(hardening) == 1 else "harden"
+    return [f"{', '.join(repr(name) for name in hardening)} {verb} (linear Coulomb "
+            "hardening), and Kratos keeps a soil's hardening inside its constitutive law, "
+            "which it makes anew at the start of every stage: each stage starts from the "
+            "strengths the soil had before it hardened, and what it hardened in the "
+            "stages before is lost."]
 
 
 def _untransferred_warnings(kratos_stages: list[parameters.Stage], panels: list[str],
@@ -3386,7 +3481,8 @@ def _water_pressures(project: Project, entries: Sequence[Entry],
         pressure_tension_cut_off=condition.pressure_tension_cut_off,
         specific_weight=project.water_specific_weight,
         condition=key,
-        initial=condition.id in lines and not condition.is_fixed)
+        initial=condition.id in lines and not condition.is_fixed,
+        name=condition.name)
         for condition, targets, _, key, _ in ordered for target in targets]
     specific = [condition.is_fixed and condition.on != "domain"
                 for condition, targets, *_ in ordered for _ in targets]

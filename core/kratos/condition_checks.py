@@ -24,7 +24,7 @@ for loading the mesher.
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 
 from core.model import stages
 from core.model.schemas import (DRY, INTERPOLATE, SECTION_FACES, DisplacementCondition,
@@ -293,6 +293,50 @@ def flow_refusal(project: Project) -> str | None:
                 "pressure condition where the head is known, on a face or a line, or a "
                 "phreatic line above the ground, whose wet surface the deck fixes.")
     return None
+
+
+def start_values_again(project: Project, written: Sequence[Collection[str]]) -> list[str]:
+    """The start values a stage after the first writes where they set back what the
+    stages before made of the water pressure: a stage with a soil that couples it to the
+    deformation, or a dynamic groundwater flow stage.
+
+    `written` is, by stage in execution order, the names of the conditions and water
+    lines whose start values the deck writes there
+    (`parameters.start_values_written`): a water line's where it comes on, or comes on
+    with other values; any other start value in every stage it is on in. Each sets the
+    pressure of the soil it covers to its own values and frees it, so the excess pore
+    pressure the stages before built up is gone. For a drained soil that is the only way
+    a lowered line changes its pressure, and what is wanted; a static flow stage is
+    solved to its steady state from wherever it starts. One warning per condition, with
+    its stages. Unstaged projects write theirs once."""
+    try:
+        order = stages.linearise(project) if project.stages else []
+    except stages.StageError:
+        return []
+    by_name: dict[str, list[tuple[str, str]]] = {}
+    for stage, names in list(zip(order, written))[1:]:
+        if stage.calculation == stages.FLOW:
+            if stage.time_integration != "dynamic":
+                continue
+            what = "the flow"
+        else:
+            coupled = _coupled_soils(project, stage)
+            if not coupled:
+                continue
+            what = ", ".join(repr(name) for name in coupled)
+        for name in dict.fromkeys(names):
+            by_name.setdefault(name, []).append((stage.name, what))
+    out = []
+    for name, where in by_name.items():
+        listed = ", ".join(repr(stage) for stage, _ in where)
+        what = ", ".join(dict.fromkeys(each for _, each in where))
+        out.append(
+            f"{name!r} gives start values, which the deck writes again in stage "
+            f"{listed}: that sets the water pressure under it back to those values, "
+            f"and what the stages before made of it in {what} is lost. To change the "
+            "water and let the soil follow it, fix the new level on the boundary "
+            "instead; start values belong to the stage the water starts in.")
+    return out
 
 
 def _unheld_flow_stage(project: Project) -> Stage | None:

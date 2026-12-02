@@ -246,6 +246,23 @@ def test_an_interpolated_soil_is_interpolated_in_its_stages_only(gmsh_session):
                                                                             "2_Stage_2")
 
 
+def test_a_coupled_stage_that_moves_the_start_values_is_warned_about(gmsh_session):
+    """The deck writes a water line's start values again in a stage that gives it other
+    values. In a coupled soil that sets back what the stages before made of the pressure
+    (`parameters.start_values_written`, `condition_checks.start_values_again`); a stage
+    that keeps the line carries on, and is not named."""
+    start = dict(PHREATIC, is_fixed=False)
+    lowered = {"condition_values": {"phreatic": {"y_coordinates": [-4.0, -4.0]}}}
+    payload = staged((start,), None, lowered, {}).model_dump()
+    for material in payload["materials"]:
+        material["variables"]["GEO_DRAINAGE_TYPE"] = "FULLY_COUPLED"
+    export = writer.export_project(Project.model_validate(payload), MESH)
+    again = [w for w in export["warnings"] if "gives start values" in w]
+    assert len(again) == 1, again
+    assert "'Phreatic line' gives start values, which the deck writes again in stage " \
+        "'Stage 2':" in again[0]
+
+
 # ── A prescribed flux ────────────────────────────────────────────────────────
 
 RAIN = FluxCondition(id="rain", name="Rain", on="face", face="left", value=2.0e-6)
