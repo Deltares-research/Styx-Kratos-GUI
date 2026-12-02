@@ -44,6 +44,9 @@ App.StructureGlyphs = (function () {
      clear of the pile's own band, with a sliver of soil showing between. */
   var BESIDE_PILE = STYLES.pile.width / 2 + 2 + STYLES.interface.width / 2;
 
+  /* And from a line of its own: just clear of it, on the face it detaches. */
+  var BESIDE_LINE = STYLES.interface.width / 2 + 1;
+
   /* A dashed line with more dashes than this has its pattern stretched instead:
      zoomed far in on a long interface, the dashes off screen would otherwise run
      to hundreds of thousands of triangles. */
@@ -96,11 +99,16 @@ App.StructureGlyphs = (function () {
      `path` is what it runs along (App.Interfaces.pathOf). Along a pile it is drawn
      beside the pile on each face it unglues -- both, for the usual retaining wall --
      so the pile stays visible between them. On a line of its own there is no pile
-     to clear and it is drawn on the line. */
+     to clear: it is drawn just off the line, on the face it detaches, so which face
+     a drawing made -- the positive or the negative one -- shows. */
   function interfacePaths(record, path, faces, z) {
     if (!record || !path || path.length < 2) return [];
     var points = path.map(function (p) { return [p[0], p[1], z]; });
-    if (!record.structure) return [{ points: points }];
+    if (!record.structure) {
+      return FACE[record.side]
+        ? [{ points: points, face: FACE[record.side], offset: BESIDE_LINE }]
+        : [{ points: points }];
+    }
     var names = faces || ['left', 'right'];
     var sides = record.side === 'both' ? names
       : [record.side === 'left' || record.side === 'below' ? names[0] : names[1]];
@@ -289,7 +297,7 @@ App.StructureGlyphs = (function () {
   }
 
   return {
-    STYLES: STYLES, BESIDE_PILE: BESIDE_PILE, MAX_DASHES: MAX_DASHES, FACE: FACE,
+    STYLES: STYLES, BESIDE_PILE: BESIDE_PILE, BESIDE_LINE: BESIDE_LINE, MAX_DASHES: MAX_DASHES, FACE: FACE,
     kindOf: kindOf, edgePaths: edgePaths, interfacePaths: interfacePaths,
     dashes: dashes, triangles: triangles, pixelSize: pixelSize, centreOf: centreOf,
     PICK_PX: PICK_PX, screenDistance: screenDistance, nearest: nearest

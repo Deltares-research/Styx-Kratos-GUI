@@ -1275,6 +1275,8 @@ def test_the_live_shell_replaces_only_the_viewport_and_the_orbit_controller(clie
                              "structure-glyphs.js",
                              # The water on the ground Staged construction draws.
                              "surface-water.js",
+                             # The lines a load or a boundary condition is drawn on.
+                             "model-lines.js",
                              # The Modify soil layers window, in place of the frozen one in
                              # js/dialogs.js, which drew the stack once per borehole.
                              "soil-layers-dialog.js",
