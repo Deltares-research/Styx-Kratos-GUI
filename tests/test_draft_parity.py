@@ -149,7 +149,7 @@ def calls(models: dict) -> list[dict]:
     call("a strut from the part of a pile above the ground", "Anchors.draftFromPoints",
          "section_tall_pile", [[[12.3, 4], [16, 4]], "fixed"],
          lambda p: drafts.anchor(p, (12.3, 4), (16, 4), tail_end="fixed"))
-    call("a free anchor tail in the air is refused", "Anchors.draftFromPoints",
+    call("a free anchor tail may be in the air", "Anchors.draftFromPoints",
          "section_tall_pile", [[[12.3, 4], [16, 4]]],
          lambda p: drafts.anchor(p, (12.3, 4), (16, 4)))
     call("an anchor tail below the model is refused", "Anchors.draftFromPoints",
@@ -159,7 +159,7 @@ def calls(models: dict) -> list[dict]:
          "section_tall_pile", [], drafts.anchor)
     call("an anchor with no structure starts in the soil", "Anchors.draft", "section", [],
          drafts.anchor)
-    call("an anchor head in the air on no structure is refused", "Anchors.draftFromPoints",
+    call("a free anchor head on no structure may be in the air", "Anchors.draftFromPoints",
          "section", [[[20, 3], [25, -8]], "fixed"],
          lambda p: drafts.anchor(p, (20, 3), (25, -8), tail_end="fixed"))
     call("a fixed anchor head is not snapped onto the pile", "Anchors.draftFromPoints",

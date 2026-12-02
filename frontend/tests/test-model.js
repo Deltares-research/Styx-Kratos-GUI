@@ -219,7 +219,7 @@
     });
   });
 
-  test('an anchor head may be edited off its pile into the soil, not into the air',
+  test('an anchor head may be edited off its pile, into the soil or above it',
     function () {
       withProject(anchoredProject(), function () {
         var rows = App.OBJECT_PROPS.anchor_1.groups.Geometry;
@@ -229,8 +229,8 @@
         T.eq(App.ANCHORS[0].head[1], -5);
         T.eq(headX[4].set(20), null, 'off the pile, the head is a node of the soil');
         T.eq(App.ANCHORS[0].head[0], 20);
-        T.ok(headY[4].set(3), 'off the pile and above the ground is refused');
-        T.eq(App.ANCHORS[0].head[1], -5, 'and the anchor is left where it was');
+        T.eq(headY[4].set(3), null, 'off the pile and above the ground, where no soil is yet');
+        T.eq(App.ANCHORS[0].head[1], 3);
       });
     });
 

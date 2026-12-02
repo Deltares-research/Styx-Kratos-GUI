@@ -2684,21 +2684,15 @@ class Project(Base):
         for anchor in self.plane_anchors:
             # Its top is free, as a pile's is: a strut may hang from the part of a pile
             # above the ground, and its tail is a fixed point that no soil has to hold.
+            # An end joined to the soil -- a free head on no pile, a free tail -- may be
+            # drawn where there is no soil yet, too: whether there is soil there is only
+            # known once the model is built, and the export says so if there is not
+            # (`core.kratos.writer._anchor_ties`).
             for x, y in (anchor.head, anchor.tail):
                 if not (extent.x0 <= x <= extent.x1 and extent.y_bottom <= y):
                     raise ValueError(
                         f"anchor {anchor.id!r} lies outside the domain at ({x}, {y})"
                     )
-            # An end joined to the soil has to be where soil can be: a head that is on no
-            # pile, and a free tail. Only checked while the anchor is active, as a
-            # disabled anchor is not built.
-            if anchor.active:
-                for end, (x, y) in self.anchor_soil_ends(anchor):
-                    if y > extent.y_top:
-                        raise ValueError(
-                            f"anchor {anchor.id!r} {end} at ({x}, {y}) is joined to the "
-                            "soil but lies above it"
-                        )
         for anchor in self.space_anchors:
             for point in (anchor.head, anchor.tail):
                 if not extent.contains(*point):

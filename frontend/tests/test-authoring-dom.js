@@ -525,22 +525,22 @@
       });
     });
 
-  test('the anchor window refuses a free tail or a soil head in the air', function () {
-
+  test('the anchor window saves a free tail and a soil head above the ground', function () {
     return withEnvironment(anchoredProject(2), function (ctx) {
       App.Anchors.start();
       var dialog = latest(ctx);
-      field(dialog, 'Tail y').value = '2';
-      button(dialog, 'Save');
-      T.ok(/free anchor tail must be in the soil/.test(dialog.form.textContent));
-      T.eq(ctx.requests, []);
-      change(field(dialog, 'Tail end'), 'fixed');
       field(dialog, 'Head x').value = '20';
       field(dialog, 'Head y').value = '1';
+      field(dialog, 'Tail y').value = '2';
       button(dialog, 'Save');
-      T.ok(/head on no structure must be in the soil/.test(dialog.form.textContent));
-      T.eq(ctx.requests, []);
-      T.ok(!dialog.closed);
+      return drain().then(function () {
+        T.ok(dialog.closed);
+        var saved = ctx.requests[0].body.anchors[0];
+        T.eq(saved.head, [20, 1]);
+        T.eq(saved.tail[1], 2);
+        T.eq(saved.head_end, 'free');
+        T.eq(saved.tail_end, 'free');
+      });
     });
   });
 

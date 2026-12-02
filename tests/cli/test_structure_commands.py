@@ -210,14 +210,11 @@ def test_an_anchor_head_far_from_the_pile_stays_in_the_soil(cli, pit):
     assert session.load(pit).anchors[-1].head == (10, -2)
 
 
-def test_an_anchor_head_in_the_air_is_refused_without_saving(cli, pit):
-    before = pit.read_bytes()
-
+def test_an_anchor_head_may_be_set_above_the_ground(cli, pit):
     ran = cli("anchor", pit, "set", "strut", "--head", "10", "3")
 
-    assert ran.code == 1
-    assert "head on no structure must be in the soil" in ran.err
-    assert pit.read_bytes() == before
+    assert ran.code == 0, ran.err
+    assert session.load(pit).anchors[0].head == (10, 3)
 
 
 def test_anchor_set_moves_the_head_onto_the_pile_and_list_shows_it(cli, pit):
@@ -450,14 +447,12 @@ def test_head_end_fixed_holds_the_head_where_it_is_typed(cli, pit):
 
 
 
-def test_a_free_tail_in_the_air_is_refused_without_saving(cli, pit):
-    before = pit.read_bytes()
-
+def test_a_free_tail_may_be_set_above_the_ground(cli, pit):
     ran = cli("anchor", pit, "set", "strut", "--tail", "4", "2", "--tail-end", "free")
 
-    assert ran.code == 1
-    assert "free anchor tail must be in the soil" in ran.err
-    assert pit.read_bytes() == before
+    assert ran.code == 0, ran.err
+    strut = session.load(pit).anchors[0]
+    assert (strut.tail, strut.tail_end) == ((4, 2), "free")
 
 
 @pytest.mark.parametrize("option", ["--head", "--tail"])

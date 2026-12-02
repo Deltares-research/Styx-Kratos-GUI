@@ -5320,7 +5320,7 @@ window.DRAFTS_FIXTURE =
       }
     },
     {
-      "title": "a free anchor tail in the air is refused",
+      "title": "a free anchor tail may be in the air",
       "call": "Anchors.draftFromPoints",
       "project": "section_tall_pile",
       "args": [
@@ -5335,7 +5335,24 @@ window.DRAFTS_FIXTURE =
           ]
         ]
       ],
-      "error": "A free anchor tail must be in the soil. Move the tail down, or make the tail end fixed."
+      "result": {
+        "id": "anchor_1",
+        "name": "Anchor 1",
+        "kind": "anchor",
+        "section": "tendon_1",
+        "head": [
+          12.0,
+          4.0
+        ],
+        "tail": [
+          16.0,
+          4.0
+        ],
+        "prestress": 0.0,
+        "head_end": "free",
+        "tail_end": "free",
+        "active": true
+      }
     },
     {
       "title": "an anchor tail below the model is refused",
@@ -5405,7 +5422,7 @@ window.DRAFTS_FIXTURE =
       }
     },
     {
-      "title": "an anchor head in the air on no structure is refused",
+      "title": "a free anchor head on no structure may be in the air",
       "call": "Anchors.draftFromPoints",
       "project": "section",
       "args": [
@@ -5421,7 +5438,24 @@ window.DRAFTS_FIXTURE =
         ],
         "fixed"
       ],
-      "error": "An anchor head on no structure must be in the soil. Move the head down, onto a structure, or make the head end fixed."
+      "result": {
+        "id": "anchor_1",
+        "name": "Anchor 1",
+        "kind": "anchor",
+        "section": "tendon_1",
+        "head": [
+          20.0,
+          3.0
+        ],
+        "tail": [
+          25.0,
+          -8.0
+        ],
+        "prestress": 0.0,
+        "head_end": "free",
+        "tail_end": "fixed",
+        "active": true
+      }
     },
     {
       "title": "a fixed anchor head is not snapped onto the pile",

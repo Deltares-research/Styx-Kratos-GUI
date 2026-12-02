@@ -813,6 +813,42 @@
     });
   });
 
+  /* A pile with no soil around it -- drawn before any layer -- is not part of the
+     model, so the build sends no section for it either. It is still drawn from its
+     record, as it is: it was just added and must not seem to vanish. */
+  test('viewport: a sheet pile with no soil around it is still drawn', function () {
+    function restore() {
+      App.Viewport.select(null);
+      standIns();
+      App.state.mode = 'soil';
+      return App.Viewport.refresh();
+    }
+    function opacity(key) {
+      var found = null;
+      sceneGroups()[key].traverse(function (o) { if (o.material && found === null) found = o.material.opacity; });
+      return found;
+    }
+    return boot().then(function () {
+      var project = JSON.parse(JSON.stringify(P.project));
+      var pile = project.beams[0];
+      T.ok(pile && pile.active !== false, 'the test model has an active sheet pile');
+      var geometry = Object.assign({}, P.geometry, {
+        sections: P.geometry.sections.filter(function (s) { return s.key !== pile.id; })
+      });
+      App.Api.get = function (path) {
+        return Promise.resolve(path === '/api/project' ? project : geometry);
+      };
+      return App.Viewport.refresh().then(function () {
+        App.state.mode = 'structures'; App.Viewport.setMode('structures');
+        T.ok(sceneGroups()[pile.id], 'drawn though the build left it out');
+        T.eq(sceneGroups()[pile.id].visible, true);
+        T.near(opacity(pile.id), 1, 1e-9, 'not faded: it is switched on');
+      });
+    }).then(restore, function (error) {
+      return restore().then(function () { throw error; });
+    });
+  });
+
   test('viewport: a 3D free-interface face is visible with structures and follows its eye', function () {
     function restore() {
       App.Viewport.select(null);

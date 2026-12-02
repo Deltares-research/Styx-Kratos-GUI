@@ -81,19 +81,6 @@ App.Anchors = (function () {
     return !!project;
   }
 
-  /* Whether the head of `anchor` is on a live structure of its own kind -- a sheet
-     pile for a 2D anchor, a wall or a member for a 3D one -- whose node it then
-     shares (core/model/schemas.py `Project.anchor_on_structure`). */
-  function onStructure(project, anchor) {
-    var wanted = anchor.kind === 'anchor3d' ? ['panel', 'member'] : ['beam'];
-    return ((project && project.beams) || []).some(function (beam) {
-      if (beam.active === false || wanted.indexOf(beam.kind || 'beam') < 0) return false;
-      var found = beam.kind === 'panel' ? nearestOnPanel(beam, anchor.head)
-                                        : nearestOnPolyline(beam.points || [], anchor.head);
-      return !!found && found.distance <= 1e-6;
-    });
-  }
-
   /* The closest point on a polyline, in however many dimensions it is given. */
   function nearestOnPolyline(points, point) {
     var best = null;
@@ -305,29 +292,19 @@ App.Anchors = (function () {
     }
     var headEnd = anchor.head_end === undefined ? 'free' : anchor.head_end;
     if (ANCHOR_ENDS.indexOf(headEnd) < 0) return 'The head end is free or fixed.';
-    // A free head on no structure is a node of the soil mesh (headProblem).
-    if (headEnd === 'free' && !onStructure(target, anchor)
-        && anchor.head[1] > extent(target).y_top) {
-      return HEAD_IN_AIR;
-    }
     return tailEndProblem(target, anchor.tail_end, anchor.tail);
   }
 
-  var HEAD_IN_AIR = 'An anchor head on no structure must be in the soil. Move the head '
-    + 'down, onto a structure, or make the head end fixed.';
-
   /* Why an anchor cannot start at `head`, or null (core/model/drafts.py
-     `head_problem`). A free head on no structure is a node of the soil mesh, so it has
-     to be where soil can be, as a free tail does. A fixed head is held in place and may
-     be anywhere in the model. */
+     `head_problem`). Only the end kind is checked. A free head on no structure is a
+     node of the soil mesh, but it may be drawn where there is no soil yet -- above the
+     ground, or in a project with no soil at all -- as a free tail may: whether there
+     is soil there is only known once the model is built, and the export says so if
+     there is not. */
   function headProblem(project, head, headEnd) {
     if (headEnd !== undefined && ANCHOR_ENDS.indexOf(headEnd) < 0) {
       return 'The head end is free or fixed.';
     }
-    if (!project || headEnd === 'fixed') return null;
-    var on = nearestOnPile(project, head);
-    if (on && on.distance <= 1e-6) return null;
-    if (head[1] > extent(project).y_top) return HEAD_IN_AIR;
     return null;
   }
 
@@ -338,17 +315,12 @@ App.Anchors = (function () {
   var END_LABELS = { free: 'Free (attached to the mesh)', fixed: 'Fixed (held in place)' };
 
   /* Why `tailEnd` cannot be used with this tail, or null (core/model/drafts.py
-     `tail_end_problem`). A free tail is a node of the soil mesh, so it has to be where
-     soil can be; in a section the top is otherwise open, for a fixed strut end in the
-     air. Whether there really is soil there is only known once the model is built, and
-     the export says so if there is not. */
+     `tail_end_problem`). A free tail is a node of the soil mesh, but it may be drawn
+     where there is no soil yet: whether there is soil there is only known once the
+     model is built, and the export says so if there is not. */
   function tailEndProblem(project, tailEnd, tail) {
     if (tailEnd === undefined) return null;
     if (ANCHOR_ENDS.indexOf(tailEnd) < 0) return 'The tail end is free or fixed.';
-    if (tailEnd === 'free' && project && tail[1] > extent(project).y_top) {
-      return 'A free anchor tail must be in the soil. Move the tail down, '
-        + 'or make the tail end fixed.';
-    }
     return null;
   }
 

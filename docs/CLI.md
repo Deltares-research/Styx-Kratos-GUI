@@ -83,7 +83,7 @@ Genuchten soil.
 | `beam P list\|add\|set\|remove ...` | Sheet piles, in 2D: `add [ID] [--points x y ...] [--section S]` |
 | `wall P list\|add\|set\|remove ...` | Walls, in 3D: `add [ID] [--footprint x z ...] [--top Y] [--toe Y]` |
 | `member P list\|add\|set\|remove ...` | Piles, king posts and struts in 3D: `add [ID] [--points x y z ...]` |
-| `anchor P list\|add\|set\|remove ...` | Anchors and struts: `add [ID] [--head ...] [--tail ...] [--head-end free\|fixed] [--tail-end free\|fixed] [--prestress S]`, a free head snapped onto a structure within 1 m, else in the soil |
+| `anchor P list\|add\|set\|remove ...` | Anchors and struts: `add [ID] [--head ...] [--tail ...] [--head-end free\|fixed] [--tail-end free\|fixed] [--prestress S]`, a free head snapped onto a structure within 1 m, else a node of the soil mesh |
 | `interface P list\|add\|set\|remove ...` | Interfaces, in 2D: `add [ID] [--structure PILE [--from X Y] [--to X Y] \| --points ...] [--side both\|left\|right\|below\|above]`; `set ID --whole-pile` |
 | `load P list\|add\|set\|remove ...` | Loads: `add point [--at X Y]`, `add line [--x FROM TO]` (2D), `add surface [--x ...] [--z ...]` (3D), `--components ...` |
 | `normal-load P list\|add\|set\|remove ...` | Pressures normal to a line, in 2D: `add [ID] --points ... [--hydrostatic [--reference-coordinate Y] \| --pressure S]` |
@@ -393,12 +393,14 @@ kratos-cli mesh pit.json --body-size sheet 0.5
   An interface on its own points may not run along a sheet pile: put it on the pile.
 - **Anchors.** An anchor needs no structure. A head within a metre of a pile, wall or
   member is snapped onto it, because it becomes one of its nodes; a head further away is
-  a node of the soil mesh, and one above the soil is refused. `--head-end fixed` holds
-  the head in place: it is joined to nothing, is not snapped, and may be in the air.
+  a node of the soil mesh. It may be drawn where there is no soil yet, but the export
+  refuses it while there is still no soil there. `--head-end fixed` holds the head in
+  place: it is joined to nothing, is not snapped, and may be in the air.
   With no `--tail`, the anchor rakes back from its head, 8 m across and 6 m down, with
   the tail on whole metres. The tail is free, a node of the soil mesh, unless
   `--tail-end fixed` makes it a pinned support. A strut is an anchor with a fixed tail end.
-  A free tail must be in the soil; one in the air is refused.
+  A free tail may also be drawn where there is no soil yet; the export refuses it while
+  there is still no soil there.
 - **Removing.** A structure a stage names, or a pile an anchor or an interface depends
   on, is not removed; the refusal names what still uses it. A section in use is not
   removed either.

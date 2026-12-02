@@ -101,13 +101,16 @@
     T.eq(App.Anchors.validate(anchor, section({ beams: [] })), null);
   });
 
-  test('a head on no structure must be in the soil', function () {
-    var message = '';
-    try {
-      App.Anchors.draftFromPoints(section({ beams: [] }), [[25, 2], [30, -8]], 'fixed');
-    } catch (e) { message = e.message; }
-    T.ok(/head on no structure must be in the soil/.test(message), message);
-  });
+  test('a free head on no structure may be above the ground, where no soil is yet',
+    function () {
+      var project = section({ beams: [] });
+      var anchor = App.Anchors.draftFromPoints(project, [[25, 2], [30, 3]]);
+      T.eq(anchor.head, [25, 2]);
+      T.eq(anchor.tail, [30, 3], 'and so may a free tail');
+      T.eq(anchor.head_end, 'free');
+      T.eq(anchor.tail_end, 'free');
+      T.eq(App.Anchors.validate(anchor, project), null);
+    });
 
   test('a drafted anchor puts its head on the pile and its tail in the retained soil',
     function () {

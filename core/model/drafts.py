@@ -627,36 +627,26 @@ ANCHOR_ENDS = ("free", "fixed")
 
 
 def head_problem(project: Project, head, head_end: str = "free") -> str | None:
-    """Why an anchor cannot start at `head`, or None (`App.Anchors.headProblem`). A free
-    head on no structure is a node of the soil mesh, so it has to be where soil can be,
-    as a free tail does (`tail_end_problem`). A fixed head is held in place and may be
-    anywhere in the model."""
+    """Why an anchor cannot start at `head`, or None (`App.Anchors.headProblem`).
+
+    Only the end kind is checked. A free head on no structure is a node of the soil
+    mesh, but it may be drawn where there is no soil yet -- above the ground, or in a
+    project with no soil at all -- as a free tail may (`tail_end_problem`): whether
+    there is soil there is only known once the model is built, and the export says so
+    if there is not (`core.kratos.writer._anchor_ties`)."""
     if head_end not in ANCHOR_ENDS:
         return "The head end is free or fixed."
-    if head_end == "fixed":
-        return None
-    on = nearest_on_pile(project, head)
-    if on is not None and on[1] <= 1e-6:
-        return None
-    if head[1] > project.extent().y_top:
-        return ("An anchor head on no structure must be in the soil. Move the head "
-                "down, onto a structure, or make the head end fixed.")
     return None
 
 
 def tail_end_problem(project: Project, tail_end: str, tail) -> str | None:
     """Why `tail_end` cannot be used with this tail, or None (`App.Anchors.validate`).
 
-    A free tail is a node of the soil mesh, so it has to be where soil can be: in a
-    section the model's top is otherwise open, for a fixed strut end in the air above
-    the pit. Whether there really is soil at the tail is only known once the model is
-    built; the export says so if there is not (`core.kratos.writer._anchor_ties`)."""
+    A free tail is a node of the soil mesh, but it may be drawn where there is no soil
+    yet: whether there is soil at the tail is only known once the model is built, and
+    the export says so if there is not (`core.kratos.writer._anchor_ties`)."""
     if tail_end not in ANCHOR_ENDS:
-
         return "The tail end is free or fixed."
-    if tail_end == "free" and tail[1] > project.extent().y_top:
-        return ("A free anchor tail must be in the soil. Move the tail down, "
-                "or make the tail end fixed.")
     return None
 
 

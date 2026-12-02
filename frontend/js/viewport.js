@@ -323,45 +323,53 @@ App.Viewport = (function () {
     });
   }
 
-  /* A sheet pile, an anchor or an interface whose Active box is off is not built --
-     the server leaves it out of the solid model -- so it has no section either. It is
-     drawn here from its record all the same, faded (`structureOpacity`), so the user
-     can still see where it is and pick it to switch it back on. An interface along a
-     pile that is off goes with the pile: it is not in the model either. Plane strain
-     only: a 2D section lies at z = 0 (core/geometry/solid_model.py). */
+  /* A sheet pile, an anchor or an interface the build left out has no section, so it
+     is drawn here from its record instead. Two kinds are left out:
+
+     *   one whose Active box is off: the server does not build it. It is drawn faded
+         (`structureOpacity`), so the user can still see where it is and pick it to
+         switch it back on. An interface along a pile that is off goes with the pile.
+     *   one with no soil around it, such as a pile drawn before any layer: it is only
+         part of the model once there is soil for it to stand in
+         (core/geometry/solid_model.py `_embed_beams`). It is drawn as it is, so what
+         was just added does not seem to vanish. An interface along such a pile goes
+         with it.
+
+     Plane strain only: a 2D section lies at z = 0 (core/geometry/solid_model.py). */
   var inactiveKeys = {};
 
-  function addInactiveStructures() {
+  function addUnbuiltStructures() {
     inactiveKeys = {};
     var G = App.StructureGlyphs;
     if (!G || dimension !== 2 || !App.PROJECT) return;
     function at(p) { return [p[0], p[1], 0]; }
-    function draw(id, paths, style) {
+    function draw(id, paths, style, inactive) {
       if (groups[id] || !paths.length) return;
       var g = groups[id] = new THREE.Group();
       g.name = id;
       g.add(glyphMesh(id, paths, style));
       scene.add(g);
-      inactiveKeys[id] = true;
+      if (inactive) inactiveKeys[id] = true;
     }
     var off = {};
     (App.BEAMS || []).forEach(function (beam) {
-      if (beam.active !== false) return;
-      off[beam.id] = true;
+      if (beam.active === false) off[beam.id] = true;
       if ((beam.points || []).length >= 2) {
-        draw(beam.id, [{ points: beam.points.map(at) }], G.STYLES.pile);
+        draw(beam.id, [{ points: beam.points.map(at) }], G.STYLES.pile, off[beam.id]);
       }
     });
     (App.ANCHORS || []).forEach(function (anchor) {
-      if (anchor.active !== false || !anchor.head || !anchor.tail) return;
-      draw(anchor.id, [{ points: [at(anchor.head), at(anchor.tail)] }], G.STYLES.anchor);
+      if (!anchor.head || !anchor.tail) return;
+      draw(anchor.id, [{ points: [at(anchor.head), at(anchor.tail)] }], G.STYLES.anchor,
+           anchor.active === false);
     });
     if (!App.Interfaces) return;
     (App.INTERFACES || []).forEach(function (record) {
-      if (record.active !== false && !(record.structure && off[record.structure])) return;
+      if (groups[record.id]) return;
       var path = App.Interfaces.pathOf(record, App.PROJECT);
       var faces = record.structure ? App.Interfaces.faces(path) : null;
-      draw(record.id, G.interfacePaths(record, path, faces, 0), G.STYLES.interface);
+      draw(record.id, G.interfacePaths(record, path, faces, 0), G.STYLES.interface,
+           record.active === false || !!(record.structure && off[record.structure]));
     });
   }
 
@@ -1743,7 +1751,7 @@ App.Viewport = (function () {
     });
 
     addPileInterfaces(lineDepth);
-    addInactiveStructures();
+    addUnbuiltStructures();
     addLoadGlyphs();
     addConditionGlyphs(payload.sections);
     addLineGlyphs();

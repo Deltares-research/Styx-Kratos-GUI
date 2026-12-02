@@ -871,12 +871,12 @@ def test_an_anchor_head_off_the_pile_is_a_soil_node():
     assert [end for end, _ in project.anchor_soil_ends(project.anchors[0])] == ["head"]
 
 
-def test_an_anchor_end_joined_to_the_soil_may_not_be_above_it():
-    with pytest.raises(ValidationError, match="head at .* is joined to the soil"):
-        schemas.Project.model_validate(_with_anchors([_anchor(head=[5.0, 3.0])]))
-    with pytest.raises(ValidationError, match="tail at .* is joined to the soil"):
-        schemas.Project.model_validate(
-            _with_anchors([_anchor(tail=[20.0, 3.0], tail_end="free")]))
+def test_an_anchor_end_joined_to_the_soil_may_be_where_there_is_no_soil_yet():
+    """Drawn before the soil, or in the air: the export, not the project, refuses a
+    free end that still has no soil node to be joined to."""
+    schemas.Project.model_validate(_with_anchors([_anchor(head=[5.0, 3.0])]))
+    schemas.Project.model_validate(
+        _with_anchors([_anchor(tail=[20.0, 3.0], tail_end="free")]))
     # A fixed tail in the air is a strut's: no soil has to hold it.
     schemas.Project.model_validate(_with_anchors([_anchor(tail=[20.0, 3.0])]))
 
