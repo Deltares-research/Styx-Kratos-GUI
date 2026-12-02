@@ -390,10 +390,10 @@
           return Promise.resolve();
         };
         ['Loads', 'NormalLoads', 'Beams', 'Anchors', 'Interfaces', 'SoilVolumeDialog',
-         'BoundaryConditions', 'MeshSettings'].forEach(function (module) {
+         'BoundaryConditions', 'MeshSettings', 'StructureMaterials'].forEach(function (module) {
           saved[module] = App[module];
           App[module] = Object.assign({}, App[module]);
-          (module === 'SoilVolumeDialog' ? ['open']
+          (module === 'SoilVolumeDialog' || module === 'StructureMaterials' ? ['open']
             : module === 'MeshSettings' ? ['saveLocalSize'] : ['edit', 'remove']).forEach(function (verb) {
             App[module][verb] = function () {
               reached.push({ method: module + '.' + verb, args: Array.prototype.slice.call(arguments) });
@@ -436,6 +436,12 @@
               }
               else if (label === 'Stiffness' || label === 'Limit' || label === 'Strength') {
                 expected = { method: 'commitSelectionEdit', args: [key] };
+              }
+              // A structure's material, in the Structural materials window.
+              else if (label === 'Materials' && module) {
+                var made = module[1].filter(function (record) { return record.id === key; })[0];
+                expected = { method: 'StructureMaterials.open',
+                             args: [App.Model.materialKind(made), made.section] };
               }
               else {
                 T.ok(module, where + ': no expected object family');

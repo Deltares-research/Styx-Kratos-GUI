@@ -74,6 +74,15 @@ def _with_a_spare_material() -> Project:
     return project.model_copy(update={"materials": [*project.materials, spare]})
 
 
+def _with_a_spare_tendon() -> Project:
+    """A tendon no anchor or stage is made of, which is the only kind the Structural
+    materials window lets go."""
+    project = _pit()
+    spare = project.anchor_sections[0].model_copy(update={"id": "t_spare",
+                                                          "name": "Spare tendon"})
+    return project.model_copy(update={"anchor_sections": [*project.anchor_sections, spare]})
+
+
 def _with_a_drawn_box() -> Project:
     built, _ = session.with_created_part(excavation_project(staged=False), BOX, BRICK)
     return edits.sized(built)
@@ -84,6 +93,7 @@ PROJECTS: dict[str, Callable[[], Project]] = {
     "pit without strut or contact": lambda: _pit("strut", "wall_contact"),
     "staged pit": lambda: _pit(staged=True),
     "pit with a spare material": _with_a_spare_material,
+    "pit with a spare tendon": _with_a_spare_tendon,
     "pit with a drawn box": _with_a_drawn_box,
 }
 
@@ -141,6 +151,16 @@ def _materials(project: dict, id: str) -> dict:
     return {"materials": edits.without(project["materials"], id), "fluid": project["fluid"]}
 
 
+def _structure_materials(project: dict, id: str) -> dict:
+    """The Structural materials window's Delete, then its OK: the loads as they are, and
+    the four libraries, the tendon's without it."""
+    return edits.structures_sent(
+        project, beam_sections=project["beam_sections"],
+        panel_sections=project["panel_sections"],
+        anchor_sections=edits.without(project["anchor_sections"], id),
+        interface_sections=project["interface_sections"])
+
+
 @dataclass(frozen=True)
 class Case:
     title: str
@@ -196,6 +216,9 @@ CASES = [
     Case("a material set", ("material", "remove", "m_spare"), "App.MATERIALS.splice",
          "Dialogs.materials", "/api/project/materials", _materials,
          project="pit with a spare material"),
+    Case("a structural material", ("section", "remove", "t_spare"), "Delete button: remove",
+         "StructureMaterials.open", STRUCTURES, _structure_materials,
+         project="pit with a spare tendon"),
     Case("a custom volume", ("volume", "remove", "drawn_0"),
          "DELETE /api/geometry/parts/", "LivePatches.deleteCustomPart",
          "/api/geometry/parts/drawn_0", None, project="pit with a drawn box",

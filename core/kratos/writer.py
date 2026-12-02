@@ -452,32 +452,33 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
                                                     stage_keys)
     warnings.extend(condition_checks.warnings(project))
     # The structures' property sets, of the sections `section_of` gives them: the model
-    # as built's (`stages.sections_in(project, None)`), or a stage's, which may make a
-    # structure of another section (`Stage.structure_section`, `_stage_materials`).
-    built_sections = stages.sections_in(project, None)
+    # as built's (`stages.structures_in(project, None)`), or a stage's, which may make a
+    # structure of another material (`Stage.structure_section`) and an anchor of
+    # another prestress (`Stage.anchor_prestress`, `_stage_materials`): a state, the
+    # section of each structure and the prestress of each anchor.
+    built = (stages.structures_in(project, None), stages.prestress_in(project, None))
+    built_sections = built[0]
 
-    def structures_of(section_of: dict[str, str]):
+    def structures_of(state: tuple[dict[str, Any], dict[str, float]]):
+        section_of, prestress_of = state
         return (
-            [(names[key], project.beam_section(section_of[key]), dim)
-             for key, _, _ in beam_blocks],
+            [(names[key], section_of[key], dim) for key, _, _ in beam_blocks],
             [(names[key], _shell_section_of(project, key, section_of.get(key)))
              for key, _, _ in panel_blocks],
-            [(names[key], project.anchor_section(section_of[key]),
-              _anchor_of(project, key).prestress, dim)
+            [(names[key], section_of[key], prestress_of[key], dim)
              for key, _, _ in anchor_blocks])
 
-    beam_properties, panel_properties, anchor_properties = structures_of(built_sections)
+    beam_properties, panel_properties, anchor_properties = structures_of(built)
 
     # Third entry: the material of the soil body this stretch of contact runs against,
     # which is what its stiffness and strength are derived from unless the section names
     # one of its own. The body is in the block's own key -- `<interface>__<body>` -- and
     # `part_materials` has already worked out what every body is made of, so this is a
     # lookup rather than a second copy of that rule.
-    def contacts_against(soils: list[tuple[str, str]], section_of: dict[str, str]
+    def contacts_against(soils: list[tuple[str, str]], section_of: dict[str, Any]
                          ) -> list[tuple[str, InterfaceSection, Material | None]]:
         material_by_part = dict(soils)
-        return [(names[key],
-                 project.interface_section(section_of[_interface_of(project, key).id]),
+        return [(names[key], section_of[_interface_of(project, key).id],
                  _adjacent_material(project, key, names, material_by_part))
                 for key, _, _ in interface_blocks]
 
@@ -566,17 +567,16 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
     interface_parts = tuple(names[key] for key, _, _ in interface_blocks)
     stage_materials = _stage_materials(project, names, blocks, part_materials)
     # A sheet pile in a solid model is a wall as wide as its section's spacing
-    # (`solid_model`), and one mesh serves every stage: a stage's section of another
+    # (`solid_model`), and one mesh serves every stage: a stage's material of another
     # spacing gives the wall its numbers, not its width. Said rather than left to find.
-    piles = {beam.id: beam for beam in project.sheet_piles}
-    for key in sorted({key for *_, sections in stage_materials for key, _, _ in panel_blocks
-                       if key in piles and sections.get(key) != piles[key].section
-                       and project.beam_section(sections[key]).spacing
-                       != project.beam_section(piles[key].section).spacing}):
+    piles = {beam.id for beam in project.sheet_piles}
+    for key in sorted({key for *_, (sections, _) in stage_materials
+                       for key, _, _ in panel_blocks
+                       if key in piles
+                       and sections[key].spacing != built_sections[key].spacing}):
         warnings.append(
-            f"a stage makes sheet pile {key} of a section of another spacing; the wall "
-            "keeps the width of the section it was built with, and takes the stage's "
-            "numbers alone")
+            f"a stage makes sheet pile {key} of a material of another spacing; the wall "
+            "keeps the width it was built with, and takes the stage's numbers alone")
     deck = _Deck(
         name=deck_name(project),
         owners=owners,
@@ -592,11 +592,11 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
         faces=face_outputs,
         seepage=tuple(names[key] for key, _, rows in conditions
                       if flow and rows and key in seepage_keys),
-        # Prestressed in any stage: a stage may make an anchor of a tendon that carries
-        # a prestress of its own (`Stage.structure_section`).
+        # Prestressed in any stage: a stage may give an anchor a prestress, or make it of
+        # a tendon that carries one (`Stage.anchor_prestress`, `structure_section`).
         prestressed=tuple(dict.fromkeys(
-            name for section_of in [built_sections] + [s for *_, s in stage_materials]
-            for name, section, prestress, _ in structures_of(section_of)[2]
+            name for state in [built] + [s for *_, s in stage_materials]
+            for name, section, prestress, _ in structures_of(state)[2]
             if materials.anchor_prestress(section, prestress))),
         scheduled=tuple(surface_water.scheduled.items()),
         flow_elements=(tuple((names[key], element) for key, element, rows in soil_blocks
@@ -616,19 +616,19 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
     # it, so a deck is not shipped a file nothing opens.
     initial_materials = None
     other_materials: dict[str, str] = {}
-    soils_of = {deck_files.INITIAL_MATERIALS_NAME: (part_materials, built_sections, True)}
-    soils_of.update({name: (soils, sections, k0) for files, soils, sections in stage_materials
+    soils_of = {deck_files.INITIAL_MATERIALS_NAME: (part_materials, built, True)}
+    soils_of.update({name: (soils, state, k0) for files, soils, state in stage_materials
                      for name, k0 in zip(files, (False, True))})
     read = dict.fromkeys(stage.materials_filename for stage in kratos_stages)
     for name in read if include_materials else ():
         if name == deck_files.MATERIALS_NAME or name not in soils_of:
             continue
-        soils, sections, k0 = soils_of[name]
-        beams_in, panels_in, anchors_in = structures_of(sections)
+        soils, state, k0 = soils_of[name]
+        beams_in, panels_in, anchors_in = structures_of(state)
         try:
             text, more = material_parameters(
                 project, soils, dim, beams_in, anchors_in, panels_in,
-                contacts_against(soils, sections), k0=k0, flow=False if k0 else flow)
+                contacts_against(soils, state[0]), k0=k0, flow=False if k0 else flow)
         except materials.MaterialError as failure:
             raise ExportError(str(failure)) from None
         if name == deck_files.INITIAL_MATERIALS_NAME:
@@ -982,34 +982,46 @@ def _materials_file(deck: _Deck, index: int, k0: bool) -> str:
 def _stage_materials(project: Project, names: dict[str, str],
                      blocks: list[tuple[str, str, list[list[int]]]],
                      part_materials: list[tuple[str, str]]
-                     ) -> list[tuple[tuple[str, str], list[tuple[str, str]], dict[str, str]]]:
+                     ) -> list[tuple[tuple[str, str], list[tuple[str, str]],
+                                     tuple[dict[str, Any], dict[str, float]]]]:
     """For each stage, in execution order: the materials files it reads (the one, and
     the one with the K0 variables, `deck_files.stage_materials_names`), with the soils
     of those files -- (sub-model part name, material id), as `_part_materials` -- and
-    the section of each structure in them (`stages.sections_in`).
+    their structures: the section each is made of (`stages.structures_in`) and the
+    prestress of each anchor (`stages.prestress_in`).
 
-    A stage may make a soil of a material of its own (`Stage.soil_material`), or a
-    structure of a section of its own (`Stage.structure_section`), and Kratos reads the
-    materials again at the start of every stage, so a stage made of other materials or
-    sections than the model as built's reads a file of its own, shared with every later
-    stage made of the same; one made of the model's reads `MaterialParameters.json`, as
-    every stage did before. Empty for a project with no stage that changes either: its
-    deck is the one it always was."""
+    A stage may make a soil of a material of its own (`Stage.soil_material`), a
+    structure (`Stage.structure_section`), or give an anchor a prestress of its own
+    (`Stage.anchor_prestress`), and Kratos reads the materials again at the start of
+    every stage, so a stage whose soils or structures differ from the model as built
+    reads a file of its own, shared with every later stage that is the same; one that is
+    the model's reads `MaterialParameters.json`, as every stage did before. Empty for a
+    project with no stage that changes any: its deck is the one it always was."""
     states = _states(project)
-    if not any(stage is not None and (stage.soil_material or stage.structure_section)
+    if not any(stage is not None and (stage.soil_material or stage.structure_section
+                                      or stage.anchor_prestress)
                for _, stage in states):
         return []
-    built = stages.sections_in(project, None)
+
+    def same(soils: list[tuple[str, str]],
+             state: tuple[dict[str, Any], dict[str, float]]) -> tuple:
+        sections, prestress = state
+        return (tuple(soils),
+                tuple(sorted((key, section.model_dump_json())
+                             for key, section in sections.items())),
+                tuple(sorted(prestress.items())))
+
+    built = (stages.structures_in(project, None), stages.prestress_in(project, None))
     files: dict[tuple, tuple[str, str]] = {
-        (tuple(part_materials), tuple(sorted(built.items()))):
-            (deck_files.MATERIALS_NAME, deck_files.INITIAL_MATERIALS_NAME)}
-    out: list[tuple[tuple[str, str], list[tuple[str, str]], dict[str, str]]] = []
+        same(part_materials, built): (deck_files.MATERIALS_NAME,
+                                      deck_files.INITIAL_MATERIALS_NAME)}
+    out = []
     for position, (_, stage) in enumerate(states, start=1):
         soils = _part_materials(project, names, blocks, stages.materials_in(project, stage))
-        sections = stages.sections_in(project, stage)
-        found = files.setdefault((tuple(soils), tuple(sorted(sections.items()))),
+        state = (stages.structures_in(project, stage), stages.prestress_in(project, stage))
+        found = files.setdefault(same(soils, state),
                                  deck_files.stage_materials_names(position))
-        out.append((found, soils, sections))
+        out.append((found, soils, state))
     return out
 
 
@@ -1670,10 +1682,6 @@ def _node_at(point: tuple[float, ...], project: Project,
     return None
 
 
-def _anchor_of(project: Project, key: str):
-    return next(anchor for anchor in project.anchors if anchor.id == key)
-
-
 def _beam_of(project: Project, key: str) -> Beam | Member:
     """The line structure `key`: a sheet pile, or a member in space."""
     return next(beam for beam in project.beams
@@ -1685,9 +1693,9 @@ def _panel_of(project: Project, key: str):
 
 
 def _shell_section_of(project: Project, key: str,
-                      section_id: str | None = None) -> PanelSection:
+                      section: BeamSection | PanelSection | None = None) -> PanelSection:
     """The shell property set behind a surface structure, whichever kind drew it: of
-    its own section, or of `section_id`, the one a stage makes it of
+    its own section, or of `section`, its section with the parameters a stage gives it
     (`Stage.structure_section`).
 
     A panel carries a thickness already. A sheet pile carries `area` in m2 per metre
@@ -1699,8 +1707,8 @@ def _shell_section_of(project: Project, key: str,
     """
     panel = next((p for p in project.panels if p.id == key), None)
     if panel is not None:
-        return project.panel_section(section_id or panel.section)
-    beam = project.beam_section(section_id or _beam_of(project, key).section)
+        return section or project.panel_section(panel.section)
+    beam = section or project.beam_section(_beam_of(project, key).section)
     return PanelSection.from_beam_section(beam, beam.id, beam.name)
 
 

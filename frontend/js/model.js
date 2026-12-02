@@ -1326,7 +1326,7 @@ App.Model = (function () {
         rows.push(['Limit', '', '', false, { kind: 'button', text: 'No ' + limit[2] + ' limit',
           run: function () {
             tendon[field] = null;
-            if (App.commitSelectionEdit) App.commitSelectionEdit(anchorId);
+            if (anchorId != null && App.commitSelectionEdit) App.commitSelectionEdit(anchorId);
           } }]);
       }
     });
@@ -1727,36 +1727,10 @@ App.Model = (function () {
     };
   }
 
-  function interfaceProps(record) {
-    var contact = App.Interfaces ? App.Interfaces.sectionOf(record) : {};
-    var follows = !!record.structure;
-    var pile = follows
-      ? ((App.BEAMS || []).filter(function (b) { return b.id === record.structure; })[0])
-      : null;
-    var geometry = [];
-    if (follows) {
-      var ends = interfaceEnds(record);
-      [['From', 0], ['To', 1]].forEach(function (end) {
-        geometry.push([end[0] + ' x', fixed(ends[end[1]][0]), 'm', false,
-                       interfaceStretchEditor(record, end[1], 0)]);
-        geometry.push([end[0] + ' y', fixed(ends[end[1]][1]), 'm', false,
-                       interfaceStretchEditor(record, end[1], 1)]);
-      });
-    } else {
-      (record.points || []).forEach(function (point, index) {
-        geometry.push(['x' + (index + 1), fixed(point[0]), 'm', false,
-                       interfacePointEditor(record, index, 0)]);
-        geometry.push(['y' + (index + 1), fixed(point[1]), 'm', false,
-                       interfacePointEditor(record, index, 1)]);
-      });
-    }
-    geometry.push(['Length',
-                   fixed(App.Interfaces ? App.Interfaces.length(record) : 0), 'm', true]);
-    geometry.push(['Edit', '', '', false, { kind: 'button', text: 'Edit interface…',
-      run: function () { if (App.Interfaces) App.Interfaces.edit(record.id); } }]);
-    geometry.push(['Delete', '', '', false, { kind: 'button', text: 'Delete interface',
-      run: function () { if (App.Interfaces) App.Interfaces.remove(record.id); } }]);
-
+  /* The rows of a contact's numbers: its law, its stiffness and strength, from the soil
+     or set on it, and the rest of its variables -- the Contact group of an interface,
+     and of the contact in the Structural materials window. */
+  function contactRows(contact) {
     function check(s) { return App.Interfaces ? App.Interfaces.validateSection(s) : null; }
     var I = App.Interfaces;
     // The law first: it says what else is listed.
@@ -1815,6 +1789,41 @@ App.Model = (function () {
     properties = properties.concat(rows.filter(function (row) {
       return stiffnesses.indexOf(row[0]) < 0 && strength.indexOf(row[0]) < 0;
     }));
+
+    return properties;
+  }
+
+  function interfaceProps(record) {
+    var contact = App.Interfaces ? App.Interfaces.sectionOf(record) : {};
+    var follows = !!record.structure;
+    var pile = follows
+      ? ((App.BEAMS || []).filter(function (b) { return b.id === record.structure; })[0])
+      : null;
+    var geometry = [];
+    if (follows) {
+      var ends = interfaceEnds(record);
+      [['From', 0], ['To', 1]].forEach(function (end) {
+        geometry.push([end[0] + ' x', fixed(ends[end[1]][0]), 'm', false,
+                       interfaceStretchEditor(record, end[1], 0)]);
+        geometry.push([end[0] + ' y', fixed(ends[end[1]][1]), 'm', false,
+                       interfaceStretchEditor(record, end[1], 1)]);
+      });
+    } else {
+      (record.points || []).forEach(function (point, index) {
+        geometry.push(['x' + (index + 1), fixed(point[0]), 'm', false,
+                       interfacePointEditor(record, index, 0)]);
+        geometry.push(['y' + (index + 1), fixed(point[1]), 'm', false,
+                       interfacePointEditor(record, index, 1)]);
+      });
+    }
+    geometry.push(['Length',
+                   fixed(App.Interfaces ? App.Interfaces.length(record) : 0), 'm', true]);
+    geometry.push(['Edit', '', '', false, { kind: 'button', text: 'Edit interface…',
+      run: function () { if (App.Interfaces) App.Interfaces.edit(record.id); } }]);
+    geometry.push(['Delete', '', '', false, { kind: 'button', text: 'Delete interface',
+      run: function () { if (App.Interfaces) App.Interfaces.remove(record.id); } }]);
+
+    var properties = contactRows(contact);
 
     return {
       title: record.name, icon: 'interface',
@@ -2265,25 +2274,71 @@ App.Model = (function () {
              stageName: held.stageName };
   }
 
-  /* ── A structure's section in the stage on screen ───────────────────────
-     A stage may make a structure of another section of its library
-     (`Stage.structure_section`): a sheet pile, wall panel or member of another
-     profile, an anchor of another tendon, an interface of another contact. In a tab
-     that shows a stage, the structure's rows are those of the section of that stage --
-     its General row naming the section a choice, preceded by a Stage row, and its
-     Section, Tendon or Contact group that section's numbers. Choosing another section
-     there makes the structure of it from that stage on (App.Stages.setStructureSection):
-     `sectionViews` holds the choice, which `stagedSectionEdit` hands the commit. The
-     last choice, `NEW_SECTION`, is a copy of the section shown, made the structure's
-     from that stage on: the way to give a stage numbers of its own, which the rows then
-     edit. The numbers edit that section of the library, as they edit the structure's
-     own section where no stage is shown. */
-  var sectionViews = {};
-  var NEW_SECTION = '__new_section__';
+  /* ── A structure's material ─────────────────────────────────────────────
+     A structure is made of a material as a soil is: a section of its own kind's library
+     (App.Stages.sectionListOf) -- a sheet pile or a member a beam section, a wall panel
+     a panel section, an anchor a tendon, an interface a contact. Its General row
+     Material chooses it. Where no stage is shown that is the structure's own, and the
+     numbers below it edit that material in place, for everything made of it. In a tab
+     that shows a stage it is the structure's material from that stage on
+     (`Stage.structure_section`, App.Stages.setStructureSection), preceded by a Stage
+     row, and the numbers below are those of that material, read-only: a material's
+     numbers are changed in the Structural materials window (App.StructureMaterials),
+     the same for every structure and stage made of it. An anchor's prestress is its own
+     in a stage too (`Stage.anchor_prestress`, App.Stages.setAnchorPrestress): its row
+     edits the stage's. `materialViews` holds what is chosen in a stage, which
+     `stagedStructureEdit` hands the commit. */
+  var materialViews = {};
 
-  /* The General row that names what a structure of each kind is made of. */
-  var SECTION_ROWS = { beam: 'Section', panel: 'Section', member: 'Section',
-                       anchor: 'Tendon', anchor3d: 'Tendon', interface: 'Contact' };
+  /* The General row that names a structure's material, and the group of its numbers. */
+  var MATERIAL_ROWS = { beam: 'Section', panel: 'Section', member: 'Section',
+                        anchor: 'Tendon', anchor3d: 'Tendon', interface: 'Contact' };
+
+  var LIBRARIES = { beam_sections: 'BEAM_SECTIONS', panel_sections: 'PANEL_SECTIONS',
+                    anchor_sections: 'ANCHOR_SECTIONS',
+                    interface_sections: 'INTERFACE_SECTIONS' };
+
+  /* The kind of material `record` is made of, as App.StructureMaterials names it. */
+  function materialKind(record) {
+    var list = App.Stages && App.Stages.sectionListOf
+      ? App.Stages.sectionListOf(record) : 'beam_sections';
+    return list.replace('_sections', '');
+  }
+
+  /* The materials `record` may be made of: its own kind's, as the working copies hold
+     them. */
+  function materialLibrary(record) {
+    var list = App.Stages && App.Stages.sectionListOf
+      ? App.Stages.sectionListOf(record) : 'beam_sections';
+    return App[LIBRARIES[list]] || (App.PROJECT && App.PROJECT[list]) || [];
+  }
+
+  function materialOptions(record) {
+    return function () {
+      return materialLibrary(record).map(function (each) {
+        return { value: each.id, text: each.name || each.id };
+      });
+    };
+  }
+
+  /* The numbers of a material of `kind` -- 'beam', 'panel', 'anchor' or 'interface' --
+     as rows of the property grid, each editing `section` in place: the group of them a
+     structure shows, and what the Structural materials window shows of one. */
+  function materialRows(kind, section) {
+    var dimension = App.PROJECT && App.PROJECT.dimension === 3 ? 3 : 2;
+    if (kind === 'panel') return sectionRows('panel', section, 3);
+    if (kind === 'interface') return contactRows(section);
+    if (kind === 'anchor') {
+      return tendonRows(section, dimension).concat(dimension === 2 ? [
+        ['Spacing', String(section.spacing), 'm', false,
+         tendonNumberEditor(section, 'spacing', 'm', 3)]
+      ] : [], tendonLimitRows(section, null));
+    }
+    return sectionRows('beam', section, dimension).concat(dimension === 2 ? [
+      ['Spacing', String(section.spacing), 'm', false,
+       sectionNumberEditor(section, 'spacing', 'm', 3)]
+    ] : []);
+  }
 
   /* The working copy of the sheet pile, wall, member, anchor or interface `key`, with
      the function that builds its rows, or null. */
@@ -2297,68 +2352,109 @@ App.Model = (function () {
     return null;
   }
 
-  /* The sections `record` may be made of (`Project.section_library`). */
-  function sectionLibrary(record) {
-    if (record.kind === 'panel') return App.PANEL_SECTIONS || [];
-    if (record.kind === 'anchor' || record.kind === 'anchor3d') return App.ANCHOR_SECTIONS || [];
-    if (record.kind === 'interface') return App.INTERFACE_SECTIONS || [];
-    return App.BEAM_SECTIONS || [];
+  /* The button to the Structural materials window, on the material `id` of `record`. */
+  function materialsButton(record, id) {
+    return ['Materials', '', '', false, { kind: 'button', text: 'Structural materials…',
+      run: function () {
+        if (App.StructureMaterials) App.StructureMaterials.open(materialKind(record), id);
+      } }];
   }
 
-  /* The rows of the structure `record` through `build`: as built, or, with a `stage` on
-     screen, of the section that stage makes it of. Built with the record's section set
-     to that one for the moment, so every row reads it; the record keeps its own. */
-  function sectionedProps(record, build, stage) {
-    delete sectionViews[record.id];
+  /* The rows of the structure `record` through `build`, with its Material row: as built,
+     or, with a `stage` on screen, of the material that stage makes it of. */
+  function structureProps(record, build, stage) {
+    delete materialViews[record.id];
     var S = App.Stages;
     var made = stage && S && S.sectionsIn && App.PROJECT
       ? S.sectionsIn(App.PROJECT, stage.id)[record.id] : undefined;
-    if (made === undefined) return build(record);
-    var own = record.section;
-    var props;
-    record.section = made;
+    var props, own = record.section;
+    if (made !== undefined) record.section = made;
     try { props = build(record); } finally { record.section = own; }
-    props.stagedSection = true;
-    var general = props.groups && props.groups.General;
-    var row = general && general.filter(function (each) {
-      return each[0] === SECTION_ROWS[record.kind];
-    })[0];
-    if (!row) return props;
-    var view = { section: made };
-    sectionViews[record.id] = { stageId: stage.id, stageName: stage.name, view: view,
-                                shown: made, made: made };
-    row[3] = false;
-    row[4] = {
-      kind: 'select',
-      options: function () {
-        var library = sectionLibrary(record);
-        var current = library.filter(function (each) { return each.id === made; })[0];
-        return library.map(function (each) {
-          return { value: each.id, text: each.name || each.id };
-        }).concat([{ value: NEW_SECTION,
-                     text: 'New, from ' + ((current && current.name) || made) + '…' }]);
-      },
-      get: function () { return view.section; },
-      set: function (value) { view.section = value || made; return null; }
-    };
-    general.splice(general.indexOf(row), 0, ['Stage', stage.name, '', true]);
+    var groups = props.groups || (props.groups = {});
+    var general = groups.General || (groups.General = []);
+    var label = MATERIAL_ROWS[record.kind || 'beam'];
+    var row = general.filter(function (each) { return each[0] === label; })[0];
+    var numbers = groups[label];
+    if (made === undefined) {
+      // The structure's own material, saved with the structure.
+      if (row) {
+        row[0] = 'Material';
+        row[3] = false;
+        row[4] = { kind: 'select', options: materialOptions(record),
+                   get: function () { return record.section; },
+                   set: function (value) { if (value) record.section = value; return null; } };
+      }
+      if (numbers) numbers.push(materialsButton(record, own));
+      return props;
+    }
+    props.stagedStructure = true;
+    var tensioned = S.prestressIn ? S.prestressIn(App.PROJECT, stage.id)[record.id] : undefined;
+    var view = { section: made, prestress: tensioned };
+    materialViews[record.id] = { stageId: stage.id, stageName: stage.name, view: view,
+                                 shown: { section: made, prestress: tensioned } };
+    // An anchor's prestress in the stage.
+    var prestress = general.filter(function (each) { return each[0] === PRESTRESS; })[0];
+    if (prestress && tensioned !== undefined) {
+      var decimals = prestress[4] ? prestress[4].decimals : undefined;
+      prestress[1] = String(tensioned);
+      prestress[3] = false;
+      prestress[4] = {
+        kind: 'number', decimals: decimals, unit: prestress[2],
+        get: function () { return view.prestress; },
+        set: function (value) {
+          if (!Number.isFinite(value)) return 'The prestress must be a number.';
+          view.prestress = value;
+          return null;
+        }
+      };
+    }
+    if (row) {
+      row[0] = 'Material';
+      row[3] = false;
+      row[4] = { kind: 'select', options: materialOptions(record),
+                 get: function () { return view.section; },
+                 set: function (value) { view.section = value || made; return null; } };
+    }
+    // The numbers are the material's, the same in every stage made of it: shown here,
+    // changed in the Structural materials window.
+    if (numbers) {
+      groups[label] = numbers.filter(function (each) {
+        return !(each[4] && each[4].kind === 'button');
+      }).map(function (each) {
+        return [each[0], each[1], each[2], true];
+      }).concat([materialsButton(record, made)]);
+    }
+    general.unshift(['Stage', stage.name, '', true]);
     return props;
   }
 
-  /* The section the Selection explorer chose for the structure `key` in the stage on
-     screen -- `{structure, section, copyOf, stageId, stageName}`, `copyOf` the section
-     to copy for "New, from" (and `section` null) -- or null when it chose none since
-     the call before. */
-  function stagedSectionEdit(key) {
-    var held = key != null ? sectionViews[key] : null;
-    if (!held || held.view.section === held.shown) return null;
-    held.shown = held.view.section;
-    // A new section: a copy of the one the stage gave it, which the commit adds to the
-    // library (`copyOf`), with no id yet.
-    var fresh = held.view.section === NEW_SECTION;
-    return { structure: key, section: fresh ? null : held.view.section,
-             copyOf: fresh ? held.made : null, stageId: held.stageId,
-             stageName: held.stageName };
+  var PRESTRESS = 'TRUSS_PRESTRESS_PK2';
+
+  /* What the Selection explorer chose for the structure `key` in the stage on screen --
+     `{structure, stageId, stageName, section, prestress}`, each of the last two only
+     where it changed -- or null when it changed neither since the call before. */
+  function stagedStructureEdit(key) {
+    var held = key != null ? materialViews[key] : null;
+    if (!held) return null;
+    var edit = { structure: key, stageId: held.stageId, stageName: held.stageName };
+    if (held.view.section !== held.shown.section) edit.section = held.view.section;
+    if (held.view.prestress !== held.shown.prestress) edit.prestress = held.view.prestress;
+    if (edit.section === undefined && edit.prestress === undefined) return null;
+    held.shown = { section: held.view.section, prestress: held.view.prestress };
+    return edit;
+  }
+
+  /* For a structure's Edit window: the stage on screen, the material the structure
+     `id` is made of in it, and an anchor's prestress there -- `{id, stageId, stageName,
+     section, prestress}` -- or null where no stage is shown. */
+  function stagedMaterial(id) {
+    var stage = shownStage();
+    var S = App.Stages;
+    if (!stage || !S || !S.sectionsIn || !App.PROJECT) return null;
+    var section = S.sectionsIn(App.PROJECT, stage.id)[id];
+    if (section === undefined) return null;
+    return { id: id, stageId: stage.id, stageName: stage.name, section: section,
+             prestress: S.prestressIn ? S.prestressIn(App.PROJECT, stage.id)[id] : undefined };
   }
 
   /* The working copy of the load, normal load or condition `key`, or null. */
@@ -2422,8 +2518,8 @@ App.Model = (function () {
     if (sectioned) {
       var stage = shownStage();
       var current = App.OBJECT_PROPS[key];
-      if (!stage && !(current && current.stagedSection)) return;
-      var rows = sectionedProps(sectioned.record, sectioned.build, stage);
+      if (!stage && !(current && current.stagedStructure)) return;
+      var rows = structureProps(sectioned.record, sectioned.build, stage);
       addMeshRows(key, rows);
       App.OBJECT_PROPS[key] = rows;
       return;
@@ -2470,7 +2566,7 @@ App.Model = (function () {
     var stage = shownStage();
     stageViews = {};
     soilViews = {};
-    sectionViews = {};
+    materialViews = {};
     var customParts = (App.PROJECT && App.PROJECT.custom_parts) || [];
 
     /* A custom part with a material is soil, so it sits under Soil beside the
@@ -2564,9 +2660,9 @@ App.Model = (function () {
       return { label: beam.name, icon: 'wall', leaf: true, eye: true, obj: beam.id };
     });
     previousBeamKeys.forEach(function (key) { delete App.OBJECT_PROPS[key]; });
-    // Each of the section the stage on screen makes it of (`sectionedProps`).
+    // Each of the material the stage on screen makes it of (`structureProps`).
     beams.forEach(function (beam) {
-      App.OBJECT_PROPS[beam.id] = sectionedProps(beam, beamProps, stage);
+      App.OBJECT_PROPS[beam.id] = structureProps(beam, beamProps, stage);
     });
     previousBeamKeys = beams.map(function (beam) { return beam.id; });
 
@@ -2579,7 +2675,7 @@ App.Model = (function () {
     });
     previousAnchorKeys.forEach(function (key) { delete App.OBJECT_PROPS[key]; });
     anchors.forEach(function (a) {
-      App.OBJECT_PROPS[a.id] = sectionedProps(a, anchorProps, stage);
+      App.OBJECT_PROPS[a.id] = structureProps(a, anchorProps, stage);
     });
     previousAnchorKeys = anchors.map(function (anchor) { return anchor.id; });
 
@@ -2592,7 +2688,7 @@ App.Model = (function () {
     });
     previousInterfaceKeys.forEach(function (key) { delete App.OBJECT_PROPS[key]; });
     contacts.forEach(function (record) {
-      App.OBJECT_PROPS[record.id] = sectionedProps(record, interfaceProps, stage);
+      App.OBJECT_PROPS[record.id] = structureProps(record, interfaceProps, stage);
     });
     previousInterfaceKeys = contacts.map(function (record) { return record.id; });
 
@@ -2761,7 +2857,8 @@ App.Model = (function () {
     rebuildDerived: rebuildDerived, setVolumes: setVolumes, setMeshStats: setMeshStats,
     stagedEdit: stagedEdit, syncStagedProps: syncStagedProps,
     stagedSoilEdit: stagedSoilEdit, relabelSoil: relabelSoil,
-    stagedSectionEdit: stagedSectionEdit,
+    stagedStructureEdit: stagedStructureEdit, stagedMaterial: stagedMaterial,
+    materialRows: materialRows, materialKind: materialKind,
     surfaceWaterStages: surfaceWaterStages,
     clearMeshStats: clearMeshStats,
     setImportedParts: setImportedParts,

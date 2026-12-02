@@ -577,8 +577,10 @@ kratos-cli stages pit.json value dig_2 push --pressure 8             # a normal 
 kratos-cli stages pit.json value dig_2 roller_left --fix x y         # a support that holds x and y
 kratos-cli stages pit.json soil-material dig_2 soil_L2 grout     # the clay grouted from dig_2
 kratos-cli stages pit.json soil-material props soil_L2 inherit  # the stage before's material
-kratos-cli stages pit.json section dig_3 sheetpile_1 az26_rusted # a corroded wall from dig_3
-kratos-cli stages pit.json section dig_3 interface_1 inherit     # the stage before's contact
+kratos-cli stages pit.json section dig_3 sheetpile_1 az26_rusted   # a corroded wall from dig_3
+kratos-cli stages pit.json section dig_3 interface_1 inherit       # the stage before's contact
+kratos-cli stages pit.json prestress dig_2 strut 150               # the strut tensioned at dig_2
+kratos-cli stages pit.json prestress dig_3 strut inherit           # the stage before's prestress
 kratos-cli stages dike.json water flood                        # what the stage has
 ```
 
@@ -618,17 +620,23 @@ kratos-cli stages dike.json water flood                        # what the stage 
   itself says it. The deck gives each stage made of other materials a materials file of
   its own (`MaterialParameters_stage_<n>.json`), which Kratos reads when the stage
   starts; a material a stage still uses cannot be removed.
-- **The section of a structure in a stage.** `section STAGE STRUCTURE SECTION` makes a
-  sheet pile, wall panel, member, anchor or interface of another section of its own
-  library from that stage on -- a wall that corrodes, an anchor of another tendon, a
-  softer contact: a beam section for a sheet pile or member, a panel section for a wall,
-  an anchor section for an anchor, an interface section for an interface. `inherit`
-  takes the stage before's. As `soil-material`, it is the stage's alone, `show` lists
-  each structure the stage makes of another section than the model as built, and the
-  stage's numbers go into its materials file; a section a stage still uses cannot be
-  removed. In a solid model a sheet pile keeps the width of the section it was built
-  with -- the mesh is one for every stage -- and the export says so where a stage's
-  section has another spacing.
+- **The material of a structure in a stage.** A structure is made of a material as a
+  soil is: a section of its own kind (`section list`) -- a beam section for a sheet pile
+  or a member, a panel section for a wall, an anchor section for an anchor, an interface
+  section for an interface. `section STAGE STRUCTURE SECTION` makes it of another one
+  from that stage on -- a wall that corrodes, another tendon, a softer contact; a section
+  of another kind is refused. `inherit` takes the stage before's. As `soil-material`, it
+  is the stage's alone, `show` lists each structure the stage makes of another material,
+  and the stage's numbers go into its materials file; a section a structure or a stage
+  still uses cannot be removed. In a solid model a sheet pile keeps the width it was
+  built with -- the mesh is one for every stage -- and the export says so where a stage's
+  material has another spacing.
+- **The prestress of an anchor in a stage.** `prestress STAGE ANCHOR PRESTRESS` gives an
+  anchor another prestress (`TRUSS_PRESTRESS_PK2`, in the project's stress unit) from
+  that stage on: tensioned, re-tensioned or released there. `inherit` takes the stage
+  before's. As `section`, it is the stage's alone, `show` lists it, and the stage's
+  prestress goes into its materials file; the anchor's own prestress (`anchor set
+  --prestress`) is the one it has as built.
 - **`set STAGE`** changes `--name`, `--calculation mechanical|flow`,
   `--stress-initialisation k0|gravity|none`, `--time-integration static|dynamic`,
   `--reset-displacements` / `--keep-displacements`, `--convergence-criterion`,
@@ -877,6 +885,7 @@ viewport's. A command can also be typed with a leading `_` in the box (`_mesh`).
 | `cleargeometry` | `kratos-cli volume P clear` |
 | `soillayers` | `kratos-cli layer P` (the window, as commands) |
 | `materials` | `kratos-cli material P` (the window, as commands) |
+| `structurematerials` | `kratos-cli section P` (the window, as commands) |
 | `calculate` | `kratos-cli calculate P` (the box only says to press Calculate) |
 | `calculate stop` | <kbd>Ctrl</kbd>+<kbd>C</kbd> while `kratos-cli calculate` or `run` runs |
 | `help` | `kratos-cli --help` |

@@ -92,7 +92,7 @@
     T.ok(made.prop && made.as_built && made.prop.soil_L2 !== made.as_built.soil_L2);
   });
 
-  /* The section of each structure in each stage, held to core/model/stages.py's
+  /* The material of each structure in each stage, held to core/model/stages.py's
      `sections_in`. */
   Object.keys(FIXTURE.sections_in || {}).forEach(function (id) {
     test('sectionsIn(' + id + ') agrees with the server', function () {
@@ -101,7 +101,16 @@
     });
   });
 
-  test('the fixture has a stage that makes a structure of another section', function () {
+  /* The prestress of each anchor in each stage, held to core/model/stages.py's
+     `prestress_in`. */
+  Object.keys(FIXTURE.prestress_in || {}).forEach(function (id) {
+    test('prestressIn(' + id + ') agrees with the server', function () {
+      T.eq(App.Stages.prestressIn(project(), id === 'as_built' ? null : id),
+           FIXTURE.prestress_in[id]);
+    });
+  });
+
+  test('the fixture has a stage that makes a structure of another material', function () {
     var made = FIXTURE.sections_in || {};
     T.ok(made.prop && made.as_built && made.prop.pile !== made.as_built.pile);
     T.ok(made.dig_2 && made.dig_2.tie !== made.as_built.tie);

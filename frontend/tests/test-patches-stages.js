@@ -799,21 +799,26 @@
     } finally { ctx.restore(); }
   });
 
-  /* ── A structure's section in the stage on screen ──────────────────────
-     A stage may make a structure of another section (`Stage.structure_section`): the
-     structure's rows are those of the section of the stage on screen, and choosing
-     another there makes the structure of it from that stage on. */
+  /* ── A structure's material ────────────────────────────────────────────
+     A structure is made of a material of its own kind, as a soil is, and a stage can
+     make it of another (`Stage.structure_section`): its Material row chooses the
+     stage's in a tab that shows one, its numbers are shown there read-only, and the
+     Structural materials window is where they change. */
 
-  /* gridRig, with a second sheet pile profile -- rusted, on wider centres -- that the
-     sheet pile is made of from First excavation. */
-  function sectionRig() {
+  /* gridRig, with a second sheet pile material -- rusted, on wider centres -- that the
+     sheet pile is made of from First excavation, a second tendon and a second contact. */
+  function materialRig() {
     var ctx = gridRig();
-    var rusted = JSON.parse(JSON.stringify(App.PROJECT.beam_sections[0]));
-    rusted.id = 'rusted';
-    rusted.name = 'Rusted sheet pile';
-    rusted.spacing = 2;
-    App.PROJECT.beam_sections.push(rusted);
-    App.BEAM_SECTIONS.push(JSON.parse(JSON.stringify(rusted)));
+    function add(list, global, id, name, changes) {
+      var made = Object.assign(JSON.parse(JSON.stringify(App.PROJECT[list][0])),
+                               { id: id, name: name }, changes);
+      App.PROJECT[list].push(made);
+      App[global].push(JSON.parse(JSON.stringify(made)));
+    }
+    add('beam_sections', 'BEAM_SECTIONS', 'rusted', 'Rusted sheet pile', { spacing: 2 });
+    add('anchor_sections', 'ANCHOR_SECTIONS', 'strong', 'Strong tendon', {});
+    add('interface_sections', 'INTERFACE_SECTIONS', 'soft', 'Soft contact',
+        { virtual_thickness: 4 });
     App.PROJECT.stages.forEach(function (stage) {
       if (stage.id === 'dig_1') stage.structure_section = { sheetpile: 'rusted' };
     });
@@ -821,91 +826,269 @@
     return ctx;
   }
 
-  test('selection explorer: a structure shows the section the stage on screen makes it of',
+  function stageOf(ctx, id) {
+    var bodies = ctx.patches.filter(function (each) { return each.path === '/api/project/stages'; });
+    return bodies[bodies.length - 1].body.stages.filter(function (s) { return s.id === id; })[0];
+  }
+
+  function paths(ctx) { return ctx.patches.map(function (each) { return each.path; }); }
+
+  test('selection explorer: a structure shows the material the stage on screen makes it of',
        function () {
-    var ctx = sectionRig();
+    var ctx = materialRig();
     try {
       showIn('sheetpile', 'structures', 'dig_1');
-      T.eq(shown(ctx, 'Section'), 'rusted', 'rusted from First excavation');
+      T.eq(gridRow('sheetpile', 'General', 'Material')[4].get(), 'rusted',
+           'rusted from First excavation');
       T.eq(gridRow('sheetpile', 'General', 'Stage')[1], 'First excavation');
-      T.eq(gridRow('sheetpile', 'Section', 'Spacing')[1], '2', "the section's numbers");
+      var spacing = gridRow('sheetpile', 'Section', 'Spacing');
+      T.eq(spacing[1], '2', "that material's numbers");
+      T.eq(spacing[3], true, 'read-only: they change in the Structural materials window');
+      T.ok(gridRow('sheetpile', 'Section', 'Materials'), 'with a button to it');
       showIn('sheetpile', 'structures', 'dig_3');
-      T.eq(shown(ctx, 'Section'), 'rusted', 'and in the stages after it');
+      T.eq(gridRow('sheetpile', 'General', 'Material')[4].get(), 'rusted', 'and after it');
       showIn('sheetpile', 'structures', 'install_sheetpile');
-      T.eq(shown(ctx, 'Section'), 'sheetpile', 'its own in the stages before it');
+      T.eq(gridRow('sheetpile', 'General', 'Material')[4].get(), 'sheetpile', 'its own before');
       T.eq(gridRow('sheetpile', 'Section', 'Spacing')[1], '1');
       showIn('sheetpile', 'mesh', 'dig_1');
       T.eq(gridRow('sheetpile', 'General', 'Stage'), undefined,
            'the Mesh tab shows the structure as built');
-      T.eq(gridRow('sheetpile', 'General', 'Section')[1], 'Sheet pile');
-      T.eq((App.BEAMS[0] || {}).section, 'sheetpile', 'the sheet pile keeps its own');
+      T.eq(gridRow('sheetpile', 'General', 'Material')[4].get(), 'sheetpile');
+      T.ok(gridRow('sheetpile', 'Section', 'Spacing')[4], 'its numbers edited in place there');
     } finally { ctx.restore(); }
   });
 
-  test("selection explorer: a section chosen in a stage is the structure's from that stage on",
+  test("selection explorer: a material chosen in a stage is the structure's from that stage on",
        function () {
-    var ctx = sectionRig();
+    var ctx = materialRig();
     showIn('sheetpile', 'structures', 'install_strut');
-    T.eq(gridRow('sheetpile', 'General', 'Section')[4].set('sheetpile'), null);
+    T.eq(gridRow('sheetpile', 'General', 'Material')[4].set('sheetpile'), null);
     return done(ctx, App.commitSelectionEdit('sheetpile').then(function () {
-      T.eq(ctx.patches.map(function (each) { return each.path; }), ['/api/project/stages'],
-           'the stages are written, not the structures');
-      var stages = {};
-      ctx.patches[0].body.stages.forEach(function (stage) { stages[stage.id] = stage; });
-      T.eq(stages.install_strut.structure_section, { sheetpile: 'sheetpile' });
+      T.eq(paths(ctx), ['/api/project/stages'], 'the stages are written, not the structures');
+      T.eq(stageOf(ctx, 'install_strut').structure_section, { sheetpile: 'sheetpile' });
       // The edit is Strut installation's alone, as every edit of a stage is.
-      T.eq(stages.dig_2.structure_section, { sheetpile: 'rusted' });
+      T.eq(stageOf(ctx, 'dig_2').structure_section, { sheetpile: 'rusted' });
+      T.eq(App.BEAMS[0].section, 'sheetpile', 'the sheet pile as built is the same');
       T.ok(ctx.lines.some(function (line) {
         return /is made of Sheet pile from Strut installation\./.test(line);
       }), ctx.lines.join('\n'));
     }));
   });
 
-  test('selection explorer: the section the stage before gives is no change of the stage',
+  test('selection explorer: the material the stage before gives is no change of the stage',
        function () {
-    var ctx = sectionRig();
-    showIn('sheetpile', 'structures', 'dig_1');
-    gridRow('sheetpile', 'General', 'Section')[4].set('sheetpile');
+    var ctx = materialRig();
+    App.PROJECT.stages.forEach(function (stage) {
+      if (stage.id === 'dig_2') stage.structure_section = { sheetpile: 'sheetpile' };
+    });
+    App.Model.rebuildDerived();
+    showIn('sheetpile', 'structures', 'dig_2');
+    gridRow('sheetpile', 'General', 'Material')[4].set('rusted');
     return done(ctx, App.commitSelectionEdit('sheetpile').then(function () {
-      var dig1 = ctx.patches[0].body.stages.filter(function (s) { return s.id === 'dig_1'; })[0];
-      T.eq(dig1.structure_section, {}, 'its own section is what the stage before gives it');
+      T.eq(stageOf(ctx, 'dig_2').structure_section, {}, 'First excavation gives it rusted');
     }));
   });
 
-  test('selection explorer: "New, from" gives a stage a copy of its section to change',
+  test("selection explorer: with no stage shown, the material chosen is the structure's own",
        function () {
-    var ctx = sectionRig();
+    var ctx = materialRig();
+    showIn('sheetpile', 'mesh', 'dig_1');
+    T.eq(gridRow('sheetpile', 'General', 'Material')[4].set('rusted'), null);
+    return done(ctx, App.commitSelectionEdit('sheetpile').then(function () {
+      T.eq(paths(ctx), ['/api/project/structures']);
+      T.eq(ctx.patches[0].body.beams[0].section, 'rusted');
+    }));
+  });
+
+  /* The Edit windows and the Structural materials window opened in `ctx`, each
+     `{options, form, closed}`: App.Dialogs stood in for, so a window is built into a
+     form the test can fill. */
+  function dialogsOf(ctx) {
+    var opened = [], was = App.Dialogs, restore = ctx.restore;
+    App.Dialogs = {
+      draggable: was && was.draggable,
+      open: function (options) {
+        var dialog = { options: options, form: document.createElement('div'), closed: false };
+        opened.push(dialog);
+        options.build(dialog.form);
+        return { close: function () { dialog.closed = true; } };
+      }
+    };
+    ctx.restore = function () { App.Dialogs = was; restore(); };
+    return opened;
+  }
+
+  function dialogField(dialog, label) {
+    var labels = dialog.form.querySelectorAll('label.mesh-setting-label');
+    for (var i = 0; i < labels.length; i += 1) {
+      if (labels[i].textContent === label) return labels[i].nextElementSibling;
+    }
+    return null;
+  }
+
+  function pressed(dialog, label) {
+    return Promise.resolve(dialog.options.buttons.filter(function (each) {
+      return each.label === label;
+    })[0].onClick());
+  }
+
+  test('edit window: in a stage, a sheet pile chooses its material there, no numbers',
+       function () {
+    var ctx = materialRig();
+    var opened = dialogsOf(ctx);
     showIn('sheetpile', 'structures', 'install_strut');
-    var editor = gridRow('sheetpile', 'General', 'Section')[4];
-    var choice = editor.options().filter(function (each) {
-      return /^New, from Rusted sheet pile/.test(each.text);
-    })[0];
-    T.ok(choice, 'offered beside the library');
-    editor.set(choice.value);
-    return done(ctx, App.commitSelectionEdit('sheetpile').then(function () {
-      T.eq(ctx.patches.map(function (each) { return each.path; }),
-           ['/api/project/structures', '/api/project/stages'],
-           'the library first, then the stage');
-      var added = ctx.patches[0].body.beam_sections.filter(function (each) {
-        return each.id === 'rusted_install_strut';
-      })[0];
-      T.ok(added, 'the copy is in the library');
-      T.eq(added.name, 'Rusted sheet pile (Strut installation)');
-      T.eq(added.spacing, 2, 'with the numbers of the section it was copied from');
-      var stage = ctx.patches[1].body.stages.filter(function (s) {
-        return s.id === 'install_strut';
-      })[0];
-      T.eq(stage.structure_section, { sheetpile: 'rusted_install_strut' });
+    App.Beams.edit('sheetpile');
+    var dialog = opened[0];
+    T.ok(/in Strut installation$/.test(dialog.options.title), dialog.options.title);
+    T.eq(dialogField(dialog, 'YOUNG_MODULUS'), null, 'numbers are the material window\'s');
+    var material = dialogField(dialog, 'Material');
+    T.eq(material.value, 'rusted', 'what First excavation made it of');
+    material.value = 'sheetpile';
+    return done(ctx, pressed(dialog, 'Save').then(function () {
+      T.ok(dialog.closed);
+      T.eq(paths(ctx), ['/api/project/stages'], 'the sheet pile itself did not change');
+      T.eq(stageOf(ctx, 'install_strut').structure_section, { sheetpile: 'sheetpile' });
     }));
   });
 
-  test('selection explorer: in a stage, a pile with no section chosen saves as before',
+  test('edit window: in a stage, an anchor chooses its tendon there', function () {
+    var ctx = materialRig();
+    var opened = dialogsOf(ctx);
+    showIn('strut', 'structures', 'dig_1');
+    App.Anchors.edit('strut');
+    var dialog = opened[0];
+    T.eq(dialogField(dialog, 'YOUNG_MODULUS'), null);
+    dialogField(dialog, 'Material').value = 'strong';
+    return done(ctx, pressed(dialog, 'Save').then(function () {
+      T.eq(paths(ctx), ['/api/project/stages']);
+      T.eq(stageOf(ctx, 'dig_1').structure_section.strut, 'strong');
+      T.eq(App.ANCHORS[0].section, 'strand', 'the anchor as built keeps its own');
+    }));
+  });
+
+  test('edit window: in a stage, an interface chooses its contact there', function () {
+    var ctx = materialRig();
+    var opened = dialogsOf(ctx);
+    showIn('wall_contact', 'structures', 'dig_1');
+    App.Interfaces.edit('wall_contact');
+    var dialog = opened[0];
+    var select = dialogField(dialog, 'Contact');
+    T.ok(!/New contact/.test(select.textContent), 'a new contact is made in the window');
+    select.value = 'soft';
+    return done(ctx, pressed(dialog, 'Save').then(function () {
+      T.eq(stageOf(ctx, 'dig_1').structure_section.wall_contact, 'soft');
+      T.eq(App.INTERFACES[0].section, 'contact', 'the interface keeps its own contact');
+    }));
+  });
+
+  test("selection explorer: in a stage, an anchor's prestress is its own there", function () {
+    var ctx = materialRig();
+    var own = App.ANCHORS[0].prestress;
+    showIn('strut', 'structures', 'dig_1');
+    var row = gridRow('strut', 'General', 'TRUSS_PRESTRESS_PK2');
+    T.eq(row[4].get(), own, 'the stage before gives it the anchor\'s own');
+    T.eq(row[4].set(250), null);
+    return done(ctx, App.commitSelectionEdit('strut').then(function () {
+      T.eq(paths(ctx), ['/api/project/stages'], 'the anchor itself is not written');
+      T.eq(stageOf(ctx, 'dig_1').anchor_prestress, { strut: 250 });
+      var after = {};
+      after.strut = own;
+      T.eq(stageOf(ctx, 'install_strut').anchor_prestress, after,
+           'the stage after keeps its prestress');
+      T.eq(App.ANCHORS[0].prestress, own);
+      T.ok(ctx.lines.some(function (line) {
+        return /has a prestress of 250 .* from First excavation\./.test(line);
+      }), ctx.lines.join('\n'));
+    }));
+  });
+
+  test("edit window: in a stage, an anchor's prestress and tendon are its own there",
        function () {
-    var ctx = sectionRig();
-    showIn('sheetpile', 'structures', 'dig_1');
-    // Nothing chosen on the Section row: the commit is the structure's, with its library.
-    T.eq(App.Model.stagedSectionEdit('sheetpile'), null);
-    ctx.restore();
+    var ctx = materialRig();
+    var opened = dialogsOf(ctx);
+    showIn('strut', 'structures', 'dig_1');
+    App.Anchors.edit('strut');
+    var dialog = opened[0];
+    dialogField(dialog, 'TRUSS_PRESTRESS_PK2').value = '300';
+    dialogField(dialog, 'Material').value = 'strong';
+    return done(ctx, pressed(dialog, 'Save').then(function () {
+      T.eq(paths(ctx), ['/api/project/stages'], 'one write, of the stages');
+      var stage = stageOf(ctx, 'dig_1');
+      T.eq(stage.anchor_prestress, { strut: 300 });
+      T.eq(stage.structure_section.strut, 'strong');
+    }));
+  });
+
+  /* ── The Structural materials window ──────────────────────────────────── */
+
+  function materialNames(dialog) {
+    return Array.prototype.map.call(dialog.form.querySelectorAll('tr[data-material]'),
+                                    function (row) { return row.textContent; });
+  }
+
+  function windowButton(dialog, action) {
+    return dialog.form.querySelector('button[data-action="' + action + '"]');
+  }
+
+  test('structural materials: a list per kind, the numbers of the one selected', function () {
+    var ctx = materialRig();
+    var opened = dialogsOf(ctx);
+    try {
+      App.StructureMaterials.open('beam', 'rusted');
+      var dialog = opened[0];
+      T.eq(materialNames(dialog), ['Sheet pile', 'Rusted sheet pile']);
+      var kinds = Array.prototype.map.call(dialog.form.querySelectorAll('button[data-kind]'),
+                                           function (b) { return b.getAttribute('data-kind'); });
+      T.eq(kinds, ['beam', 'anchor', 'interface'], 'a 2D section has no walls');
+      T.ok(/Spacing/.test(dialog.form.textContent), 'the numbers of the beam material');
+      dialog.form.querySelector('button[data-kind="anchor"]').click();
+      T.eq(materialNames(dialog), App.ANCHOR_SECTIONS.map(function (each) {
+        return each.name;
+      }), 'the tendons');
+      T.ok(materialNames(dialog).indexOf('Strong tendon') >= 0);
+    } finally { ctx.restore(); }
+  });
+
+  test('structural materials: Add, a number changed, and OK saves the libraries', function () {
+    var ctx = materialRig();
+    var opened = dialogsOf(ctx);
+    App.StructureMaterials.open('beam');
+    var dialog = opened[0];
+    windowButton(dialog, 'add').click();
+    T.eq(materialNames(dialog).length, 3);
+    var spacing = Array.prototype.filter.call(dialog.form.querySelectorAll('.pgrid-row'),
+      function (row) { return /^Spacing/.test(row.querySelector('.pgrid-key').textContent); })[0];
+    var input = spacing.querySelector('input');
+    input.value = '3';
+    input.dispatchEvent(new Event('change'));
+    return done(ctx, pressed(dialog, 'OK').then(function () {
+      T.ok(dialog.closed);
+      T.eq(paths(ctx), ['/api/project/structures']);
+      var library = ctx.patches[0].body.beam_sections;
+      T.eq(library.length, 3);
+      T.eq(library[2].id, 'beamsection_1');
+      T.eq(library[2].spacing, 3);
+      T.eq(App.PROJECT.beam_sections.length, 3, 'applied');
+    }));
+  });
+
+  test('structural materials: a material a structure or a stage is made of is not deleted',
+       function () {
+    var ctx = materialRig();
+    var opened = dialogsOf(ctx);
+    try {
+      App.StructureMaterials.open('beam', 'rusted');
+      var dialog = opened[0];
+      windowButton(dialog, 'delete').click();
+      T.eq(materialNames(dialog).length, 2, 'kept');
+      T.ok(/stage First excavation/.test(dialog.form.textContent), dialog.form.textContent);
+      App.StructureMaterials.open('beam', 'sheetpile');
+      windowButton(opened[1], 'delete').click();
+      var said = opened[1].form.querySelector('.lay-hint').textContent;
+      T.ok(said.indexOf(App.BEAMS[0].name) >= 0, 'names the structure made of it: ' + said);
+      T.eq(materialNames(opened[1]).length, 2);
+      T.eq(ctx.patches, [], 'nothing saved before OK');
+    } finally { ctx.restore(); }
   });
 
   /* ── The expert solver settings ──────────────────────────────────────── */

@@ -1551,6 +1551,8 @@ App.LivePatches = (function () {
      tools. Groups become the separators the rail draws between them. */
   var STRUCTURES_RAIL_GROUPS = [
     ['select', 'selectmulti'],
+    // What the structures are made of, as the Soil rail opens on the soil materials.
+    ['structureMaterials'],
     ['drawLine'],
     ['plate', 'beam', 'embedded', 'createSheetPile', 'createMember', 'createAnchor',
      'interface'],
@@ -2862,56 +2864,38 @@ App.LivePatches = (function () {
       .then(remountTree);
   }
 
-  /* A structure's section chosen in the Selection explorer while it shows a stage
-     (App.Model `stagedSectionEdit`): the structure is made of it from that stage on,
-     the stages after it keeping theirs (App.Stages.setStructureSection), as
-     `kratos-cli stages section` does. */
-  function commitStagedSection(edit) {
-    var lists = [App.BEAMS || [], App.ANCHORS || [], App.INTERFACES || []];
+  /* A structure's material, or an anchor's prestress, chosen in the Selection explorer
+     or its Edit window while it shows a stage (App.Model `stagedStructureEdit`): the
+     structure has it from that stage on, the stages after it keeping theirs
+     (App.Stages.setStructureSection, setAnchorPrestress), as `kratos-cli stages section`
+     and `stages prestress` do. Both in one write of the stages. */
+  function commitStagedStructure(edit) {
     var record = null;
-    lists.forEach(function (list) {
+    [App.BEAMS || [], App.ANCHORS || [], App.INTERFACES || []].forEach(function (list) {
       list.forEach(function (each) { if (each.id === edit.structure) record = each; });
     });
-    if (!record) return Promise.resolve();
-    var library = sectionLibraryOf(record);
-    var name = record.name || edit.structure;
-    function made(section) {
-      return saveStages(
-        App.Stages.setStructureSection(App.PROJECT, edit.stageId, edit.structure,
-                                       section.id),
-        name + ' is made of ' + (section.name || section.id) + ' from '
-          + edit.stageName + '.');
+    var name = (record && record.name) || edit.structure;
+    var project = App.PROJECT, said = [];
+    if (edit.section !== undefined) {
+      var list = record && App.Stages.sectionListOf ? App.Stages.sectionListOf(record) : null;
+      var section = ((list && project[list]) || []).filter(function (each) {
+        return each.id === edit.section;
+      })[0];
+      project = Object.assign({}, project, { stages: App.Stages.setStructureSection(
+        project, edit.stageId, edit.structure, edit.section) });
+      said.push(name + ' is made of ' + ((section && section.name) || edit.section)
+                + ' from ' + edit.stageName + '.');
     }
-    if (!edit.copyOf) {
-      return made(library.filter(function (each) { return each.id === edit.section; })[0]
-                  || { id: edit.section });
+    if (edit.prestress !== undefined) {
+      project = Object.assign({}, project, { stages: App.Stages.setAnchorPrestress(
+        project, edit.stageId, edit.structure, edit.prestress) });
+      said.push(name + ' has a prestress of ' + edit.prestress + ' '
+                + App.Units.label('stress') + ' from ' + edit.stageName + '.');
     }
-    // "New, from ...": a copy of the section the stage gave it, added to the library
-    // under a name of the stage's, and then the structure's from that stage on.
-    var source = library.filter(function (each) { return each.id === edit.copyOf; })[0];
-    if (!source) return Promise.resolve();
-    var fresh = copy(source);
-    var taken = {};
-    library.forEach(function (each) { taken[each.id] = true; });
-    var stem = (source.id + '_' + edit.stageId).slice(0, 56);
-    fresh.id = stem;
-    for (var n = 2; taken[fresh.id]; n += 1) fresh.id = stem + '_' + n;
-    fresh.name = (source.name || source.id) + ' (' + edit.stageName + ')';
-    var profiles = copy(library).concat([fresh]);
-    var saved = record.kind === 'interface' ? App.Interfaces.save(record, profiles)
-      : record.kind === 'anchor' || record.kind === 'anchor3d'
-        ? App.Anchors.save(record, profiles)
-        : App.Beams.save(record, profiles);
-    return saved.then(function () { return made(fresh); });
+    if (!said.length) return Promise.resolve();
+    return saveStages(project.stages, said.join(' '));
   }
-
-  /* The section library a structure is made of one of (`Project.section_library`). */
-  function sectionLibraryOf(record) {
-    if (record.kind === 'panel') return App.PANEL_SECTIONS || [];
-    if (record.kind === 'anchor' || record.kind === 'anchor3d') return App.ANCHOR_SECTIONS || [];
-    if (record.kind === 'interface') return App.INTERFACE_SECTIONS || [];
-    return App.BEAM_SECTIONS || [];
-  }
+  App.commitStagedStructure = commitStagedStructure;
 
   /* The Model explorer mounted again, where it is on screen: its soil rows name the
      material of the stage shown (App.Model.relabelSoil, run as it is mounted). Where it
@@ -4036,6 +4020,7 @@ App.LivePatches = (function () {
     ['units [SI|kN]', 'show the unit system, or convert the project to another'],
     ['soillayers', 'open the Modify soil layers window'],
     ['materials', 'open the Soil materials window'],
+    ['structurematerials', 'open the Structural materials window'],
     ['cleargeometry', 'remove the drawn and imported solids'],
     ['clearmesh', 'clear the mesh; its settings stay'],
     ['colour <part>|all|off', 'draw a part of the mesh in its own colour'],
@@ -4208,6 +4193,12 @@ App.LivePatches = (function () {
       // now exists. See `openResults`.
       if (item && item.action === 'results') {
         openResults();
+        return;
+      }
+
+      // The materials the structures are made of.
+      if (item && item.action === 'structureMaterials') {
+        if (App.StructureMaterials) App.StructureMaterials.open();
         return;
       }
 
@@ -4772,6 +4763,14 @@ App.LivePatches = (function () {
 
     // Add Import model to Structures menu
     var structuresMenu = App.MENUS.find(function(m) { return m.label === 'Structures'; });
+    // First in it: what the structures are made of (App.StructureMaterials).
+    if (structuresMenu && !structuresMenu.items.some(function (item) {
+      return item && item.action === 'structureMaterials';
+    })) {
+      structuresMenu.items.unshift('-');
+      structuresMenu.items.unshift({ label: 'Structural materials…', icon: 'materials',
+                                     action: 'structureMaterials' });
+    }
     if (structuresMenu && !structuresMenu.items.some(function (item) { return item && item.action === 'importModel'; })) {
       structuresMenu.items.push('-');
       structuresMenu.items.push({ label: 'Import model…', icon: 'open', action: 'importModel' });
@@ -4851,6 +4850,13 @@ App.LivePatches = (function () {
           { icon: 'wall', label: 'Wall panel (3D)',
             action: 'createSheetPile', beamKind: 'panel' },
           { icon: 'beam', label: 'Member (3D)', action: 'createMember' } ] });
+      }
+
+      if (!App.RAILS.structures.some(function (tool) {
+        return tool && tool.action === 'structureMaterials';
+      })) {
+        App.RAILS.structures.push({ icon: 'materials', tip: 'Structural materials…',
+                                    action: 'structureMaterials' });
       }
 
       if (!App.RAILS.structures.some(function (tool) {
@@ -5956,6 +5962,11 @@ App.LivePatches = (function () {
         clearMesh();
         return;
       }
+      if (cmd === 'structurematerials') {
+        if (App.Command.write) App.Command.write('echo', '> ' + text.trim());
+        if (App.StructureMaterials) App.StructureMaterials.open();
+        return;
+      }
       if (cmd === 'cleargeometry') {
         if (App.Command.note) App.Command.note('Clearing custom geometry...');
         return deleteRequest('/api/project/custom_parts', 'Could not clear custom geometry.')
@@ -6072,13 +6083,13 @@ App.LivePatches = (function () {
         ? App.Model.stagedSoilEdit(reselect) : null;
       if (soilStaged) return commitStagedSoilMaterial(soilStaged);
 
-      // A structure shown as it is in the tab's stage: the section chosen is the one it
-      // is made of from that stage on (`Stage.structure_section`); the structure as
-      // built keeps its own. Its numbers are that section's, saved below with the rest
-      // of its library.
-      var sectionStaged = App.Model && App.Model.stagedSectionEdit
-        ? App.Model.stagedSectionEdit(reselect) : null;
-      if (sectionStaged) return commitStagedSection(sectionStaged);
+      // A structure shown as it is in the tab's stage: the material chosen is the one
+      // it is made of from that stage on (`Stage.structure_section`), and an anchor's
+      // prestress its own there (`Stage.anchor_prestress`); the structure as built keeps
+      // its own. Anything else of it -- its points, its name -- is saved below.
+      var structureStaged = App.Model && App.Model.stagedStructureEdit
+        ? App.Model.stagedStructureEdit(reselect) : null;
+      if (structureStaged) return commitStagedStructure(structureStaged);
 
       var own = saveValuedRecord(reselect);
       if (own) return own;

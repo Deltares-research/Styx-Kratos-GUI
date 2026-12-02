@@ -251,10 +251,14 @@ def convert_project(payload: dict, target: str) -> tuple[dict, list[str]]:
                                     for c in fields["components"]]
         return fields
 
+    # So is the prestress a stage gives an anchor (`Stage.anchor_prestress`).
     out["stages"] = [
         {**stage, "condition_values": {
             id: stage_fields(kinds.get(id), fields)
-            for id, fields in (stage.get("condition_values") or {}).items()}}
+            for id, fields in (stage.get("condition_values") or {}).items()},
+         "anchor_prestress": {
+            id: value(prestress, STRESS)
+            for id, prestress in (stage.get("anchor_prestress") or {}).items()}}
         for stage in payload.get("stages", [])]
     fluid = payload.get("fluid")
     if isinstance(fluid, dict):

@@ -84,6 +84,14 @@ REGISTER = [
      "status": "open", "evidence": "the deck already gives the K0 stage a file of its own; "
      "test_live_soil_material (written, not yet run) holds that a section made dense sand in "
      "its loaded stage settles as one built of dense sand"},
+    {"id": "R19", "where": "kratos/writer._stage_materials / prestress_workaround",
+     "what": "a stage that makes a structure of another material (Stage.structure_section) "
+     "or gives an anchor another prestress (Stage.anchor_prestress) reads a materials file "
+     "of its own: the structure's new numbers, and the anchor's new TRUSS_PRESTRESS_PK2 "
+     "counted once, its carried stress without the old prestress",
+     "status": "open", "evidence": "the same mechanism as R18, and the prestress workaround "
+     "(K3) hides the stage's own prestress while the carried stress is stored; "
+     "tests/test_stage_sections.py holds the deck, no Kratos run yet"},
     {"id": "K1", "where": "solver settings newmark_*", "what": "Kratos defaults used",
      "status": "closed", "evidence": "wall curves validated outside this repository "
      "against Kratos' own reference results, without them"},

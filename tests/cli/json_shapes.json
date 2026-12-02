@@ -208,6 +208,7 @@
   {
    "absolute_tolerance": "number",
    "activate": "array",
+   "anchor_prestress": "object",
    "calculation": "string",
    "condition_values": "object",
    "convergence_criterion": "string",
@@ -305,6 +306,7 @@
   {
    "absolute_tolerance": "number",
    "activate": "array",
+   "anchor_prestress": "object",
    "calculation": "string",
    "condition_values": "object",
    "convergence_criterion": "string",

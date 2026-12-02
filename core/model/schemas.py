@@ -1758,13 +1758,21 @@ class Stage(Base):
     `soil_water`. Resolved by `core.model.stages.materials_in`; the deck gives each stage
     whose soils differ a materials file of its own (`core.kratos.writer`)."""
     structure_section: dict[Ident, Ident] = Field(default_factory=dict)
-    """The section a structure is made of from this stage on, over what the stage before
-    gave it: a sheet pile's, wall panel's, member's, anchor's or interface's id to a
-    section of its own library (`Project.section_library`) -- a wall that corrodes, an
-    anchor re-tensioned, a contact that softens. A structure it does not name keeps the
-    section of the stage before, and the first stage starts from the model as built's.
-    Resolved by `core.model.stages.sections_in`; the deck writes it into the materials
-    file of the stage, as it does `soil_material`."""
+    """The material a structure is made of from this stage on, over what the stage
+    before gave it: a sheet pile's, wall panel's, member's, anchor's or interface's id to
+    a section of its own kind's library (`Project.section_library`) -- a sheet pile or a
+    member a beam section, a wall panel a panel section, an anchor an anchor section, an
+    interface an interface section. As a soil's material (`soil_material`): a structure
+    it does not name keeps the material of the stage before, and the first stage starts
+    from the model as built's. Resolved by `core.model.stages.sections_in`; the deck
+    writes it into the materials file of the stage."""
+    anchor_prestress: dict[Ident, float] = Field(default_factory=dict)
+    """The prestress an anchor has from this stage on (`Anchor.prestress`, its
+    `TRUSS_PRESTRESS_PK2`), over what the stage before gave it: an anchor's id to a
+    stress -- an anchor tensioned, re-tensioned or released in that stage. An anchor it
+    does not name keeps the prestress of the stage before, and the first stage starts
+    from the anchor's own. Resolved by `core.model.stages.prestress_in`; the deck writes
+    it into the materials file of the stage, as it does `structure_section`."""
     condition_values: dict[Ident, dict[str, Any]] = Field(default_factory=dict)
     """The values a boundary condition or a load has from this stage on, over the ones of
     the stage before: its id to some of its fields (`STAGE_VALUES`), so one water pressure
@@ -2969,39 +2977,51 @@ class Project(Base):
     def sectioned_structures(self) -> dict[str, Beam | Panel | Member | Anchor
                                            | SpaceAnchor | Interface]:
         """Every structure that is made of a section, by id: the sheet piles, wall
-        panels and members, the anchors, and the interfaces -- what a stage may give
-        another section (`Stage.structure_section`)."""
+        panels and members, the anchors, and the interfaces -- what a stage may make of
+        another material (`Stage.structure_section`)."""
         return {record.id: record
                 for record in [*self.beams, *self.anchors, *self.interfaces]}
 
     def section_library(self, structure: Beam | Panel | Member | Anchor | SpaceAnchor
                         | Interface) -> tuple[str, list[KratosPropertySet]]:
-        """(what its sections are called, the sections) `structure` may be made of: a
-        sheet pile and a member share the beam sections, a wall panel has its own, both
-        kinds of anchor share the tendons, and an interface reads a contact."""
+        """(its kind of section, as `section add` names it, the sections of that kind)
+        `structure` may be made of: a sheet pile and a member the beam sections, a wall
+        panel the panel sections, either kind of anchor the anchor sections, an interface
+        the interface sections. A structure takes a material of its own kind only."""
         if isinstance(structure, Panel):
-            return "panel section", list(self.panel_sections)
+            return "panel", list(self.panel_sections)
         if isinstance(structure, (Beam, Member)):
-            return "beam section", list(self.beam_sections)
+            return "beam", list(self.beam_sections)
         if isinstance(structure, (Anchor, SpaceAnchor)):
-            return "anchor section", list(self.anchor_sections)
-        return "interface section", list(self.interface_sections)
+            return "anchor", list(self.anchor_sections)
+        return "interface", list(self.interface_sections)
 
     def _check_stage_sections(self) -> None:
-        """The section each stage makes a structure of (`Stage.structure_section`) is
-        one of that structure's own library. A structure that is gone takes its entries
+        """The material each stage makes a structure of (`Stage.structure_section`) is a
+        section of that structure's own kind, and the prestress it gives an anchor
+        (`Stage.anchor_prestress`) a number. A structure that is gone takes its entries
         with it, as a soil takes its material; a section a stage uses is in use as a
         structure's is, so deleting it is refused, naming the stage."""
         structures = self.sectioned_structures()
+        anchors = {anchor.id for anchor in self.anchors}
         for stage in self.stages:
             stage.structure_section = {key: section
                                        for key, section in stage.structure_section.items()
                                        if key in structures}
+            # An anchor that is gone takes its prestress with it, as it takes its material.
+            stage.anchor_prestress = {key: value
+                                      for key, value in stage.anchor_prestress.items()
+                                      if key in anchors}
+            for key, value in stage.anchor_prestress.items():
+                if not math.isfinite(value):
+                    raise ValueError(f"stage {stage.id!r} gives anchor {key} a prestress "
+                                     "that is not a number")
             for key, section in stage.structure_section.items():
-                noun, library = self.section_library(structures[key])
+                kind, library = self.section_library(structures[key])
                 if section not in {each.id for each in library}:
                     raise ValueError(
-                        f"stage {stage.id!r} makes {key} of unknown {noun} {section!r}")
+                        f"stage {stage.id!r} makes {key} of {section!r}, which is no "
+                        f"{kind} section")
 
     def interface_path(self, interface: Interface) -> list[tuple[float, float]]:
         """The polyline `interface` runs along: its own points, the whole of its pile,

@@ -470,6 +470,7 @@
     });
     T.eq(keys, [
       'select',
+      '-', 'structureMaterials',
       '-', 'drawLine',
       '-', 'createSheetPile', 'createMember', 'createAnchor', 'interface',
       '-', 'loads', 'createBoundaryCondition', 'mechanicalConditions'

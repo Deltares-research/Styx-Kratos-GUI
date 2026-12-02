@@ -368,10 +368,11 @@ App.Stages = (function () {
       start_time: 0, duration: DEFAULTS.duration, time_step: DEFAULTS.time_step,
       solver_settings: {},
       // The water it gives (`schemas.Stage.phreatic_line` ...): none of its own. Nor
-      // a soil made of another material (`schemas.Stage.soil_material`), nor a
-      // structure of another section (`schemas.Stage.structure_section`).
+      // a soil or a structure made of another material, or an anchor of another
+      // prestress (`schemas.Stage.soil_material`, `structure_section`,
+      // `anchor_prestress`).
       phreatic_line: null, soil_water: {}, condition_values: {}, soil_material: {},
-      structure_section: {}
+      structure_section: {}, anchor_prestress: {}
     };
   }
 
@@ -965,9 +966,9 @@ App.Stages = (function () {
     });
   }
 
-  /* ── The section of a structure in a stage ──────────────────────────── */
+  /* ── The material of a structure in a stage ────────────────────────── */
 
-  /* The structures that are made of a section (`Project.sectioned_structures`): the
+  /* The structures that are made of a material (`Project.sectioned_structures`): the
      sheet piles, wall panels and members, the anchors and the interfaces, by id. */
   function sectionedStructures(project) {
     var out = {};
@@ -977,8 +978,20 @@ App.Stages = (function () {
     return out;
   }
 
-  /* `stages.sections_in`: the section of every structure in stage `id`, or of the model
-     as built for null, by the structure's id. Its own `section` with the stages'
+  /* The project list of the materials a structure of `kind` takes
+     (`Project.section_library`): a sheet pile and a member the beam sections, a wall
+     panel the panel sections, an anchor the anchor sections, an interface the interface
+     sections. */
+  var SECTION_LISTS = { beam: 'beam_sections', member: 'beam_sections',
+                        panel: 'panel_sections', anchor: 'anchor_sections',
+                        anchor3d: 'anchor_sections', interface: 'interface_sections' };
+
+  function sectionListOf(record) {
+    return SECTION_LISTS[(record && record.kind) || 'beam'] || 'beam_sections';
+  }
+
+  /* `stages.sections_in`: the material of every structure in stage `id`, or of the
+     model as built for null, by the structure's id. Its own `section` with the stages'
      `structure_section` over it, in order. */
   function sectionsIn(project, id) {
     var chosen = {};
@@ -995,7 +1008,7 @@ App.Stages = (function () {
   }
 
   /* `stages.set_structure_section`: the structure `structure` made of `section` from
-     stage `id`; null, of the stage before's again. The section the stage before gives
+     stage `id`; null, of the stage before's again. The material the stage before gives
      it is no entry of the stage's own, and the stages after keep theirs. */
   function setStructureSection(project, id, structure, section) {
     var list = copy(stagesOf(project));
@@ -1015,6 +1028,46 @@ App.Stages = (function () {
       var pinned = {};
       pinned[structure] = was;
       each.structure_section = Object.assign({}, each.structure_section || {}, pinned);
+    });
+  }
+
+  /* `stages.prestress_in`: the prestress of every anchor in stage `id`, or of the
+     model as built for null, by id: its own with the stages' `anchor_prestress` over
+     it, in order. */
+  function prestressIn(project, id) {
+    var chosen = {};
+    (id == null ? [] : chainTo(project, id)).forEach(function (stage) {
+      Object.assign(chosen, stage.anchor_prestress || {});
+    });
+    var has = Object.prototype.hasOwnProperty;
+    var out = {};
+    ((project && project.anchors) || []).forEach(function (anchor) {
+      out[anchor.id] = has.call(chosen, anchor.id) ? chosen[anchor.id] : (anchor.prestress || 0);
+    });
+    return out;
+  }
+
+  /* `stages.set_anchor_prestress`: the anchor `anchor` with the prestress `prestress`
+     from stage `id`; null, the stage before's again. The prestress the stage before
+     gives it is no entry of the stage's own, and the stages after keep theirs. */
+  function setAnchorPrestress(project, id, anchor, prestress) {
+    var list = copy(stagesOf(project));
+    var stage = index(project)[id];
+    var inherited = prestressIn(project, stage ? stage.parent : null)[anchor];
+    list.forEach(function (each) {
+      if (each.id !== id) return;
+      each.anchor_prestress = Object.assign({}, each.anchor_prestress || {});
+      if (prestress == null || prestress === inherited) delete each.anchor_prestress[anchor];
+      else each.anchor_prestress[anchor] = prestress;
+    });
+    return childrenKept(project, id, list, function (p, each) {
+      var given = prestressIn(p, each)[anchor];
+      return given === undefined ? null : given;
+    }, function (each, was) {
+      if (was == null) return;
+      var pinned = {};
+      pinned[anchor] = was;
+      each.anchor_prestress = Object.assign({}, each.anchor_prestress || {}, pinned);
     });
   }
 
@@ -1239,6 +1292,8 @@ App.Stages = (function () {
     setSoilWater: setSoilWater, setValues: setValues,
     materialsIn: materialsIn, setSoilMaterial: setSoilMaterial,
     sectionsIn: sectionsIn, setStructureSection: setStructureSection,
+    sectionListOf: sectionListOf,
+    prestressIn: prestressIn, setAnchorPrestress: setAnchorPrestress,
     STAGE_VALUES: STAGE_VALUES, valuedRecord: valuedRecord, editedValues: editedValues,
     valuesIn: valuesIn, hasValuesIn: hasValuesIn,
     resolveSolver: resolveSolver, solverRows: solverRows, solverSetting: solverSetting,

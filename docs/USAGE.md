@@ -906,30 +906,39 @@ stage's own file. A K0 stage made of other materials reads
 `initial_materials_stage_<n>.json`. In `kratos-cli` the same change is `stages
 soil-material` (see [CLI.md](CLI.md)).
 
-### The section of a structure in a stage
+### Structural materials, and a structure's material in a stage
 
-A stage can change what a structure is made of: from that stage on, a sheet pile, wall,
-member, anchor or interface reads another section of its library -- a wall that
-corrodes, an anchor re-tensioned with another tendon, a contact that softens. Choose the
-stage in the Stage list beside the mode tabs, select the structure in Structures mode, and
-choose its section on the **Section** row (**Tendon** for an anchor, **Contact** for an
-interface) of the Selection explorer. With a stage chosen, a **Stage** row above it names
-that stage, and the rows below show the numbers of the section of that stage. The list
-offers every section of the structure's library, and last **New, from** *section*…: a
-copy of the section shown, named after the stage, which the structure is made of from
-that stage on. Change its numbers in the rows below. A number you change changes that
-section in the library, for every structure and stage that uses it -- which is why a
-stage that needs numbers of its own starts from a new section. The structure's own
-section, as built, stays the same: the Mesh tab, and a project without stages, show that
-one.
+A structure is made of a material as a soil is. Each kind has its own: a sheet pile or a
+member is made of a beam material, a wall panel of a wall material, an anchor of a tendon,
+an interface of a contact; a structure takes a material of its own kind only. **Structures
+> Structural materials…** (also on the Structures rail, and `structurematerials` in the
+command box) opens the window where they are made: a tab per kind, the list of its
+materials with **Add**, **Duplicate** and **Delete**, and the numbers of the one selected.
+A number changed there is the material's, for every structure and stage made of it. **OK**
+saves them. A material that a structure or a stage is made of is not deleted; the window
+names what uses it.
 
-As for a soil's material, each change applies to the selected stage only, choosing the
-section the stage before gives takes the stage's own change away, and a section that a
-stage uses cannot be deleted. The stage's numbers go into its materials file
-(`MaterialParameters_stage_<n>.json`), the same file as the soil materials it changes. In
-a 3D model a sheet pile is a wall as wide as its section's spacing when the model is
-built, and keeps that width in every stage. In `kratos-cli` the same change is `stages
-section` (see [CLI.md](CLI.md)).
+Select a structure and choose its material on its **Material** row in the Selection
+explorer, or in its **Edit** window. With a stage chosen in the Stage list beside the mode
+tabs, a **Stage** row names that stage and the material you choose is the structure's from
+that stage on -- a wall that corrodes, an anchor of another tendon, a contact that softens.
+The structure's numbers are shown read-only there, with a **Structural materials…** button
+to change them. An anchor's prestress (`TRUSS_PRESTRESS_PK2`) is its own in a stage too:
+with a stage chosen, its row in the Selection explorer, and the field in its **Edit**
+window, give it that prestress from that stage on -- an anchor tensioned, re-tensioned or
+released in that stage. Its name, points, the ends of an anchor, the side of an interface
+and **Active** are its own in every stage, as one mesh serves them all. The Mesh
+tab, and a project without stages, show and change the structure's own material, as built,
+whose numbers can also be changed in place there.
+
+As for a soil's material, each change applies to the selected stage only: the stages after
+it keep the material they had, and choosing the material the stage before gives takes the
+stage's own change away; the same holds for a prestress. The stage's materials and
+prestresses go into its materials file
+(`MaterialParameters_stage_<n>.json`), the same file as the soil materials it changes. In a
+3D model a sheet pile is a wall as wide as its material's spacing when the model is built,
+and keeps that width in every stage. In `kratos-cli` the same changes are `stages section`
+and `stages prestress` (see [CLI.md](CLI.md)).
 
 ### Stage settings
 

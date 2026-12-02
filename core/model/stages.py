@@ -31,7 +31,7 @@ own namespace (`Project.stageable_keys`), not on deck part names -- one drawn
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from pydantic import BaseModel
 
@@ -299,9 +299,9 @@ def materials_in(project: Project, stage: Stage | str | None) -> dict[str, str]:
 
 
 def sections_in(project: Project, stage: Stage | str | None) -> dict[str, str]:
-    """The section of every structure in `stage`, or of the model as built for None:
+    """The material of every structure in `stage`, or of the model as built for None:
     each sheet pile, wall panel, member, anchor and interface, by id, to the id of a
-    section of its library (`Project.section_library`).
+    section of its own kind (`Project.section_library`).
 
     Each is its own `section` as built with the stages' `structure_section` over it, in
     order, as `materials_in` reads `soil_material`."""
@@ -310,6 +310,27 @@ def sections_in(project: Project, stage: Stage | str | None) -> dict[str, str]:
         chosen.update(each.structure_section)
     return {key: chosen.get(key, record.section)
             for key, record in project.sectioned_structures().items()}
+
+
+def prestress_in(project: Project, stage: Stage | str | None) -> dict[str, float]:
+    """The prestress of every anchor in `stage`, or of the model as built for None, by
+    id: its own (`Anchor.prestress`) with the stages' `anchor_prestress` over it, in
+    order, as `sections_in` reads `structure_section`."""
+    chosen: dict[str, float] = {}
+    for each in _chain_to(project, stage) if stage is not None else []:
+        chosen.update(each.anchor_prestress)
+    return {anchor.id: chosen.get(anchor.id, anchor.prestress) for anchor in project.anchors}
+
+
+def structures_in(project: Project, stage: Stage | str | None) -> dict[str, Any]:
+    """`sections_in`, each structure to its section itself rather than its id: what the
+    deck writes for it in that stage."""
+    structures = project.sectioned_structures()
+    out: dict[str, Any] = {}
+    for key, section in sections_in(project, stage).items():
+        _, library = project.section_library(structures[key])
+        out[key] = next(each for each in library if each.id == section)
+    return out
 
 
 def loads_in(project: Project, stage: Stage | str | None) -> dict[str, AnyLoad]:
@@ -767,8 +788,8 @@ def set_soil_material(project: Project, id: str, soil: str,
 def set_structure_section(project: Project, id: str, structure: str,
                           section: str | None) -> list[Stage]:
     """The structure `structure` made of `section` from stage `id`; None, of the stage
-    before's section again. As `set_soil_material`: the section the stage before gives
-    it is no entry of the stage's own, and the stages after keep the section they had."""
+    before's material again. As `set_soil_material`: the material the stage before
+    gives it is no entry of the stage's own, and the stages after keep theirs."""
     listed = _copies(project)
     before = next((stage.parent for stage in project.stages if stage.id == id), None)
     inherited = sections_in(project, before).get(structure)
@@ -786,6 +807,32 @@ def set_structure_section(project: Project, id: str, structure: str,
     def pin(stage: Stage, was: str | None) -> None:
         if was is not None:
             stage.structure_section = {**stage.structure_section, structure: was}
+
+    return _children_kept(project, id, listed, read, pin)
+
+
+def set_anchor_prestress(project: Project, id: str, anchor: str,
+                         prestress: float | None) -> list[Stage]:
+    """The anchor `anchor` with the prestress `prestress` from stage `id`; None, the
+    stage before's again. As `set_structure_section`: the prestress the stage before
+    gives it is no entry of the stage's own, and the stages after keep theirs."""
+    listed = _copies(project)
+    before = next((stage.parent for stage in project.stages if stage.id == id), None)
+    inherited = prestress_in(project, before).get(anchor)
+    for stage in listed:
+        if stage.id == id:
+            stage.anchor_prestress = dict(stage.anchor_prestress)
+            if prestress is None or prestress == inherited:
+                stage.anchor_prestress.pop(anchor, None)
+            else:
+                stage.anchor_prestress[anchor] = prestress
+
+    def read(p: Project, stage: str) -> float | None:
+        return prestress_in(p, stage).get(anchor)
+
+    def pin(stage: Stage, was: float | None) -> None:
+        if was is not None:
+            stage.anchor_prestress = {**stage.anchor_prestress, anchor: was}
 
     return _children_kept(project, id, listed, read, pin)
 

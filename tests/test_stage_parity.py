@@ -72,9 +72,11 @@ STAGES = [
     {"id": "prop", "name": "Strut installation", "parent": "dig_1",
      "activate": ["tie"], "soil_water": {"soil_L2": "dry"},
      "soil_material": {"soil_L2": "m5", "soil_L1": "m3"},
-     # And the pile weakened from here on (`structure_section`), which the next stage
-     # gives back its own section while it gives the tie a stronger tendon.
+     # And the pile of a weaker material from here on (`structure_section`), which the
+     # next stage gives back its own while it makes the tie of a stronger tendon.
      "structure_section": {"pile": "s2"},
+     # And the tie tensioned here, released again in the next stage but one.
+     "anchor_prestress": {"tie": 2.0e5},
      "condition_values": {"load": {"components": [0.0, -30000.0, 0.0]}}},
     # Re-activates a part an earlier stage switched off -- the case a "last write wins"
     # reading of the chain gets wrong.
@@ -114,7 +116,7 @@ def _project() -> schemas.Project:
     payload["excavation"] = {"x0": 0.0, "x1": 5.0, "z0": payload["domain"]["z0"],
                          "z1": payload["domain"]["z1"], "levels": [-2.0, -5.0, -8.0]}
     # Two parts for a stage to switch that are not soil.
-    # Each with a second section a stage can make it of.
+    # Each with a second material a stage can make it of.
     payload["beam_sections"] = [schemas.BeamSection(id=id, name=id.upper(),
                                                     variables={}).model_dump()
                                 for id in ("s", "s2")]
@@ -187,11 +189,15 @@ EDITS = [
     ("setSoilMaterial", ["prop", "soil_L2", None]),
     ("setSoilMaterial", ["dig_2", "soil_L2", "m5"]),
     ("setSoilMaterial", ["settle", "soil_L1__lift2", "m1"]),
-    # A structure's section, as a soil's material.
+    # A structure's material, as a soil's.
     ("setStructureSection", ["build_wall", "pile", "s2"]),
     ("setStructureSection", ["prop", "pile", None]),
     ("setStructureSection", ["dig_1", "tie", "t2"]),
     ("setStructureSection", ["dig_2", "tie", "t"]),
+    # An anchor's prestress, as a structure's material.
+    ("setAnchorPrestress", ["build_wall", "tie", 1.0e5]),
+    ("setAnchorPrestress", ["prop", "tie", None]),
+    ("setAnchorPrestress", ["dig_2", "tie", 2.0e5]),
 ]
 """The Stages toolbar's edits, the Model explorer's checkbox and the property grid, each
 called on the project by its JavaScript name with these arguments after it. The roots
@@ -205,7 +211,8 @@ PYTHON_EDITS = {"added": stages.added, "inserted": stages.inserted,
                 "setPhreaticLine": stages.set_phreatic_line,
                 "setSoilWater": stages.set_soil_water, "setValues": stages.set_values,
                 "setSoilMaterial": stages.set_soil_material,
-                "setStructureSection": stages.set_structure_section}
+                "setStructureSection": stages.set_structure_section,
+                "setAnchorPrestress": stages.set_anchor_prestress}
 
 
 def _water(project: schemas.Project, stage: str | None) -> dict:
@@ -237,6 +244,9 @@ def build() -> dict:
         "sections_in": {"as_built": stages.sections_in(project, None),
                         **{stage.id: stages.sections_in(project, stage.id)
                            for stage in project.stages}},
+        "prestress_in": {"as_built": stages.prestress_in(project, None),
+                         **{stage.id: stages.prestress_in(project, stage.id)
+                            for stage in project.stages}},
     }
 
 

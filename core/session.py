@@ -1662,21 +1662,35 @@ def set_stage_soil_material(project: Project, stage: str, soil: str,
 def set_stage_section(project: Project, stage: str, structure: str,
                       section: str | None) -> Project:
     """The structure `structure` -- a sheet pile, wall panel, member, anchor or
-    interface -- made of `section` from stage `stage` on; None, of the stage before's
-    section again (`stages.set_structure_section`)."""
+    interface -- made of the material `section` from stage `stage` on; None, of the
+    stage before's material again (`stages.set_structure_section`). The material is a
+    section of the structure's own kind."""
     _index(project.stages, stage, "stage")
     structures = project.sectioned_structures()
     if structure not in structures:
         raise EditRefused(f"{structure!r} is not a structure of this project; the "
                           "structures are " + (", ".join(structures) or "none"))
     if section is not None:
-        noun, library = project.section_library(structures[structure])
+        kind, library = project.section_library(structures[structure])
         if section not in {each.id for each in library}:
             raise EditRefused(
-                f"there is no {noun} {section!r} for {structure}; the {noun}s are "
-                + (", ".join(each.id for each in library) or "none"))
+                f"there is no {kind} section {section!r} for {structure}; the {kind} "
+                "sections are " + (", ".join(each.id for each in library) or "none"))
     return replace_stages(project, StagesUpdate(
         stages=stages.set_structure_section(project, stage, structure, section)))
+
+
+def set_stage_prestress(project: Project, stage: str, anchor: str,
+                        prestress: float | None) -> Project:
+    """The anchor `anchor` with the prestress `prestress` from stage `stage` on; None,
+    the stage before's prestress again (`stages.set_anchor_prestress`)."""
+    _index(project.stages, stage, "stage")
+    anchors = [each.id for each in project.anchors]
+    if anchor not in anchors:
+        raise EditRefused(f"{anchor!r} is not an anchor of this project; the anchors are "
+                          + (", ".join(anchors) or "none"))
+    return replace_stages(project, StagesUpdate(
+        stages=stages.set_anchor_prestress(project, stage, anchor, prestress)))
 
 
 def set_stage_values(project: Project, stage: str, condition: str,
