@@ -1933,8 +1933,10 @@ def _shell_section_of(project: Project, key: str,
     """
     panel = next((p for p in project.panels if p.id == key), None)
     if panel is not None:
-        return section or project.panel_section(panel.section)
-    beam = section or project.beam_section(_beam_of(project, key).section)
+        return (section if isinstance(section, PanelSection)
+                else project.panel_section(panel.section))
+    beam = (section if isinstance(section, BeamSection)
+            else project.beam_section(_beam_of(project, key).section))
     return PanelSection.from_beam_section(beam, beam.id, beam.name)
 
 

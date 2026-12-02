@@ -2716,12 +2716,12 @@ class Project(Base):
                 )
         # A material a stage makes a soil of is in use as a layer's is: deleting it is
         # refused, naming the stage, rather than the stage quietly losing its soil.
-        for stage in self.stages:
-            for soil, mat in stage.soil_material.items():
-                if mat not in known:
+        for each in self.stages:
+            for soil_key, material in each.soil_material.items():
+                if material not in known:
                     raise ValueError(
-                        f"stage {stage.id!r} makes soil {soil} of unknown material "
-                        f"{mat!r}")
+                        f"stage {each.id!r} makes soil {soil_key} of unknown material "
+                        f"{material!r}")
         # Structures are placed against the *extent*, not the domain: a load or a pile
         # standing on a drawn embankment above `y_top` is on model geometry, and the
         # domain is only the layer block. See `Project.extent`.
@@ -2985,7 +2985,9 @@ class Project(Base):
                 for record in [*self.beams, *self.anchors, *self.interfaces]}
 
     def section_library(self, structure: Beam | Panel | Member | Anchor | SpaceAnchor
-                        | Interface) -> tuple[str, list[KratosPropertySet]]:
+                        | Interface) -> tuple[str, Sequence[BeamSection | PanelSection
+                                                          | AnchorSection
+                                                          | InterfaceSection]]:
         """(its kind of section, as `section add` names it, the sections of that kind)
         `structure` may be made of: a sheet pile and a member the beam sections, a wall
         panel the panel sections, either kind of anchor the anchor sections, an interface
