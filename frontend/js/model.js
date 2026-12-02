@@ -626,7 +626,7 @@ App.Model = (function () {
        yesNo(function () { return record.active !== false; },
              function (on) { record.active = on; return null; })],
       ['Edit', '', '', false, { kind: 'button', text: 'Edit condition…',
-        run: function () { if (App.BoundaryConditions) App.BoundaryConditions.edit(record.id); } }],
+        run: function () { editValued(record.id, App.BoundaryConditions); } }],
       ['Delete', '', '', false, { kind: 'button', text: 'Delete condition',
         run: function () { if (App.BoundaryConditions) App.BoundaryConditions.remove(record.id); } }]
     ];
@@ -2027,7 +2027,7 @@ App.Model = (function () {
         'General': [
           ['Active', record.active !== false, '', true],
           ['Edit', '', '', false, { kind: 'button', text: 'Edit normal load…',
-            run: function () { if (App.NormalLoads) App.NormalLoads.edit(record.id); } }]
+            run: function () { editValued(record.id, App.NormalLoads); } }]
         ],
         'Sizing': sizing,
         'Geometry': geometry
@@ -2073,7 +2073,7 @@ App.Model = (function () {
           ['Distribution', load.distribution, '', true],
           ['Active', load.active !== false, '', true],
           ['Edit', '', '', false, { kind: 'button', text: 'Edit load…',
-            run: function () { if (App.Loads) App.Loads.edit(load.id); } }]
+            run: function () { editValued(load.id, App.Loads); } }]
         ],
         'Components': (point || line) ? [
           ['qx', fixed(load.components[0]), unit, false, loadNumberEditor(load, 'qx', 0)],
@@ -2211,6 +2211,19 @@ App.Model = (function () {
       }
     }]);
     return props;
+  }
+
+  /* The Edit button of the load, normal load or condition `id`: shown as it is in a
+     stage (`stagedProps`), its window of values in that stage, so the edit is that
+     stage's own; else `module`'s window on the record as built, which every stage
+     takes. */
+  function editValued(id, module) {
+    var held = stageViews[id];
+    if (held && App.LivePatches && App.LivePatches.openStageValues) {
+      App.LivePatches.openStageValues(id, held.stageId);
+    } else if (module) {
+      module.edit(id);
+    }
   }
 
   /* ── A soil's material in the stage on screen ───────────────────────────

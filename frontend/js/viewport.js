@@ -1389,13 +1389,20 @@ App.Viewport = (function () {
   /* The water of the stage `mode` shows, or null for the model as built: the stage
      chosen beside the tabs in Structures, Flow conditions and Calculation settings, the
      stage of the result in Results. Its conditions carry the values the stage gives
-     them: the components a support holds there, a water line's points. */
-  function glyphWater(mode) {
+     them: the components a support holds there, a water line's points.
+
+     `supports` asks for the stage the supports are drawn in instead: the stage chosen
+     beside the tabs in every tab that draws them (Soil, Structures, Mesh, Calculation
+     settings), so a support edited in a stage shows what it holds there in each of
+     them. The water conditions keep the tabs above. */
+  function glyphWater(mode, supports) {
     var S = App.Stages, project = App.PROJECT;
     if (!S || !S.waterIn || !S.chainTo || !project || !(project.stages || []).length) {
       return null;
     }
-    var stage = (mode === 'staged' || mode === 'flow' || mode === 'structures')
+    var staged = supports ? mode !== 'results'
+      : (mode === 'staged' || mode === 'flow' || mode === 'structures');
+    var stage = staged
       ? viewedStage(App.state && App.state.phase)
       : mode === 'results' ? (resultsStage() || {}).stage : null;
     if (stage == null || !S.chainTo(project, stage).length) return null;
@@ -1407,10 +1414,16 @@ App.Viewport = (function () {
                                    water.conditions]) : '';
   }
 
-  /* Each condition's glyph, as the stage `mode` shows has it (`glyphWater`). */
+  function glyphKey(mode) {
+    return glyphWaterKey(glyphWater(mode)) + '|' + glyphWaterKey(glyphWater(mode, true));
+  }
+
+  /* Each condition's glyph, as the stage `mode` shows has it (`glyphWater`): a
+     support as the stage chosen beside the tabs has it, a water condition as before. */
   function drawConditionGlyphs(mode) {
     var water = glyphWater(mode);
-    drawnGlyphWater = glyphWaterKey(water);
+    var supportWater = glyphWater(mode, true);
+    drawnGlyphWater = glyphKey(mode);
     ((App.PROJECT && App.PROJECT.boundary_conditions) || []).forEach(function (record) {
       var group = groups[record.id];
       if (!group) {
@@ -1423,7 +1436,8 @@ App.Viewport = (function () {
         group.remove(child);
         disposeGroup(child);
       });
-      group.add(conditionGlyphGroup(record, App.PROJECT, conditionOutlines, water));
+      group.add(conditionGlyphGroup(record, App.PROJECT, conditionOutlines,
+                                    record.kind === 'displacement' ? supportWater : water));
     });
   }
 
@@ -1431,7 +1445,7 @@ App.Viewport = (function () {
      longer the water on screen -- a stage with a phreatic line of its own. */
   function syncConditionGlyphs(mode) {
     if (!scene || !App.PROJECT || conditionOutlines === null) return;
-    if (glyphWaterKey(glyphWater(mode)) === drawnGlyphWater) return;
+    if (glyphKey(mode) === drawnGlyphWater) return;
     drawConditionGlyphs(mode);
   }
 

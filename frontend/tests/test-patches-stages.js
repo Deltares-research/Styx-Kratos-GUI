@@ -659,6 +659,38 @@
     } finally { ctx.restore(); }
   });
 
+  test('selection explorer: Edit of a condition or load in a stage opens its values in ' +
+       'that stage', function () {
+    var ctx = gridRig();
+    var modules = ['BoundaryConditions', 'Loads', 'NormalLoads'];
+    var saved = { LivePatches: App.LivePatches };
+    var reached = [];
+    App.LivePatches = Object.assign({}, App.LivePatches, {
+      openStageValues: function (key, stageId) { reached.push(['stage', key, stageId]); }
+    });
+    modules.forEach(function (module) {
+      saved[module] = App[module];
+      App[module] = Object.assign({}, App[module], {
+        edit: function (key) { reached.push(['built', key]); }
+      });
+    });
+    try {
+      ['roller', 'surcharge', 'water_1'].forEach(function (key) {
+        reached.length = 0;
+        showIn(key, 'structures', 'dig_1');
+        gridRow(key, 'General', 'Edit')[4].run();
+        T.eq(reached, [['stage', key, 'dig_1']], key + ': the values of First excavation');
+        reached.length = 0;
+        showIn(key, 'mesh', 'dig_1');
+        gridRow(key, 'General', 'Edit')[4].run();
+        T.eq(reached, [['built', key]], key + ': the Mesh tab edits it as built');
+      });
+    } finally {
+      Object.keys(saved).forEach(function (module) { App[module] = saved[module]; });
+      ctx.restore();
+    }
+  });
+
   test("selection explorer: an edit of a load's force in a stage is that stage's own, as " +
        'its "Values in" window saves it', function () {
     var ctx = gridRig();
