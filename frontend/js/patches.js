@@ -4997,20 +4997,21 @@ App.LivePatches = (function () {
       renderResultsControls(resultsWindow && resultsWindow.body, false);
     }
 
-    /* The red box over the model, under the "Results mode" label, while the stage on
-       screen is the one a run failed or was stopped in: what is drawn is the last step
-       Kratos wrote, not the stage's result (`App.Results.state().warning`). */
+    /* The red box at the top centre of the model view, where the eye already is,
+       while the stage on screen is the one a run failed or was stopped in: what is
+       drawn is the last step Kratos wrote, not the stage's result
+       (`App.Results.state().warning`). */
     function syncStageWarning() {
       if (typeof document === 'undefined' || !App.Results || !App.Results.state) return;
-      var hud = document.getElementById('vp-hud-topleft');
-      if (!hud) return;
+      var viewport = document.getElementById('viewport');
+      if (!viewport) return;
       var box = document.getElementById('vp-stage-warning');
       if (!box) {
         box = document.createElement('div');
         box.id = 'vp-stage-warning';
-        box.className = 'vp-stage-warning';
+        box.className = 'vp-hud vp-stage-warning';
         box.setAttribute('role', 'alert');
-        hud.appendChild(box);
+        viewport.appendChild(box);
       }
       var text = App.state && App.state.mode === 'results' ? App.Results.state().warning
                                                            : null;
