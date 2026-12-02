@@ -48,8 +48,10 @@
     /* The camera ones a locked section view cannot do, plus the objects a plane has
        no room for. A sheet pile is not among them: that tool makes the wall of
        whichever dimension is open. */
+    /* And a surface load, which the line load's button makes in the solid model: its
+       own row in that button's flyout is the solid model's only. */
     T.eq(App.LivePatches.THREE_D_ONLY.slice().sort(), [
-      'createMember', 'navRotate', 'toggleProjection',
+      'createMember', 'createSurfaceLoad', 'navRotate', 'toggleProjection',
       'viewFront', 'viewIso', 'viewSide', 'viewTop'
     ]);
     T.eq(App.LivePatches.availableIn2D('zoomFit'), true);
@@ -70,11 +72,14 @@
        the screen edges are three axes mixed by the orbit. See test-ruler.js. */
     /* And a boundary condition drawn along a line or at a point, which the section
        embeds as a normal load's line is. */
+    /* And a soil surface drawn as an outline: a 3D body has no plane to draw it on,
+       so its corners are typed. */
     T.eq(App.LivePatches.TWO_D_ONLY,
-         ['interface', 'createNormalLoad', 'drawLine', 'createLineByCoordinates',
-          'toggleRuler', 'createSupportLine',
+         ['interface', 'createNormalLoad',
+          'createPointLoad', 'drawLine', 'drawSoilSurface', 'toggleRuler', 'createSupportLine',
           'createSupportPoint', 'createWaterPressureLine', 'createWaterPressurePoint',
-          'createSeepageLine']);
+          'createSeepageLine', 'drawWaterLine', 'createFlowBoundary',
+          'createSoilPressure']);
     T.eq(App.LivePatches.availableIn3D('interface'), false);
     T.eq(App.LivePatches.availableIn3D('createNormalLoad'), false);
     T.eq(App.LivePatches.availableIn3D('createSheetPile'), true);
@@ -130,6 +135,52 @@
         T.eq(notes.filter(function (n) { return n === 'frozen:interface'; }), []);
       });
     } finally { App.Interfaces = saved; App.state.modelMode = wasMode; }
+  });
+
+  /* In the section each structure tool draws; there is no "… by coordinates…" entry:
+     the window opens on what was drawn, where the points can still be typed. */
+  test('the structure tools draw in 2D, with no "by coordinates" entry', function () {
+    var saved = { Beams: App.Beams, Anchors: App.Anchors, Interfaces: App.Interfaces,
+                  PROJECT: App.PROJECT };
+    App.state = App.state || {};
+    var wasMode = App.state.modelMode;
+    var calls = [];
+    function module(name) {
+      return { draw: function () { calls.push(name + '.draw'); },
+               start: function (kind) { calls.push(name + '.start' + (kind ? ':' + kind : '')); } };
+    }
+    App.Beams = module('Beams');
+    App.Anchors = module('Anchors');
+    App.Interfaces = module('Interfaces');
+    App.state.modelMode = '2d';
+    App.PROJECT = { dimension: 2 };
+    try {
+      withInstall(function () {
+        var rail = App.RAILS.structures;
+        function tool(action) {
+          return rail.filter(function (t) { return t && t.action === action; })[0];
+        }
+        T.eq(tool('interface').flyout, undefined);
+        T.eq(tool('createAnchor').flyout, undefined);
+        T.eq(tool('drawLine').flyout, undefined);
+        T.eq(tool('createSheetPile').flyout.map(function (item) { return item.label; }),
+             ['Draw sheet pile (2D section)', 'Wall panel (3D)', 'Member (3D)']);
+        ['createSheetPile', 'createAnchor', 'interface']
+          .forEach(function (action) { App.runAction({ action: action }); });
+        App.runAction({ action: 'createSheetPile', beamKind: 'beam' });
+        T.eq(calls, ['Beams.draw', 'Anchors.draw', 'Interfaces.draw', 'Beams.draw']);
+        // A wall panel has no plane to draw on: its window opens.
+        calls.length = 0;
+        App.state.modelMode = '3d';
+        App.PROJECT = { dimension: 3 };
+        App.runAction({ action: 'createSheetPile' });
+        App.runAction({ action: 'createSheetPile', beamKind: 'panel' });
+        T.eq(calls, ['Beams.start', 'Beams.start:panel']);
+      });
+    } finally {
+      Object.assign(App, saved);
+      App.state.modelMode = wasMode;
+    }
   });
 
   test('switching to 2D disables the 3D-only toolbar buttons and re-enables them in 3D', function () {
@@ -421,37 +472,51 @@
       'select',
       '-', 'drawLine',
       '-', 'createSheetPile', 'createMember', 'createAnchor', 'interface',
-      '-', 'createLoad', 'createBoundaryCondition', 'mechanicalConditions'
+      '-', 'loads', 'createBoundaryCondition', 'mechanicalConditions'
     ]);
   });
 
   /* The mechanical conditions are set in Structures mode, the flow ones in Flow
-     conditions mode: each mode has a button for one new condition of its group and one
-     for the window of the whole group, in its rail and its menu. */
+     conditions mode: each mode has a button for the window of the whole group, in its
+     rail and its menu. */
   test('each mode opens the boundary condition windows of its own group', function () {
     withInstall(function () {
       var flow = (App.RAILS.flow || []).map(function (tool) {
         return tool === '-' ? '-' : (tool.action || tool.icon);
       });
-      var create = flow.indexOf('createFlowCondition');
-      T.ok(create > 0, 'the Flow conditions rail has a Create flow boundary condition button');
-      T.eq(flow.slice(create, create + 3),
-           ['createFlowCondition', 'createWaterPressureLine', 'flowConditions']);
+      // Drawn on the model: the water line, a flow boundary condition along the soil's
+      // boundary, a uniform pressure on a soil; then the window of them all, and the
+      // water's own properties.
+      var draw = flow.indexOf('drawWaterLine');
+      T.ok(draw > 0, 'the Flow conditions rail has a Draw water line button');
+      T.eq(flow.slice(draw, draw + 5),
+           ['drawWaterLine', 'createFlowBoundary', 'createSoilPressure', 'flowConditions',
+            'waterProperties']);
+      T.eq(flow.indexOf('createFlowCondition'), -1, 'the window of one new condition is in '
+           + 'the menu, not on the rail');
+      var boundary = App.RAILS.flow.filter(function (t) {
+        return t && t.action === 'createFlowBoundary';
+      })[0];
+      T.eq(boundary.flyout, undefined, 'one button: one click is a point, more a line');
       function actions(label) {
         var menu = App.MENUS.filter(function (m) { return m.label === label; })[0];
         return menu.items.map(function (item) { return item && item.action; });
       }
       T.ok(actions('Flow conditions').indexOf('createFlowCondition') >= 0);
+      T.ok(actions('Flow conditions').indexOf('createFlowBoundary') >= 0);
+      T.ok(actions('Flow conditions').indexOf('createSoilPressure') >= 0);
       T.ok(actions('Flow conditions').indexOf('flowConditions') >= 0);
+      T.ok(actions('Flow conditions').indexOf('waterProperties') >= 0);
       T.eq(actions('Flow conditions').indexOf('boundaryConditions'), -1);
-      T.ok(actions('Structures').indexOf('createBoundaryCondition') >= 0);
+      T.eq(actions('Structures').indexOf('createBoundaryCondition'), -1);
       T.ok(actions('Structures').indexOf('mechanicalConditions') >= 0);
       T.eq(actions('Structures').indexOf('boundaryConditions'), -1);
       var tool = App.RAILS.structures.filter(function (t) {
         return t && t.action === 'createBoundaryCondition';
       })[0];
-      T.eq(tool.flyout.map(function (item) { return item.action; }).indexOf('boundaryConditions'),
-           -1, 'the Structures flyout opens the mechanical window, not the window of all');
+      T.eq(tool.flyout.map(function (item) { return item.action; }),
+           ['createSupportLine', 'createSupportPoint'],
+           'the flyout draws; the windows are buttons and menu items of their own');
 
       var saved = App.BoundaryConditions;
       var calls = [];
@@ -467,6 +532,123 @@
       } finally { App.BoundaryConditions = saved; }
       T.eq(calls, [['open', 'mechanical'], ['open', 'flow'], ['open', 'all'],
                    ['record', null, 'mechanical'], ['record', null, 'flow']]);
+    });
+  });
+
+  /* The Flow conditions rail's drawing tools, the water rows of the right-click menu,
+     and the stage panel's phreatic line: each calls App.BoundaryConditions. */
+  function withWater(project, state, body) {
+    var saved = { project: App.PROJECT, state: App.state, bc: App.BoundaryConditions };
+    var calls = [];
+    var real = App.BoundaryConditions;
+    App.PROJECT = project;
+    App.state = state;
+    App.BoundaryConditions = Object.assign({}, real);
+    ['drawWaterLine', 'drawFlowBoundary', 'pickSoilPressure', 'setSoilWater',
+     'setStageSoilWater', 'openSoilPressure', 'makePhreatic', 'setStagePhreatic',
+     'openRecord'].forEach(function (name) {
+      App.BoundaryConditions[name] = function () {
+        calls.push([name].concat(Array.prototype.slice.call(arguments)));
+        return Promise.resolve();
+      };
+    });
+    try { return body(calls); }
+    finally {
+      App.PROJECT = saved.project; App.state = saved.state;
+      App.BoundaryConditions = saved.bc;
+    }
+  }
+
+  function waterProject() {
+    var line = { kind: 'water_pressure', on: 'domain', x_coordinates: [0, 20],
+                 is_fixed: true, active: true, face: null, part: null, points: null };
+    return {
+      dimension: 2, domain: { x0: 0, x1: 20, z0: 0, z1: 1, y_top: 0, y_bottom: -10 },
+      layers: [{ id: 'L1', name: 'Sand' }], custom_parts: [],
+      stageable_parts: ['soil_L1', 'high', 'low', 'clay'],
+      boundary_conditions: [
+        Object.assign({ id: 'high', name: 'High', fluid_pressure_type: 'Phreatic_Multi_Line',
+                        y_coordinates: [-1, -1] }, line),
+        Object.assign({ id: 'low', name: 'Low', fluid_pressure_type: 'Head_Line',
+                        y_coordinates: [-4, -4] }, line),
+        { id: 'clay', name: 'Clay', kind: 'water_pressure', on: 'part', part: 'soil_L1',
+          fluid_pressure_type: 'Uniform', value: -10, is_fixed: true, active: true }],
+      stages: [{ id: 's1', name: 'First', parent: null },
+               { id: 's2', name: 'Second', parent: 's1', phreatic_line: 'low' }]
+    };
+  }
+
+  test('the Flow conditions rail draws a water line, a flow boundary, a soil pressure',
+       function () {
+    withInstall(function () {
+      withWater(waterProject(), { mode: 'flow' }, function (calls) {
+        ['drawWaterLine', 'createFlowBoundary', 'createSoilPressure']
+          .forEach(function (action) { App.runAction({ action: action }); });
+        T.eq(calls, [['drawWaterLine'], ['drawFlowBoundary'], ['pickSoilPressure']]);
+      });
+    });
+  });
+
+  test('a water line right-clicked in Flow conditions can be made the phreatic line',
+       function () {
+    withWater(waterProject(), { mode: 'flow' }, function (calls) {
+      var P = App.LivePatches;
+      var rows = P.withSoilWaterRows([], 'low');
+      T.eq([rows[0].label, rows[0].action, !!rows[0].disabled],
+           ['Make phreatic line', 'makePhreatic', false]);
+      T.eq(P.withSoilWaterRows([], 'high')[0].disabled, true, 'the phreatic line already');
+      var soil = P.withSoilWaterRows([], 'soil_L1')[0];
+      T.eq(soil.label.indexOf('Water: '), 0);
+      T.eq(P.withSoilWaterRows([{ label: 'x' }], 'nothing'), [{ label: 'x' }]);
+      T.ok(P.runWaterItem(rows[0]));
+      T.ok(P.runWaterItem({ action: 'soilWater', soilKey: 'soil_L1', soilWater: 'dry' }));
+      T.ok(P.runWaterItem({ action: 'soilPressure', soilKey: 'soil_L1' }));
+      T.eq(P.runWaterItem({ action: 'somethingElse' }), false);
+      T.eq(P.runWaterItem(null), false);
+      T.eq(calls, [['makePhreatic', 'low'], ['setSoilWater', 'soil_L1', 'dry'],
+                   ['openSoilPressure', 'soil_L1']]);
+    });
+  });
+
+  test('in Staged construction the rows are the selected stage\'s', function () {
+    withWater(waterProject(), { mode: 'staged', phase: 's1' }, function (calls) {
+      var P = App.LivePatches;
+      var rows = P.withSoilWaterRows([], 'low');
+      // A stage may move a water line too: its values in the stage.
+      T.eq(rows.map(function (row) { return row === '-' ? '-' : row.action; }),
+           ['stagePhreatic', 'stageValues', '-']);
+      var clay = P.withSoilWaterRows([], 'clay');
+      T.eq(clay[0].action, 'stageValues');
+      T.eq(clay[0].label, 'Values in First…');
+      var soil = P.withSoilWaterRows([], 'soil_L1')[0];
+      T.eq(soil.label.indexOf('Water from First: '), 0);
+      P.runWaterItem(rows[0]);
+      P.runWaterItem(clay[0]);
+      P.runWaterItem({ action: 'stageSoilWater', stageId: 's1', soilKey: 'soil_L1',
+                       soilWater: 'dry' });
+      T.eq(calls.map(function (call) { return call[0]; }),
+           ['setStagePhreatic', 'openRecord', 'setStageSoilWater']);
+      T.eq(calls[0].slice(1), ['s1', 'low']);
+      T.eq(calls[1][3], 's1');
+    });
+  });
+
+  test('the stage panel offers the phreatic line, as the stage before or each line',
+       function () {
+    withWater(waterProject(), { mode: 'staged', phase: 's2' }, function () {
+      var project = App.PROJECT;
+      var row = App.LivePatches.phreaticRow(project.stages[1])[0];
+      T.eq(row.slice(0, 3), ['Phreatic line', 'select', 'phreatic_line']);
+      T.eq(row[3], [['', 'As the stage before (High)'], ['high', 'High'], ['low', 'Low']]);
+      T.eq(App.LivePatches.phreaticRow(project.stages[0])[0][3][0],
+           ['', 'As built (High)']);
+      T.eq(App.LivePatches.phreaticRow(Object.assign({}, project.stages[0]))
+             .length, 1);
+    });
+    withWater(Object.assign(waterProject(), { boundary_conditions: [] }),
+              { mode: 'staged', phase: 's1' }, function () {
+      T.eq(App.LivePatches.phreaticRow({ id: 's1', parent: null }), [],
+           'no row with no water line');
     });
   });
 

@@ -13,7 +13,7 @@ in the Model explorer.
 from __future__ import annotations
 
 from tests.e2e.tutorials.harness import (LONG, TOOL, Step, Tour, choose_in_selection,
-                                         field, fill, mode, project, rail, rail_tool,
+                                         field, fill, menu, mode, project, rail, rail_tool,
                                          rename, selection_row,
                                          tool, tree_row, tree_rows, type_command,
                                          window, window_fits)
@@ -162,14 +162,14 @@ WATER = _by_id(MODEL.boundary_conditions, "pore_pressure")
 def water(tour: Tour) -> None:
     page = tour.page
     mode(tour, "flow")
-    rail(tour, "createFlowCondition")
+    menu(tour, "Flow conditions", "New flow condition…")
     field(page, "Name").fill(WATER.name)
     field(page, "Condition").select_option("Water pressure")
     field(page, "Where").select_option(label="Whole soil")
     field(page, "Type").select_option(WATER.fluid_pressure_type)
     field(page, "Reference level").fill(f"{WATER.reference_coordinate:g}")
     window_fits(tour)
-    tour.picture(mark=rail_tool("createFlowCondition"))
+    tour.picture()
     window(page).get_by_role("button", name="Save").click()
     tour.until(f"App.PROJECT.boundary_conditions.some(b => b.name === {WATER.name!r})")
 
@@ -189,10 +189,14 @@ WALL_SECTION = _by_id(MODEL.beam_sections, WALL.section)
 def wall(tour: Tour) -> None:
     page = tour.page
     mode(tour, "structures")
+    # Drawn: each point typed in the command box, then Enter in the empty box. The
+    # window opens on the drawn points.
     rail(tour, "createSheetPile")
-    (x1, y1), (x2, y2) = WALL.points
-    for label, value in [("Name", WALL.name), ("x1", x1), ("y1", y1), ("x2", x2),
-                         ("y2", y2), *WALL_SECTION.variables.items(),
+    for x, y in WALL.points:
+        type_command(tour, f"{x:g} {y:g}")
+    type_command(tour, "")
+    field(page, "Name").wait_for()
+    for label, value in [("Name", WALL.name), *WALL_SECTION.variables.items(),
                          ("Spacing", WALL_SECTION.spacing)]:
         field(page, label).fill(repr(value) if isinstance(value, float) else str(value))
     window_fits(tour)
@@ -211,32 +215,22 @@ def one_wall(tour: Tour) -> None:
 
 # ── 6. The lines, and the soil bodies they make ────────────────────────────
 
-FLOOR_1, FLOOR_2 = MODEL.lines
-
-
 def lines(tour: Tour) -> None:
     page = tour.page
-    # One drawn: each point typed in the command box, then Enter in the empty box.
-    rail(tour, "drawLine", "Draw line")
-    for x, y in FLOOR_1.points:
-        type_command(tour, f"{x:g} {y:g}")
-    tour.picture("drawn", mark=[rail_tool("drawLine"), "#cmd-entry"])
-    type_command(tour, "")
-    field(page, "Name").wait_for()
-    field(page, "Name").fill(FLOOR_1.name)
-    tour.picture("drawn_window", of=window(page))
-    window(page).get_by_role("button", name="Save").click()
-    tour.until("(App.PROJECT.lines || []).length === 1")
-    # One typed in a window.
-    rail(tour, "drawLine", "Line by coordinates…")
-    field(page, "Name").fill(FLOOR_2.name)
-    points = window(page).locator(".line-point")
-    for index, (x, y) in enumerate(FLOOR_2.points):
-        points.nth(index).locator("input").nth(0).fill(f"{x:g}")
-        points.nth(index).locator("input").nth(1).fill(f"{y:g}")
-    tour.picture("typed", mark=rail_tool("drawLine"))
-    window(page).get_by_role("button", name="Save").click()
-    tour.until("(App.PROJECT.lines || []).length === 2")
+    # Each drawn: each point typed in the command box, then Enter in the empty box.
+    for index, line in enumerate(MODEL.lines, start=1):
+        rail(tour, "drawLine")
+        for x, y in line.points:
+            type_command(tour, f"{x:g} {y:g}")
+        if index == 1:
+            tour.picture("drawn", mark=[rail_tool("drawLine"), "#cmd-entry"])
+        type_command(tour, "")
+        field(page, "Name").wait_for()
+        field(page, "Name").fill(line.name)
+        if index == 1:
+            tour.picture("drawn_window", of=window(page))
+        window(page).get_by_role("button", name="Save").click()
+        tour.until(f"(App.PROJECT.lines || []).length === {index}")
 
 
 BODY_NAMES = [
@@ -278,10 +272,13 @@ STRUT_SECTION = _by_id(MODEL.anchor_sections, STRUT.section)
 
 def strut(tour: Tour) -> None:
     page = tour.page
+    # Drawn: the head typed in the command box, then the tail. The window opens on the
+    # drawn strut once its tail is placed.
     rail(tour, "createAnchor")
+    for x, y in (STRUT.head, STRUT.tail):
+        type_command(tour, f"{x:g} {y:g}")
+    field(page, "Name").wait_for()
     typed = [("Name", STRUT.name),
-             ("Head x", STRUT.head[0]), ("Head y", STRUT.head[1]),
-             ("Tail x", STRUT.tail[0]), ("Tail y", STRUT.tail[1]),
              *STRUT_SECTION.variables.items(), ("Spacing", STRUT_SECTION.spacing)]
     for label, value in typed:
         field(page, label).fill(value if isinstance(value, str) else f"{value:g}")
@@ -319,7 +316,13 @@ CONTACT_SECTION = _by_id(MODEL.interface_sections, CONTACT.section)
 
 def interface(tour: Tour) -> None:
     page = tour.page
+    # Drawn down the wall: its top, then its toe, typed in the command box, then Enter in
+    # the empty box. Drawn down, it is the positive interface; Side makes it both.
     rail(tour, "interface")
+    for x, y in WALL.points:
+        type_command(tour, f"{x:g} {y:g}")
+    type_command(tour, "")
+    field(page, "Name").wait_for()
     field(page, "Name").fill(CONTACT.name)
     field(page, "Side").select_option("both")
     window_fits(tour)
@@ -354,31 +357,32 @@ SURCHARGE = MODEL.loads[0]
 
 def loads(tour: Tour) -> None:
     page = tour.page
-    rail(tour, "createLoad", "Line load")
-    for label, value in [("Name", SURCHARGE.name), ("x min", SURCHARGE.x0),
-                         ("x max", SURCHARGE.x1), ("y", SURCHARGE.y),
+    # Drawn: each end typed in the command box. The window opens on the drawn load once
+    # its second end is placed.
+    rail(tour, "loads", "Draw line load (2D section)")
+    type_command(tour, f"{SURCHARGE.x0:g} {SURCHARGE.y:g}")
+    type_command(tour, f"{SURCHARGE.x1:g} {SURCHARGE.y:g}")
+    field(page, "Name").wait_for()
+    for label, value in [("Name", SURCHARGE.name),
                          ("qx", SURCHARGE.components[0]), ("qy", SURCHARGE.components[1])]:
         field(page, label).fill(value if isinstance(value, str) else f"{value:g}")
     window_fits(tour)
-    tour.picture("surcharge", mark=rail_tool("createLoad"))
+    tour.picture("surcharge", mark=rail_tool("loads"))
     window(page).get_by_role("button", name="Save").click()
     tour.until("(App.PROJECT.loads || []).length === 1")
     for index, load in enumerate(MODEL.normal_loads, start=1):
-        rail(tour, "createLoad", "Normal load")
+        # Drawn too: each point typed, then Enter in the empty box.
+        rail(tour, "loads", "Draw normal load")
+        for x, y in load.points:
+            type_command(tour, f"{x:g} {y:g}")
+        type_command(tour, "")
+        field(page, "Name").wait_for()
         field(page, "Name").fill(load.name)
-        rows = window(page).locator(".line-point")
-        while rows.count() < len(load.points):
-            window(page).get_by_role("button", name="Add point").click()
-        for row, (x, y) in enumerate(load.points):
-            rows.nth(row).locator("input").nth(0).fill(f"{x:g}")
-            rows.nth(row).locator("input").nth(1).fill(f"{y:g}")
         field(page, "Type").select_option(load.fluid_pressure_type)
         field(page, "Reference level").fill(f"{load.reference_coordinate:g}")
         window_fits(tour)
         if index == 1:
-            tour.picture("water", mark=[
-                rail_tool("createLoad"),
-                window(page).get_by_role("button", name="Add point")])
+            tour.picture("water", mark=[rail_tool("loads"), field(page, "Reference level")])
         window(page).get_by_role("button", name="Save").click()
         tour.until(f"(App.PROJECT.normal_loads || []).length === {index}")
 

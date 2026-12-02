@@ -152,6 +152,10 @@
     T.eq(keys['group:loads'], ['load_1']);
     T.eq(keys['group:sheetpiles'], ['beam_1']);
     T.eq(keys['group:anchors'], ['anchor_1']);
+    var split = App.Viewport.computeGroupKeys([], [], [], [], [], [], [],
+                                              ['fix_base'], ['pore'], []);
+    T.eq(split['group:conditions_mechanical'], ['fix_base']);
+    T.eq(split['group:conditions_water'], ['pore']);
   });
 })();
 

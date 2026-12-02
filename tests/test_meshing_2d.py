@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from core.geometry import solid_model, meshing
-from core.model.schemas import BoxRefinement, Project
+from core.model.schemas import BoxRefinement, LineLoad, Project
 from core.model.templates import seed_project
 
 
@@ -530,9 +530,21 @@ def test_load_footprint_containment_distinguishes_line_and_surface_loads():
         1: (1.0, 0.0, -2.0), 2: (2.0, 0.0, -2.0), 3: (1.5, 0.0, -1.0),
         4: (1.0, 0.0, 1.0),
     }
-    line = SimpleNamespace(kind="line", x0=1.0, x1=2.0)
+    line = LineLoad(id="line", name="Line", x0=1.0, x1=2.0, y=0.0, components=(0, -1))
     surface = SimpleNamespace(kind="surface", x0=1.0, x1=2.0, z0=-2.0, z1=0.0)
 
     assert meshing._under_load([1, 2], coordinates, line)
     assert meshing._under_load([1, 2], coordinates, surface)
     assert not meshing._under_load([1, 4], coordinates, surface)
+
+
+def test_a_sloping_line_load_holds_only_the_edges_along_its_line():
+    coordinates = {1: (0.0, 0.0, 0.0), 2: (2.0, -1.0, 0.0), 3: (4.0, -2.0, 0.0),
+                   4: (2.0, 0.0, 0.0), 5: (6.0, -3.0, 0.0)}
+    line = LineLoad(id="line", name="Line", x0=0.0, x1=4.0, y=0.0, y1=-2.0,
+                    components=(0, -1))
+    assert not line.level
+    assert meshing._under_load([1, 2], coordinates, line)
+    assert meshing._under_load([2, 3], coordinates, line)
+    assert not meshing._under_load([1, 4], coordinates, line), "level, off the slope"
+    assert not meshing._under_load([3, 5], coordinates, line), "on the slope, past its end"

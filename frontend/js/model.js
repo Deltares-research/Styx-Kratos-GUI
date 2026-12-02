@@ -238,12 +238,12 @@ App.Model = (function () {
     // Copied rather than aliased: the editors below mutate this object in place, and
     // aliasing App.PROJECT.water would make a rejected edit visible to everything
     // that reads the project before the PATCH that would have justified it.
-    water = mapped.water ? Object.assign({ margin: 3.0, thickness: 0.06,
-                                           specific_weight: null }, mapped.water) : null;
+    water = mapped.water ? Object.assign({ margin: 3.0, thickness: 0.06 }, mapped.water) : null;
     App.MATERIALS = mapped.MATERIALS;
-    // The water every soil holds, edited in the Soil materials window in place: a copy,
-    // for the same reason as `water`.
-    App.FLUID = Object.assign({ bulk_modulus: null, dynamic_viscosity: null }, project.fluid || {});
+    // The water every soil holds, edited in place in the Soil materials window and in
+    // Water properties (Flow conditions): a copy, for the same reason as `water`.
+    App.FLUID = Object.assign({ specific_weight: null, bulk_modulus: null, dynamic_viscosity: null },
+                              project.fluid || {});
     App.LAYERS = mapped.LAYERS;
     App.LOADS = mapped.LOADS;
     App.BEAMS = mapped.BEAMS;
@@ -374,7 +374,8 @@ App.Model = (function () {
   var previousLineKeys = [];
   var previousNormalLoadKeys = [];
   var modelConditionsNode = null;
-  var boundaryNode = null;
+  var mechanicalBoundaryNode = null;
+  var waterBoundaryNode = null;
   var previousConditionKeys = [];
 
   /* The frozen tree's "Water levels" node lists two mockup levels from js/data.js:677
@@ -490,15 +491,23 @@ App.Model = (function () {
     return interfaceNode;
   }
 
-  /* "Model conditions": the boundary conditions, one row each. Gravity is not one of
-     them: the initial stage's stress initialisation decides it (Stage explorer). The frozen
-     tree's own "Model conditions" (js/data.js) lists a demo's rows -- Domain, Water,
-     Climate -- that select nothing, and two rows of one label would be the dead-twin
-     problem `dropFrozenInterfaceRow` solves; it is dropped the same way. */
+  /* "Model conditions": the boundary conditions, one row each, in two groups: the
+     mechanical ones (supports) and the water ones (water pressure, seepage face, flux,
+     impermeable line). Gravity is not one of them: the initial stage's stress
+     initialisation decides it (Stage explorer). The frozen tree's own "Model
+     conditions" (js/data.js) lists a demo's rows -- Domain, Water, Climate -- that
+     select nothing, and two rows of one label would be the dead-twin problem
+     `dropFrozenInterfaceRow` solves; it is dropped the same way. */
   function ensureModelConditionsNode() {
-    if (!boundaryNode) {
-      boundaryNode = { label: 'Boundary conditions', icon: 'prescribed', count: 0,
-                       eye: true, obj: 'group:conditions', children: [] };
+    if (!mechanicalBoundaryNode) {
+      mechanicalBoundaryNode = { label: 'Mechanical boundary conditions', icon: 'prescribed',
+                                 count: 0, eye: true, obj: 'group:conditions_mechanical',
+                                 children: [] };
+    }
+    if (!waterBoundaryNode) {
+      waterBoundaryNode = { label: 'Water boundary conditions', icon: 'watercondition',
+                            count: 0, eye: true, obj: 'group:conditions_water',
+                            children: [] };
     }
     if (!modelConditionsNode) {
       modelConditionsNode = { label: 'Model conditions', icon: 'settings', children: [] };
@@ -595,6 +604,8 @@ App.Model = (function () {
   function conditionProps(record) {
     var support = record.kind === 'displacement';
     var seepage = record.kind === 'seepage';
+    var flux = record.kind === 'flux';
+    var impermeable = record.kind === 'impermeable';
     var where = record.on === 'domain' ? 'Whole soil'
       : record.on === 'face' ? 'Face: ' + record.face
       : record.on === 'part' ? 'Part: ' + record.part
@@ -602,8 +613,8 @@ App.Model = (function () {
         + (record.points || []).map(function (p) { return fixed(p[0]) + ' ' + fixed(p[1]); })
           .join(', ');
     var general = [
-      ['Condition', support ? 'Support' : seepage ? 'Seepage face' : 'Water pressure', '',
-       true],
+      ['Condition', support ? 'Support' : seepage ? 'Seepage face' : flux ? 'Flux'
+        : impermeable ? 'Impermeable line' : 'Water pressure', '', true],
       ['Where', where, '', true],
       ['Active', record.active !== false ? 'Yes' : 'No', '', false,
        yesNo(function () { return record.active !== false; },
@@ -628,6 +639,15 @@ App.Model = (function () {
       });
     } else if (seepage) {
       what.push(['', 'Water may leave the soil here, in a groundwater flow calculation.',
+                 '', true]);
+    } else if (impermeable) {
+      what.push(['', 'No water flows through this line, in a groundwater flow calculation.',
+                 '', true]);
+    } else if (flux) {
+      var rate = 'm/' + (App.Units.label('time') || 's');
+      what.push(['Flux', String(record.value), rate, false,
+                 conditionNumberEditor(record, 'value', rate)]);
+      what.push(['', 'Water flowing into the soil per unit area; negative flows out.',
                  '', true]);
     } else {
       var stress = App.Units.label('stress');
@@ -929,27 +949,13 @@ App.Model = (function () {
     };
   }
 
-  /* What the water weighs: the project's own, or water's 10 kN/m3 in its system when
-     the project leaves it to the server (WaterLevel.specific_weight is optional). */
+  /* What the water weighs: the water's own (Fluid.specific_weight), or water's 10 kN/m3
+     in the project's system. Shown with the level, edited under Water properties: it
+     is the water's, which a project without a water level has too. */
   function waterWeight() {
-    return water.specific_weight !== null && water.specific_weight !== undefined
-      ? water.specific_weight : App.Units.fromSI(10000, 'specific weight');
-  }
-
-  function waterWeightEditor() {
-    return {
-      kind: 'number', decimals: App.PropertySets.decimals(waterWeight()),
-      unit: App.Units.label('specific weight'),
-      get: function () { return waterWeight(); },
-      set: function (value) {
-        if (!Number.isFinite(value)) return 'The specific weight must be a number.';
-        // Mirrors WaterLevel's gt=0. Zero is not merely wrong, it divides by zero
-        // where core.kratos.materials derives DENSITY_WATER from it.
-        if (value <= 0) return 'The specific weight must be greater than zero.';
-        water.specific_weight = value;
-        return null;
-      }
-    };
+    var given = App.FLUID && App.FLUID.specific_weight;
+    return given !== null && given !== undefined
+      ? given : App.Units.fromSI(10000, 'specific weight');
   }
 
   function waterProps() {
@@ -958,8 +964,8 @@ App.Model = (function () {
       groups: {
         'General': [
           ['Type', 'Global phreatic level', '', true],
-          ['Specific weight', String(waterWeight()), App.Units.label('specific weight'),
-           false, waterWeightEditor()]
+          ['Specific weight (Water properties)', String(waterWeight()),
+           App.Units.label('specific weight'), true]
         ],
         'Geometry': [
           ['Level', fixed(water.y), 'm', false, waterLevelEditor()],
@@ -996,6 +1002,25 @@ App.Model = (function () {
           return field + ' must stay above ' + other + '.';
         }
         load[field] = value;
+        return null;
+      }
+    };
+  }
+
+  /* A line load's elevation at x1: its own `y1`, or `y` when it is level. */
+  function lineEndY(load) {
+    return load.y1 === null || load.y1 === undefined ? load.y : load.y1;
+  }
+
+  /* The elevation of a line load at x max. Set to its `y`, the load is level again
+     (`y1` null), and moves with `y`. */
+  function lineEndEditor(load) {
+    return {
+      kind: 'number', decimals: 3, unit: 'm',
+      get: function () { return lineEndY(load); },
+      set: function (value) {
+        if (!Number.isFinite(value)) return 'y at x max must be a finite number.';
+        load.y1 = value === load.y ? null : value;
         return null;
       }
     };
@@ -2007,7 +2032,9 @@ App.Model = (function () {
       ['x min', fixed(load.x0), 'm', false, loadNumberEditor(load, 'x0')],
       ['x max', fixed(load.x1), 'm', false, loadNumberEditor(load, 'x1')],
       ['y', fixed(load.y), 'm', false, loadNumberEditor(load, 'y')],
-      ['Length', fixed(load.x1 - load.x0), 'm', true]
+      ['y at x max', fixed(lineEndY(load)), 'm', false, lineEndEditor(load)],
+      ['Length', fixed(Math.sqrt(Math.pow(load.x1 - load.x0, 2)
+                                 + Math.pow(lineEndY(load) - load.y, 2))), 'm', true]
     ] : [
       ['x min', fixed(load.x0), 'm', false, loadNumberEditor(load, 'x0')],
       ['x max', fixed(load.x1), 'm', false, loadNumberEditor(load, 'x1')],
@@ -2254,14 +2281,24 @@ App.Model = (function () {
     var listed = conditions.filter(function (record) {
       return !(App.BoundaryConditions && App.BoundaryConditions.heldBySection(record, App.PROJECT));
     });
-    boundaryNode.count = listed.length;
     var onGround = surfaceWaterStages();
-    boundaryNode.children = listed.map(function (record) {
+    var mechanical = listed.filter(function (record) { return record.kind === 'displacement'; });
+    var waterConditions = listed.filter(function (record) {
+      return record.kind !== 'displacement';
+    });
+    mechanicalBoundaryNode.count = mechanical.length;
+    mechanicalBoundaryNode.children = mechanical.map(function (record) {
       return conditionChild(record, onGround[record.id]);
     });
-    // No "Boundary conditions [0]" row, nor an empty "Model conditions", for a model
-    // without any.
-    conditionsNode.children = listed.length ? [boundaryNode] : [];
+    waterBoundaryNode.count = waterConditions.length;
+    waterBoundaryNode.children = waterConditions.map(function (record) {
+      return conditionChild(record, onGround[record.id]);
+    });
+    // No empty "... boundary conditions [0]" row, nor an empty "Model conditions", for
+    // a model without any.
+    conditionsNode.children = [];
+    if (mechanical.length) conditionsNode.children.push(mechanicalBoundaryNode);
+    if (waterConditions.length) conditionsNode.children.push(waterBoundaryNode);
     previousConditionKeys.forEach(function (key) { delete App.OBJECT_PROPS[key]; });
     conditions.forEach(function (record) {
       App.OBJECT_PROPS[record.id] = conditionProps(record);
