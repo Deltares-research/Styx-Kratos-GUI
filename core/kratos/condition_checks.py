@@ -213,13 +213,13 @@ def _coupled_soils(project: Project, stage: Stage | None = None) -> list[str]:
 def _free_water_in_stages(project: Project) -> list[str]:
     """A stage in which nothing holds the water pressure of a coupled soil.
 
-    What a stage that switches its conditions off leaves depends on the Kratos process
-    (tests/kratos/test_live_conditions.py): a fixed Hydrostatic or Phreatic condition
-    keeps its nodes fixed at their last values after its stage, so the later stages
-    carry them; a fixed Uniform one frees its nodes when its stage ends. So a stage is
-    unheld when no fixed condition is on in it and no fixed Hydrostatic or Phreatic one
-    was on before it -- and no phreatic line stands above its ground, as the deck fixes
-    the wet surface under it then. Unstaged projects are `_unpinned_water`'s."""
+    A condition a stage switches off holds nothing in it, whatever its type: Kratos
+    frees a Uniform condition's nodes when its stage ends, and the deck frees a
+    Hydrostatic or Phreatic one's in the stage that switches it off
+    (`parameters._freed`; tests/kratos/test_live_conditions.py). So a stage is unheld
+    when no fixed condition is on in it -- and no phreatic line stands above its ground,
+    as the deck fixes the wet surface under it then. Unstaged projects are
+    `_unpinned_water`'s."""
     pressures = _water_pressures(project)
     if not project.stages or not pressures:
         return []
@@ -227,21 +227,17 @@ def _free_water_in_stages(project: Project) -> list[str]:
         order = stages.linearise(project)
     except stages.StageError:
         return []
-    kept = False
     out: list[str] = []
     for stage in order:
-        now = _fixed_in(project, stage)
         # The soil of the stage: one a stage makes coupled is as much in want of a
         # fixed pressure as one built coupled.
         coupled = _coupled_soils(project, stage)
-        if coupled and not now and not kept and not _wetting(project, stage):
+        if coupled and not _fixed_in(project, stage) and not _wetting(project, stage):
             out.append(
-                f"in stage {stage.name!r} no fixed water pressure condition is on and "
-                "none that keeps its values (Hydrostatic or Phreatic) was on before, so "
+                f"in stage {stage.name!r} no fixed water pressure condition is on, so "
                 f"the water pressure of {', '.join(repr(name) for name in coupled)} is "
                 "free there, and the self weight builds up pressures the model does not "
                 "have. Switch a water pressure condition on in that stage.")
-        kept = kept or any(c.fluid_pressure_type != "Uniform" for c in now)
     return out
 
 
@@ -292,8 +288,7 @@ def flow_refusal(project: Project) -> str | None:
                 "soil its intrinsic permeability (m²).")
     unheld = _unheld_flow_stage(project)
     if unheld is not None:
-        return (f"in stage {unheld.name!r} no fixed water pressure condition is on, and "
-                "none that keeps its values (Hydrostatic or Phreatic) was on before, so "
+        return (f"in stage {unheld.name!r} no fixed water pressure condition is on, so "
                 "the water pressure has no single solution. Switch on a fixed water "
                 "pressure condition where the head is known, on a face or a line, or a "
                 "phreatic line above the ground, whose wet surface the deck fixes.")
@@ -302,19 +297,16 @@ def flow_refusal(project: Project) -> str | None:
 
 def _unheld_flow_stage(project: Project) -> Stage | None:
     """The first stage in which nothing fixes the water pressure, or None. The same
-    rule as `_free_water_in_stages`: a fixed Hydrostatic or Phreatic condition keeps its
-    nodes fixed after its stage, a fixed Uniform one does not, and a phreatic line above
-    the ground fixes the wet surface under it in the stages it is on."""
+    rule as `_free_water_in_stages`: a condition holds the stages that have it on, and
+    a phreatic line above the ground fixes the wet surface under it in the stages it
+    is on."""
     try:
         order = stages.linearise(project)
     except stages.StageError:
         return None
-    kept = False
     for stage in order:
-        now = _fixed_in(project, stage)
-        if not now and not kept and not _wetting(project, stage):
+        if not _fixed_in(project, stage) and not _wetting(project, stage):
             return stage
-        kept = kept or any(c.fluid_pressure_type != "Uniform" for c in now)
     return None
 
 

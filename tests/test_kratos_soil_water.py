@@ -332,8 +332,14 @@ def test_a_line_switched_off_leaves_its_soil_the_phreatic_line(gmsh_session):
 
 
 def test_an_interpolated_soil_is_off_when_all_the_water_is(gmsh_session):
+    """With its lines switched off, the second stage only frees the nodes they fixed
+    (`parameters._freed`). The interpolated soil is not freed with them: its process
+    would act after the stage's others."""
     export = writer.export_project(staged(deactivate=["head", "phreatic"]), MESH)
-    assert water(export, "2_Second") == []
+    assert [(p["model_part_name"], p["fluid_pressure_type"], p["is_fixed"])
+            for p in water(export, "2_Second")] == [
+        ("PorousDomain", "Phreatic_Multi_Line", False),
+        ("PorousDomain.Aquifer", "Phreatic_Multi_Line", False)]
     assert len(water(export, "1_First")) == 3
 
 

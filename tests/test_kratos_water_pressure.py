@@ -454,9 +454,90 @@ def test_each_stage_writes_the_water_conditions_its_stage_has_on(gmsh_session):
     export = writer.export_project(_sequenced(
         [condition("high", reference_coordinate=0.0),
          condition("low", reference_coordinate=-5.0)], HIGH_THEN_LOW), MESH)
-    levels = [[p["reference_coordinate"] for p in water_processes(export, stage)]
+    levels = [[p["reference_coordinate"] for p in water_processes(export, stage)
+               if p["is_fixed"]]
               for stage in ("1_High_water", "2_Low_water", "3_Dry")]
     assert levels == [[0.0], [-5.0], []]
+
+
+def test_a_fixed_condition_a_stage_switches_off_is_freed_in_that_stage(gmsh_session):
+    """Kratos' Hydrostatic process has no `ExecuteFinalize`, so it would hold its nodes
+    in the stages after its own. The stage that switches it off writes it again, not
+    fixed: that frees the nodes at the values they have (`parameters._freed`). Not
+    where the stage fixes the whole soil anyway, as the low water does the high's."""
+    export = writer.export_project(_sequenced(
+        [condition("high", reference_coordinate=0.0),
+         condition("low", reference_coordinate=-5.0)], HIGH_THEN_LOW), MESH)
+    written = [[(p["reference_coordinate"], p["is_fixed"])
+                for p in water_processes(export, stage)]
+               for stage in ("1_High_water", "2_Low_water", "3_Dry")]
+    assert written == [[(0.0, True)], [(-5.0, True)], [(-5.0, False)]]
+    fixed, freed = water_processes(export, "2_Low_water")[0], \
+        water_processes(export, "3_Dry")[0]
+    assert freed == {**fixed, "is_fixed": False}
+
+
+def _pressure(part: str | None, key: str, fluid_pressure_type: str = "Hydrostatic",
+              is_fixed: bool = True) -> parameters.WaterPressure:
+    return parameters.WaterPressure(
+        part=part, fluid_pressure_type=fluid_pressure_type, is_fixed=is_fixed, value=0.0,
+        reference_coordinate=0.0, x_coordinates=(), y_coordinates=(), z_coordinates=(),
+        pressure_tension_cut_off=0.0, specific_weight=1e4, condition=key)
+
+
+def _second_stage_water(pressures: list[parameters.WaterPressure], first: set[str],
+                        second: set[str], active: frozenset[str] | None = None
+                        ) -> list[tuple[str, bool]]:
+    """(part, is_fixed) of each water pressure process of the second of two stages,
+    the first having the keys `first` on and the second `second`."""
+    stages = [parameters.Stage(name="1_First", conditions=frozenset(first)),
+              parameters.Stage(name="2_Second", conditions=frozenset(second),
+                               active=active)]
+    doc = json.loads(parameters.project_parameters([], [], stages,
+                                                   water_pressures=pressures))
+    listed = doc["stages"]["2_Second"]["stage_settings"]["processes"]
+    return [(p["Parameters"]["model_part_name"], p["Parameters"]["is_fixed"])
+            for p in listed["constraints_process_list"]
+            if p["Parameters"].get("variable_name") == "WATER_PRESSURE"]
+
+
+DRAIN = _pressure("Left", "drain")
+"""A fixed pressure the second stage of `_second_stage_water` switches on."""
+
+
+@pytest.mark.parametrize("river, first, second, active, expected", [
+    (_pressure("Right", "river"), {"river"}, {"drain"}, None,
+     [("PorousDomain.Right", False), ("PorousDomain.Left", True)]),
+    (_pressure("Right", "river", "Phreatic_Multi_Line"), {"river"}, {"drain"}, None,
+     [("PorousDomain.Right", False), ("PorousDomain.Left", True)]),
+    # Kratos frees a Uniform one's nodes when its stage ends.
+    (_pressure("Right", "river", "Uniform"), {"river"}, {"drain"}, None,
+     [("PorousDomain.Left", True)]),
+    # Start values hold nothing.
+    (_pressure("Right", "river", is_fixed=False), {"river"}, {"drain"}, None,
+     [("PorousDomain.Left", True)]),
+    # The part is gone from the stage: nothing names it there.
+    (_pressure("Right", "river"), {"river"}, {"drain"}, frozenset({"Left"}),
+     [("PorousDomain.Left", True)]),
+    # Freed, it would act after the stage's own pressures (`parameters._freed`).
+    (_pressure("Right", "interpolated", parameters.INTERPOLATE_LINE),
+     {"interpolated", "drain"}, {"drain"}, None,
+     [("PorousDomain.Left", True)]),
+], ids=["hydrostatic", "phreatic", "uniform", "start values", "part gone", "interpolated"])
+def test_which_pressure_a_stage_that_switches_it_off_frees(river, first, second, active,
+                                                           expected):
+    assert _second_stage_water([river, DRAIN], first, second, active) == expected
+
+
+def test_a_pressure_fixed_again_where_it_was_is_not_freed_first():
+    """A new value on the same part, or a fixed pressure on the whole soil, fixes the
+    nodes again anyway."""
+    river, lower = _pressure("Right", "river"), _pressure("Right", "river#2")
+    assert _second_stage_water([river, lower, DRAIN], {"river"}, {"river#2", "drain"}) \
+        == [("PorousDomain.Right", True), ("PorousDomain.Left", True)]
+    soil = _pressure(None, "soil")
+    assert _second_stage_water([river, soil], {"river"}, {"soil"}) \
+        == [("PorousDomain", True)]
 
 
 def test_two_conditions_no_stage_has_on_together_are_not_warned_about(gmsh_session):
@@ -522,15 +603,17 @@ def test_a_soil_a_stage_makes_without_permeability_is_refused_in_flow():
     assert condition_checks.flow_refusal(built) is None
 
 
-def test_a_stage_that_leaves_a_coupled_soil_s_water_free_is_warned_about():
-    """A Hydrostatic condition keeps its nodes fixed after its stage, a Uniform one does
-    not (tests/kratos/test_live_conditions.py)."""
+@pytest.mark.parametrize("high, low", [
+    ({"reference_coordinate": 0.0}, {"reference_coordinate": -5.0}),
+    ({"fluid_pressure_type": "Uniform", "value": 0.0},
+     {"fluid_pressure_type": "Uniform", "value": -50.0}),
+], ids=["hydrostatic", "uniform"])
+def test_a_stage_that_leaves_a_coupled_soil_s_water_free_is_warned_about(high, low):
+    """A condition a stage switches off holds nothing there, whatever its type: Kratos
+    frees a Uniform one's nodes when its stage ends, and the deck a Hydrostatic one's in
+    the stage that switches it off (tests/kratos/test_live_conditions.py)."""
     from core.kratos import condition_checks
-    kept = _coupled(_sequenced([condition("high", reference_coordinate=0.0),
-                             condition("low", reference_coordinate=-5.0)], HIGH_THEN_LOW))
-    assert not any("is free there" in w for w in condition_checks.warnings(kept))
-    freed = _coupled(_sequenced(
-        [condition("high", fluid_pressure_type="Uniform", value=0.0),
-         condition("low", fluid_pressure_type="Uniform", value=-50.0)], HIGH_THEN_LOW))
-    assert [w for w in condition_checks.warnings(freed) if "is free there" in w] == [
-        next(w for w in condition_checks.warnings(freed) if "stage 'Dry'" in w)]
+    project = _coupled(_sequenced([condition("high", **high), condition("low", **low)],
+                                  HIGH_THEN_LOW))
+    free = [w for w in condition_checks.warnings(project) if "is free there" in w]
+    assert len(free) == 1 and "stage 'Dry'" in free[0], free

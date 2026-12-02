@@ -238,8 +238,9 @@ not move; with ids of its own Kratos derives the coefficient, and the stage move
 strategy from the layers' own materials. It ignores `Stage.soil_material`, and also a soil
 body's own material (`Project.soil_body_materials`).
 
-This was confirmed on `examples/Muskat_case/muskat_saturated.json` with a stage that makes
-the soil `VanGenuchtenLaw`. The stage gets `linear`, so the deck solves a non-linear
+This was confirmed on the saturated Muskat column of
+[tests/models/muskat.py](../../tests/models/muskat.py) with a stage that makes the soil
+`VanGenuchtenLaw`. The stage gets `linear`, so the deck solves a non-linear
 problem in a single linear step.
 
 **Fix:** read `materials_in(project, stage)`.
@@ -297,6 +298,38 @@ last values. A Uniform condition, a load and a support are freed when their stag
 `is_fixed: false`. That frees its nodes at the values they already have. The writer already
 does this for the wet soil surface (`dried` in `_wet_surface`). The test, the flow refusal
 and `_free_water_in_stages` then need revisiting.
+
+**Status: fixed**, for Hydrostatic and Phreatic conditions. `_freed` in
+[parameters.py](../../core/kratos/parameters.py) rewrites each fixed condition that was on
+in the stage before and is off in this one, with `is_fixed: false`, ahead of the stage's
+other pressures. Kratos' process then frees the nodes and sets the values they already
+have. A drained soil keeps its pressure, and a pressure the stage fixes on the same nodes
+still fixes them. The rewrite is skipped in three cases: a fixed pressure of the stage is
+on the same part, a fixed pressure is on the whole soil (either fixes the nodes again), or
+the part is gone from the stage. `_free_water_in_stages` and the flow refusal no longer
+count a condition switched off earlier as holding the water.
+
+Tests:
+
+- `test_which_pressure_a_stage_that_switches_it_off_frees` covers the deck.
+- `test_a_head_a_stage_switches_off_no_longer_holds_its_face` runs in Kratos: a flow
+  stage with only the left head on is that head's hydrostatic to within 0.05 Pa. Its
+  canary runs the same deck without `_freed`, and the old flow goes on (14 kPa off).
+- `test_a_hydrostatic_condition_switched_off_leaves_a_coupled_soil_s_water_free` also
+  runs in Kratos. With every condition off, the coupled soil's pressure is free (−465 to
+  −65 kPa, where it was held at −350 to 0 kPa). A drained soil keeps its values node for
+  node. These replace `test_a_stage_switches_the_water_and_a_hydrostatic_condition_s_values_stay`.
+
+**Not covered: an interpolated soil** (`Interpolate_Line`, which the writer fixes). Kratos'
+process sets and fixes its nodes in the first step's `ExecuteInitializeSolutionStep`,
+after every other process of the stage. Written again without fixing, it would do two
+things wrong. It would overwrite the start values the stage gives that soil. It would also
+free the boundary nodes that soil shares with a neighbour whose fixed pressure the stage
+has just set. So it is not freed. Its nodes stay fixed until a pressure of a later stage
+sets them: start values free them, and a fixed pressure fixes them again. A soil that goes
+back to a phreatic line already on, or to no water, keeps its interpolated pressure fixed.
+Freeing it needs a process of the deck's own that frees the nodes and sets nothing, which
+Kratos does not have.
 
 ## 7. A start-value water line resets the soil's pore pressure
 
@@ -371,7 +404,8 @@ hardening soil, would confirm the effect.
 3. `model_strategy` and the water warnings read `materials_in` (sections 3 and 4).
    **Done.**
 4. Free a fixed water condition in the stage that switches it off, and revisit the test
-   and checks that rely on the current behaviour (section 6).
+   and checks that rely on the current behaviour (section 6). **Done**, except for an
+   interpolated soil.
 5. Leave an anchor out of the carry-over in the stage that changes its prestress
    (section 8).
 6. Warnings for an anchor's area change (section 1), start values written in a coupled

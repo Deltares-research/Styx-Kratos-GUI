@@ -825,12 +825,14 @@ example, to lower the water from a level at -1 m to a level at -6 m in stage 3:
 As for a part, a check box changes the selected stage only. A stage that you add later
 starts with the check boxes of the stage before it.
 
-The viewport shows the water conditions that the chosen stage has on, and the others faint. A stage with no
-water condition on keeps the water pressures that the stage before it ended with, for a
-**Hydrostatic** or **Phreatic line** condition. A **Uniform** condition does not keep its
-values: after its stage, the water pressure of a soil that couples it to the deformation is
-free, and the export warns about it. You cannot delete a condition that a stage switches;
-clear its check boxes first. The supports are on in every stage.
+The viewport shows the water conditions that the chosen stage has on, and the others faint. A
+condition that a stage switches off no longer holds the water pressure in that stage,
+whatever its type. The pressure starts from the values that the stage before it ended with.
+A drained soil keeps those values. In a soil that couples the water pressure to the
+deformation, the pressure is then free where no other condition holds it, and the export
+warns about it. A groundwater flow stage that nothing holds is refused. You cannot delete a
+condition that a stage switches; clear its check boxes first. The supports are on in every
+stage.
 
 ### The water of a stage
 
@@ -853,6 +855,11 @@ Or give the one phreatic line other points in stage 3 under **Values in** *stage
 The deck writes each value a condition has as a process of its own, in the stages that
 have that value. In `kratos-cli` the same changes are `stages water`, `stages soil-water`
 and `stages value` (see [CLI.md](CLI.md)).
+
+A soil that a stage takes off **interpolated** keeps its interpolated pressure, held, until
+a stage gives it water of its own: a head line, dry, or a phreatic line that comes on in
+that stage. If it goes back to the phreatic line that was already on, or to no water, its
+pressure stays held at the interpolated values.
 
 ### Loads and supports in a stage
 

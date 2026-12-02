@@ -88,7 +88,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from core.kratos.deck_files import (CARRIED_STRESS_MODULE, FLOW_ELEMENTS_MODULE,
@@ -515,6 +515,10 @@ def project_parameters(
                     or pressure.condition in stage.conditions)
 
         now = {at for at, pressure in enumerate(water_pressures) if on(pressure)}
+        # A fixed one the stage before had on and this one has not goes first, unfixed:
+        # Kratos would go on holding its nodes otherwise (`_freed`).
+        constraint_processes += [_water_pressure(pressure) for pressure in
+                                 _freed(water_pressures, before, now, keep)]
         constraint_processes += [_water_pressure(pressure)
                                  for at, pressure in enumerate(water_pressures)
                                  if at in now and not (pressure.initial and at in before)]
@@ -1038,6 +1042,48 @@ def _constraint(part_name: str, is_fixed: list[bool]) -> dict:
             "table": [0, 0, 0],
         },
     }
+
+
+def _freed(water_pressures: Sequence[WaterPressure], before: set[int], now: set[int],
+           keep) -> list[WaterPressure]:
+    """The fixed pressures the stage before had on and this one has not, each again as
+    a process that is not fixed: what frees their nodes.
+
+    Kratos' Hydrostatic and Phreatic pressure processes fix their nodes in
+    `ExecuteInitialize` and have no `ExecuteFinalize`, so their nodes stay fixed at the
+    last values after the stage, until a process with `is_fixed` false frees them. A
+    Uniform one frees its nodes when its stage ends. Without this, a stage that
+    switched off a river level or a drain went on holding the water of a coupled soil,
+    or of a flow, at the old pressure, and whether "off" meant off depended on the
+    condition's type. The process sets the values the nodes already have, so a drained
+    soil (`CONSTANT_PW_FIELD`) keeps its pressure as it was.
+
+    Written before every other pressure of the stage, so one that fixes the same nodes
+    again still does. Left out where a fixed one of the stage is on the same part or on
+    the whole soil, which fixes them again anyway, and where the part is gone from the
+    stage, which has nothing to name it by.
+
+    Not an interpolated soil (`INTERPOLATE_LINE`): its process sets and frees in the
+    first step's `ExecuteInitializeSolutionStep`, after every other process of the
+    stage, so freed it would overwrite the start values the stage gives that soil, and
+    free the nodes it shares with a neighbour that a fixed pressure of the stage has
+    just fixed. Its nodes stay fixed until a pressure of a later stage sets them: a
+    start value frees them, as any process with `is_fixed` false does, and a fixed one
+    fixes them again. Still open: a soil that goes back to a phreatic line already on,
+    or to no water at all, keeps its interpolated pressure fixed. Freeing it takes a
+    process that frees and sets nothing, which Kratos does not have
+    (docs/developer/STAGE_TRANSITIONS_REVIEW.md, section 6)."""
+    fixed_now = {water_pressures[at].part for at in now if water_pressures[at].is_fixed}
+    out = []
+    for at in sorted(before - now):
+        pressure = water_pressures[at]
+        if (not pressure.is_fixed
+                or pressure.fluid_pressure_type in ("Uniform", INTERPOLATE_LINE)
+                or pressure.part in fixed_now or None in fixed_now
+                or (pressure.part is not None and not keep(pressure.part))):
+            continue
+        out.append(replace(pressure, is_fixed=False, initial=False))
+    return out
 
 
 def _water_pressure(pressure: WaterPressure) -> dict:

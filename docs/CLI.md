@@ -494,11 +494,15 @@ kratos-cli boundary dike.json add rain --face top --flux 1e-7   # 1e-7 m/s into 
   then changes.
 - **Per stage.** A water pressure condition is on in every stage until a stage switches
   it off: `stages P deactivate STAGE ID` and `stages P activate STAGE ID`, as for a part
-  (below). A stage with no condition on keeps the pressures the last stage ended with:
-  Kratos leaves the nodes of a `Hydrostatic` or `Phreatic_Multi_Line` condition fixed at
-  those values. A `Uniform` condition frees its nodes when its stage ends, so in a soil
-  that couples the water pressure to the deformation the pressure is then free, and the
-  export warns about it. A condition a stage names cannot be removed; take it out of
+  (below). A condition a stage switches off holds nothing in that stage, whatever its
+  type. Kratos frees a `Uniform` condition's nodes when its stage ends. Kratos would
+  leave a fixed `Hydrostatic` or `Phreatic_Multi_Line` condition's nodes fixed, so the
+  deck writes it again, not fixed, in the stage that switches it off: that frees its
+  nodes at the values they have. A drained soil keeps those values; in a soil that
+  couples the water pressure to the deformation the pressure is then free where nothing
+  else holds it, and the export warns about it. One exception: an interpolated soil
+  that a stage gives other water stays fixed at its interpolated pressure until a water
+  pressure of a stage sets it again. A condition a stage names cannot be removed; take it out of
   those stages first. A support is switched per stage the same way, and is on in every
   stage until one switches it off.
 - **Seepage face.** `--seepage` makes a seepage face, where water may leave the soil in a
