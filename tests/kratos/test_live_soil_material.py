@@ -8,7 +8,7 @@ stage makes it dense sand -- and not as the loose sand it was built of. With no 
 initialisation there is no self weight, so the first stage moves nothing and the second
 stage's settlement is the load's alone.
 
-Not yet run: written 2026-12-01 on a machine without Kratos.
+Written 2026-12-01; passes with Kratos 10.4.2 (2026-12-02).
 """
 
 from __future__ import annotations

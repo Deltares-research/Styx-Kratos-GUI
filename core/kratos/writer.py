@@ -622,6 +622,9 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
     soils_of.update({name: (soils, state, k0) for files, soils, state in stage_materials
                      for name, k0 in zip(files, (False, True))})
     read = dict.fromkeys(stage.materials_filename for stage in kratos_stages)
+    first_ids = _first_ids(stage_materials, len(part_materials) + len(beam_properties)
+                           + len(panel_properties) + len(anchor_properties)
+                           + len(interface_properties))
     for name in read if include_materials else ():
         if name == deck_files.MATERIALS_NAME or name not in soils_of:
             continue
@@ -630,7 +633,8 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
         try:
             text, more = material_parameters(
                 project, soils, dim, beams_in, anchors_in, panels_in,
-                contacts_against(soils, state[0]), k0=k0, flow=False if k0 else flow)
+                contacts_against(soils, state[0]), k0=k0, flow=False if k0 else flow,
+                first_id=first_ids.get(name, 1))
         except materials.MaterialError as failure:
             raise ExportError(str(failure)) from None
         if name == deck_files.INITIAL_MATERIALS_NAME:
@@ -1092,6 +1096,28 @@ def _stage_materials(project: Project, names: dict[str, str],
         found = files.setdefault(same(soils, state),
                                  deck_files.stage_materials_names(position))
         out.append((found, soils, state))
+    return out
+
+
+def _first_ids(stage_materials: list[tuple[tuple[str, str], Any, Any]],
+               count: int) -> dict[str, int]:
+    """The `properties_id` each stage's own materials file starts at, by file name
+    (`_stage_materials`): `count` -- the property sets of one file -- times the place of
+    its pair among the stage files, plus one. A file absent here starts at 1, as
+    `MaterialParameters.json` and `initial_materials.json` always have.
+
+    Kratos writes a materials file into the `Properties` of each id, and never clears
+    one: a variable the stage's material leaves out would keep the value of the
+    material before -- a retention law, an explicit Biot coefficient, a tension
+    cut-off. Numbered apart, each file's property sets are new to Kratos, and hold what
+    the file says and nothing else. The two files of a pair (`deck_files.
+    stage_materials_names`) share their ids, as the model's own two do: the second only
+    leaves out the K0 variables, which nothing but the K0 procedure reads."""
+    out: dict[str, int] = {}
+    pairs = [files for files in dict.fromkeys(files for files, *_ in stage_materials)
+             if files[0] != deck_files.MATERIALS_NAME]
+    for place, files in enumerate(pairs, start=1):
+        out.update(dict.fromkeys(files, place * count + 1))
     return out
 
 

@@ -172,15 +172,19 @@ def test_a_stage_made_of_another_material_reads_a_file_of_its_own(gmsh_session):
 
 def test_the_file_of_a_stage_lists_the_parts_the_model_s_does_in_their_order(
         gmsh_session):
-    """Kratos binds a material to a part by name, and the .mdpa's elements to it by id:
-    each stage's file has the same entries, with the same ids, other numbers."""
+    """Kratos binds a material to a part by name: each stage's file has the same
+    entries in the same order, with other numbers -- and ids of its own, so Kratos makes
+    its property sets anew rather than writing into the model's, and a variable the
+    stage's material leaves out is not kept from the material before."""
     project = staged({"soil_material": {"soil_L2": GROUT}})
     export = writer.export_project(project, MESH)
     own = json.loads(export["materials"])["properties"]
     staged_file = json.loads(export["stage_materials"][
         deck_files.stage_materials_names(2)[0]])["properties"]
-    assert [(e["model_part_name"], e["properties_id"]) for e in own] == [
-        (e["model_part_name"], e["properties_id"]) for e in staged_file]
+    assert [e["model_part_name"] for e in own] == [e["model_part_name"] for e in staged_file]
+    assert [e["properties_id"] for e in own] == list(range(1, len(own) + 1))
+    assert [e["properties_id"] for e in staged_file] == [
+        len(own) + e["properties_id"] for e in own]
 
 
 def test_a_k0_stage_made_of_another_material_reads_its_own_k0_file(gmsh_session):
@@ -194,6 +198,33 @@ def test_a_k0_stage_made_of_another_material_reads_its_own_k0_file(gmsh_session)
         "Material"]["Variables"]
     assert young(export["stage_materials"][k0], "Sand") == project.material(
         GROUT).variables["YOUNG_MODULUS"]
+
+
+def test_each_stage_s_files_number_their_property_sets_apart(gmsh_session):
+    """Kratos writes a file into the property sets of its ids and never clears one, so a
+    file of ids of its own holds what it says and nothing of the material before. The
+    K0 file shares its ids with its stage's other file, as the model's two do: they
+    differ only by the K0 variables, which nothing but the K0 procedure reads. A stage
+    that goes back to the model's materials reads the model's file, and its ids."""
+    original = stages.materials_in(staged(), None)["soil_L2"]
+    project = staged({"soil_material": {"soil_L2": GROUT}},
+                     {"soil_material": {"soil_L2": original}},
+                     {"soil_material": {"soil_L1": GROUT}},
+                     stress_initialisation="K0")
+    export = writer.export_project(project, MESH)
+    second, fourth = (deck_files.stage_materials_names(n)[0] for n in (2, 4))
+    assert read_by_stage(export) == {
+        "1_First": deck_files.INITIAL_MATERIALS_NAME, "2_Stage_2": second,
+        "3_Stage_3": deck_files.MATERIALS_NAME, "4_Stage_4": fourth}
+
+    def ids(document: str) -> list[int]:
+        return [entry["properties_id"] for entry in json.loads(document)["properties"]]
+    count = len(ids(export["materials"]))
+    assert ids(export["materials"]) == ids(export["initial_materials"]) == \
+        list(range(1, count + 1))
+    assert ids(export["stage_materials"][second]) == list(range(count + 1, 2 * count + 1))
+    assert ids(export["stage_materials"][fourth]) == \
+        list(range(2 * count + 1, 3 * count + 1))
 
 
 def test_a_deck_whose_stages_change_no_material_is_the_one_it_was(gmsh_session):

@@ -54,7 +54,7 @@ def runs_root(tmp_path_factory):
     catalog.forget_cache()
 
 
-def stiffer(library: list[dict], id: str, **changes) -> str:
+def copied(library: list[dict], id: str, **changes) -> str:
     """Add to `library` a copy of the entry `id` with `changes` -- to one of its
     variables where a change names one, to its own field otherwise -- and return the
     copy's id."""
@@ -71,14 +71,14 @@ def stiffer(library: list[dict], id: str, **changes) -> str:
 
 def wall(data: dict) -> dict:
     pile = data["beam_sections"][0]
-    return {"structure_section": {"sheetpile": stiffer(
+    return {"structure_section": {"sheetpile": copied(
         data["beam_sections"], pile["id"],
         YOUNG_MODULUS=2 * pile["variables"]["YOUNG_MODULUS"])}}
 
 
 def strut(data: dict) -> dict:
     tendon = data["anchor_sections"][0]
-    return {"structure_section": {"strut": stiffer(
+    return {"structure_section": {"strut": copied(
         data["anchor_sections"], tendon["id"],
         YOUNG_MODULUS=2 * tendon["variables"]["YOUNG_MODULUS"])}}
 
@@ -86,7 +86,7 @@ def strut(data: dict) -> dict:
 def contact(data: dict) -> dict:
     """Half the virtual thickness: twice the stiffness it takes from its soil."""
     section = data["interface_sections"][0]
-    return {"structure_section": {"wall_contact": stiffer(
+    return {"structure_section": {"wall_contact": copied(
         data["interface_sections"], section["id"],
         virtual_thickness=section["virtual_thickness"] / 2)}}
 
@@ -97,16 +97,37 @@ def soil(data: dict) -> dict:
     stiffness, and a stage that changes it moves the model for that reason alone."""
     for material in data["materials"]:
         material["variables"]["BIOT_COEFFICIENT"] = 1.0
-    made = {m["id"]: stiffer(data["materials"], m["id"],
+    made = {m["id"]: copied(data["materials"], m["id"],
                              YOUNG_MODULUS=2 * m["variables"]["YOUNG_MODULUS"])
             for m in list(data["materials"])}
     return {"soil_material": {f"soil_{layer['id']}": made[layer["mat"]]
                               for layer in data["layers"]}}
 
 
+def biot(again: bool):
+    """Every soil of a Biot coefficient of 0.5, made in the stage of a copy of itself:
+    one with 0.5 `again`, or else one that leaves the coefficient to Kratos."""
+    def make(data: dict) -> dict:
+        made = {}
+        for material in list(data["materials"]):
+            material["variables"]["BIOT_COEFFICIENT"] = 0.5
+            made[material["id"]] = copied(data["materials"], material["id"])
+            if not again:
+                del data["materials"][-1]["variables"]["BIOT_COEFFICIENT"]
+        return {"soil_material": {f"soil_{layer['id']}": made[layer["mat"]]
+                                  for layer in data["layers"]}}
+    return make
+
+
 CHANGES = {"wall": ("dig_1", wall), "strut": ("dig_2", strut),
-           "contact": ("dig_1", contact), "soil": ("dig_1", soil)}
+           "contact": ("dig_1", contact), "soil": ("dig_1", soil),
+           "biot_again": ("dig_1", biot(again=True)),
+           "biot_left_out": ("dig_1", biot(again=False))}
 """What the null stage changes, and the stage it comes after."""
+
+STILL_CHANGES = ("wall", "strut", "contact", "soil")
+"""The changes that leave the model as it was: they change a stiffness, and nothing
+loads the model in the stage."""
 
 
 def null_stage(change: str) -> Project:
@@ -160,7 +181,7 @@ def outcome_of(export: dict) -> tuple[float, float, float]:
     return moved, moment(names[-2]), moment(names[-1])
 
 
-@pytest.mark.parametrize("change", list(CHANGES))
+@pytest.mark.parametrize("change", STILL_CHANGES)
 def test_a_stage_that_changes_only_a_material_moves_nothing(change):
     export = export_of(change)
     assert deck_files.CARRIED_STRESS_NAME in export["process_files"]
@@ -180,3 +201,17 @@ def test_kratos_still_measures_the_carried_stress_with_the_new_material():
     moved, before, after = outcome_of(without_the_process(export_of("wall")))
     assert moved > 1e-5, moved
     assert abs(after) > 1.05 * abs(before), (before, after)
+
+
+def test_a_material_that_leaves_a_variable_out_does_not_keep_the_one_before_s():
+    """Kratos writes a materials file into the property sets of its ids, and never
+    clears one: with the ids of the model's, a soil made of a material without a Biot
+    coefficient kept the 0.5 of the one before. The stage's file numbers its property
+    sets apart (`core.kratos.writer._first_ids`), so the soil takes the coefficient
+    Kratos derives (about 1), and the water under the excavation bears on it anew:
+    the stage moves. The same material with 0.5 again stays still."""
+    moved, _, _ = outcome_of(export_of("biot_left_out"))
+    assert moved > 1e-5, moved
+    still, before, after = outcome_of(export_of("biot_again"))
+    assert still < STILL, still
+    assert after == pytest.approx(before, rel=1e-6)

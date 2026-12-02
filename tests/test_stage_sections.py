@@ -274,15 +274,19 @@ def test_a_stage_that_changes_no_stiffness_is_measured_with_its_own(gmsh_session
 
 def test_the_file_of_a_stage_lists_the_parts_the_model_s_does_in_their_order(
         gmsh_session):
-    """Kratos binds a property set to a part by name, and the .mdpa's elements to it by
-    id: each stage's file has the same entries, with the same ids, other numbers."""
+    """Kratos binds a property set to a part by name: each stage's file has the same
+    entries in the same order, with other numbers -- and ids of its own, so Kratos makes
+    its property sets anew rather than writing into the model's, and a variable the
+    stage's material leaves out is not kept from the material before."""
     project = staged({"structure_section": {"pile": RUSTED, "skin": SOFT}})
     export = writer.export_project(project, MESH)
     own = json.loads(export["materials"])["properties"]
     staged_file = json.loads(export["stage_materials"][
         deck_files.stage_materials_names(2)[0]])["properties"]
-    assert [(e["model_part_name"], e["properties_id"]) for e in own] == [
-        (e["model_part_name"], e["properties_id"]) for e in staged_file]
+    assert [e["model_part_name"] for e in own] == [e["model_part_name"] for e in staged_file]
+    assert [e["properties_id"] for e in own] == list(range(1, len(own) + 1))
+    assert [e["properties_id"] for e in staged_file] == [
+        len(own) + e["properties_id"] for e in own]
 
 
 def test_a_stage_that_changes_a_soil_and_a_structure_reads_one_file(gmsh_session):

@@ -58,7 +58,7 @@ The fourth is right for drained soils but misleading in a coupled calculation.
 
 3. **Existing live tests.** `test_live_soil_material.py`, `test_live_prestress.py` and
    `test_live_conditions.py` all pass with this Kratos (13 tests). That includes the
-   soil-material test, whose docstring still says it has not been run.
+   soil-material test, whose docstring said it had not been run (now updated).
 
 ## 1. A structure's material change knocks the stage out of equilibrium
 
@@ -221,6 +221,17 @@ The anchor prestress is always written, so it cannot go stale.
 **Fix:** give a stage file's property sets new ids, so Kratos creates clean `Properties`.
 Or write every value a material leaves out, such as `RETENTION_LAW: SaturatedLaw`.
 
+**Status: fixed**, the first way. Each stage's own file numbers its property sets from
+`count × place + 1`, where `place` is the file's place among the stage files
+(`_first_ids` in [writer.py](../../core/kratos/writer.py)). A stage's K0 file shares the
+ids of its other file, as the model's two files do: they differ only by the K0
+variables. The model's own files keep ids 1 to `count`, so a deck without stage
+materials is unchanged. Deck rule 17 (`tests/pipeline/deck_invariants.py`) holds every
+exported deck to it. A live test runs a soil with a Biot coefficient of 0.5, made in a
+stage of the same material without one: with the model's ids the stage kept 0.5 and did
+not move; with ids of its own Kratos derives the coefficient, and the stage moves 0.17 m
+(`test_a_material_that_leaves_a_variable_out_does_not_keep_the_one_before_s`).
+
 ## 3. The flow strategy ignores the stage's materials
 
 `model_strategy` in [stages.py](../../core/model/stages.py) chooses a flow stage's default
@@ -344,7 +355,7 @@ hardening soil, would confirm the effect.
 ## Suggested order of work
 
 1. The structure carry-over fix (section 1), with the null stages as live tests. **Done.**
-2. Clean property sets for each stage file (section 2).
+2. Clean property sets for each stage file (section 2). **Done.**
 3. `model_strategy` and the water warnings read `materials_in` (sections 3 and 4).
 4. Free a fixed water condition in the stage that switches it off, and revisit the test
    and checks that rely on the current behaviour (section 6).

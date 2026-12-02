@@ -57,6 +57,7 @@ def check_deck(export: dict) -> list[str]:
     out += _mesh_read_once(params)
     out += _own_processes(params, export)
     out += _materials_read(params, files)
+    out += _materials_apart(files)
     return out
 
 
@@ -391,3 +392,25 @@ def _materials_read(params, files) -> list[str]:
             out.append(f"rule 16: stage {name} reads {read!r}, which the export did not "
                        "write")
     return out
+
+
+# 17. no two materials files number a property set alike, but a stage's K0 file and its
+#     other one -- Kratos never clears a property set, so a file that writes into one an
+#     earlier file made would keep what that file gave and it leaves out
+STAGE_FILE = re.compile(r"_stage_(\d+)\.json$")
+
+
+def _materials_apart(files) -> list[str]:
+    def pair(name: str) -> int:
+        found = STAGE_FILE.search(name)
+        return int(found.group(1)) if found else 0
+    first: dict[int, str] = {}
+    clashes: set[tuple[str, str]] = set()
+    for name, document in files.items():
+        for entry in document.get("properties", []):
+            number = entry.get("properties_id")
+            other = first.setdefault(number, name)
+            if pair(other) != pair(name):
+                clashes.add((other, name))
+    return [f"rule 17: {a} and {b} number a property set alike"
+            for a, b in sorted(clashes)]

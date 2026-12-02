@@ -81,9 +81,10 @@ REGISTER = [
      "what": "a stage made of other soils (Stage.soil_material) reads a materials file of its "
      "own, which Kratos reads when the stage starts: the new law and numbers in that stage, "
      "the stresses carried from the stage before",
-     "status": "open", "evidence": "the deck already gives the K0 stage a file of its own; "
-     "test_live_soil_material (written, not yet run) holds that a section made dense sand in "
-     "its loaded stage settles as one built of dense sand"},
+     "status": "closed", "evidence": "test_live_soil_material: a section made dense sand "
+     "in its loaded stage settles as one built of dense sand; test_live_stage_materials: "
+     "a stage's file numbers its property sets apart, so a variable its material leaves "
+     "out (a Biot coefficient) is not kept from the material before"},
     {"id": "R19", "where": "kratos/writer._stage_materials / _measured_with / carried_stress",
      "what": "a stage that makes a structure of another material (Stage.structure_section) "
      "or gives an anchor another prestress (Stage.anchor_prestress) reads a materials file "

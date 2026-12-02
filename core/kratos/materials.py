@@ -146,6 +146,7 @@ def material_parameters(
     k0: bool = False,
     flow: bool = False,
     notes: list[str] | None = None,
+    first_id: int = 1,
 ) -> tuple[str, list[str]]:
     """Render MaterialParameters.json for the exported parts.
 
@@ -170,6 +171,12 @@ def material_parameters(
     What an interface's property set derived from its soil goes into `notes`, one line
     per interface part, with the soil and the numbers: it is the model working as asked,
     not something to fix, so it is not a warning.
+
+    `first_id` is the `properties_id` of the first entry; the others follow. Kratos
+    writes a file's numbers into the `Properties` of that id, and never clears one: a
+    variable the file leaves out keeps the value an earlier file gave it. So each stage
+    that reads a file of its own numbers its property sets apart from every other file
+    (`core.kratos.writer._first_ids`), and Kratos makes them anew.
     """
     warnings: list[str] = []
     derived: list[str] = []
@@ -178,7 +185,7 @@ def material_parameters(
     def add(part_name: str, law: str, variables: dict, tables: dict) -> None:
         properties.append({
             "model_part_name": f"PorousDomain.{part_name}",
-            "properties_id": len(properties) + 1,
+            "properties_id": first_id + len(properties),
             "Material": {
                 "constitutive_law": {"name": law},
                 "Variables": variables,
