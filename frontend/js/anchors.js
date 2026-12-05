@@ -614,6 +614,39 @@ App.Anchors = (function () {
     return open(draft(App.PROJECT));
   }
 
+  /* The Create anchor tool in the 2D section: click the head, then the tail; "x y" in
+     the command box places each too (App.DrawInput). A head within SNAP_DISTANCE of a
+     sheet pile lands on it (`draftFromPoints`). The window opens on what was drawn. In
+     the solid model there is no plane to click on, so the window opens straight away
+     (`start`). */
+  function draw() {
+    var project = App.PROJECT;
+    if (!project) return;
+    if (!available(project)) {
+      if (App.Command) App.Command.note(unavailableMessage(project));
+      return;
+    }
+    if (spatial(project) || !App.DrawInput || !App.DrawInput.start) return start();
+    App.DrawInput.start('load', {
+      count: 2,
+      // Where it was clicked, not on the ground as a line load's ends are.
+      atPointer: true,
+      noun: 'anchor (click the head, then the tail)',
+      onComplete: function (points) {
+        var anchor;
+        try {
+          anchor = draftFromPoints(App.PROJECT, points.map(function (p) {
+            return [p[0], p[1]];
+          }));
+        } catch (error) {
+          if (App.Command) App.Command.err(error.message);
+          return null;
+        }
+        return open(anchor);
+      }
+    });
+  }
+
   function edit(id) {
     var anchor = collection().filter(function (item) { return item.id === id; })[0];
     if (!anchor) return;
@@ -627,7 +660,7 @@ App.Anchors = (function () {
     unavailableMessage: unavailableMessage,
     sectionsFor: sectionsFor, sectionOf: sectionOf,
     validate: validate, validateSection: validateSection,
-    save: save, remove: remove, start: start, edit: edit, open: open,
+    save: save, remove: remove, start: start, draw: draw, edit: edit, open: open,
     isAnchorKey: isAnchorKey, length: length, inclination: inclination,
     defaultSection: defaultSection, ANCHOR_ENDS: ANCHOR_ENDS, END_LABELS: END_LABELS
 

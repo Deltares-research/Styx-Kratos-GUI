@@ -16,15 +16,30 @@
     var load = App.Loads.draftFromPoints(SECTION, [[9, 0, 20], [2, 0, 20]]);
     T.eq(load.kind, 'line');
     T.eq([load.x0, load.x1, load.y], [2, 9, 0]);
-    T.eq(load.components, [0, -20000], '20 kN/m down, in the N/m of an SI project');
+    T.eq(load.components, [0, 0], 'no force until one is given');
     T.eq('z' in load || 'z0' in load || 'z1' in load, false);
     T.eq(load.name, 'LineLoad_1');
   });
 
-  test('a new load is stated in the units of its project', function () {
+  test('a new point or line load has a force of nought', function () {
     var kn = Object.assign({}, SECTION, { unit_system: 'kN' });
-    T.eq(App.Loads.draftFromPoints(kn, [[9, 0, 20], [2, 0, 20]]).components, [0, -20]);
-    T.eq(App.Loads.draftPoint(kn, [8.5, -3]).components, [0, -20]);
+    T.eq(App.Loads.draftFromPoints(kn, [[9, 0, 20], [2, 0, 20]]).components, [0, 0]);
+    var load = App.Loads.draftPoint(SECTION, [8.5, -3]);
+    T.eq(load.components, [0, 0]);
+    T.eq(App.Loads.validate(load), null);
+    load.components[1] = null;
+    T.eq(App.Loads.validate(load), 'Enter the force: every load component needs a value.',
+         'a box cleared by hand is refused, not read as nought');
+  });
+
+  test('a line load may slope: y at x0, y1 at x1', function () {
+    var load = App.Loads.draftFromPoints(SECTION, [[2, 0, 20], [9, 0, 20]]);
+    T.eq(App.Loads.endY(load), 0, 'level when y1 is unset');
+    load.y1 = -3;
+    T.eq(App.Loads.endY(load), -3);
+    T.eq(App.Loads.validate(load), null);
+    load.y1 = NaN;
+    T.ok(/finite y/.test(App.Loads.validate(load)));
   });
 
   test('3D load capture becomes the rectangle drawn on the ground surface', function () {
@@ -37,7 +52,6 @@
     var load = App.Loads.draftPoint(SECTION, [8.5, -3]);
     T.eq(load.kind, 'point');
     T.eq([load.x, load.y], [8.5, -3]);
-    T.eq(load.components, [0, -20000]);
     T.eq('z' in load, false);
     T.eq(load.name, 'PointLoad_1');
   });
@@ -362,57 +376,216 @@
     T.eq(captured, [[8, 12, -3]]);
   });
 
-  test('the Structures toolbar exposes the real load action for 2D and 3D', function () {
-    var tool = (App.RAILS.structures || []).filter(function (item) {
-      return item && item.icon === 'load';
+  function railTool(action) {
+    return (App.RAILS.structures || []).filter(function (item) {
+      return item && item.action === action;
     })[0];
-    T.ok(tool, 'load tool exists');
-    T.eq(tool.action, 'createLoad');
-    var vectorKinds = tool.flyout.filter(function (item) {
-      return item.action === 'createLoad';
+  }
+
+  function loadRows() {
+    return railTool('loads').flyout.filter(function (item) { return item !== '-'; });
+  }
+
+  test('the Structures rail has one Loads button with every load in its menu', function () {
+    var keys = (App.RAILS.structures || []).map(function (tool) {
+      return tool === '-' ? '-' : (tool.action || tool.icon);
     });
-    T.eq(vectorKinds.map(function (item) { return item.loadKind; }),
-         ['point', 'line', 'surface']);
+    T.eq(keys.filter(function (key) { return key === 'loads'; }).length, 1,
+         'one button, however many times the patch runs');
+    ['createPointLoad', 'createLineLoad', 'createNormalLoad', 'createLoad'].forEach(
+      function (action) { T.eq(keys.indexOf(action), -1, action + ' has no button of its own'); });
+    var tool = railTool('loads');
+    T.eq(tool.hoverFlyout, true, 'its menu opens on hover');
+    [tool].concat(loadRows()).forEach(function (item) {
+      T.ok(App.ICONS[item.icon], (item.label || item.tip) + ' needs an icon in App.ICONS');
+    });
+    T.ok(App.ICONS.pointload !== App.ICONS.load && App.ICONS.normalload !== App.ICONS.load
+         && App.ICONS.pointload !== App.ICONS.normalload, 'three icons, told apart');
   });
 
-  test('the load flyout offers the normal load beside the three vector kinds', function () {
-    /* A pressure on a polyline is not something App.Loads makes, but it is still a
-       load as far as anyone looking for one is concerned, so it shares this flyout
-       and carries its own action through to App.NormalLoads. */
-    var tool = (App.RAILS.structures || []).filter(function (item) {
-      return item && item.icon === 'load';
-    })[0];
-    var normal = tool.flyout.filter(function (item) {
-      return item.action === 'createNormalLoad';
-    });
-    T.eq(normal.length, 1, 'exactly one, however many times the patch runs');
-    T.eq(normal[0].loadKind, undefined, 'it is not one of the three vector kinds');
+  test('the Loads menu draws each load; there is no "by coordinates" entry', function () {
+    // A drawn load's window opens on what was drawn, where its coordinates can be typed.
+    T.eq(railTool('loads').flyout.map(function (item) { return item === '-' ? '-' : item.action; }),
+         ['createPointLoad', 'createLineLoad', 'createNormalLoad', '-', 'createSurfaceLoad']);
   });
 
-  test('the load flyout enables point and line in 2D, and only surface in 3D', function () {
-    var tool = (App.RAILS.structures || []).filter(function (item) {
-      return item && item.icon === 'load';
-    })[0];
-    function disabledByAction() {
+  test('the Loads menu enables the section\'s loads in 2D, and only surface in 3D', function () {
+    function disabled() {
       var out = {};
-      tool.flyout.forEach(function (item) {
-        out[item.loadKind || item.action] = !!item.disabled;
-      });
+      loadRows().forEach(function (item) { out[item.label] = !!item.disabled; });
       return out;
     }
     App.LivePatches.syncDimensionAvailability(true);
-    T.eq(disabledByAction(), { point: false, line: false, surface: true,
-                               createNormalLoad: false });
+    T.eq(disabled(), { 'Draw point load': false, 'Draw line load (2D section)': false,
+                       'Draw normal load': false, 'Surface load (3D)': true });
     App.LivePatches.syncDimensionAvailability(false);
-    T.eq(disabledByAction(), { point: true, line: true, surface: false,
-                               createNormalLoad: true });
+    T.eq(disabled(), { 'Draw point load': true, 'Draw line load (2D section)': true,
+                       'Draw normal load': true, 'Surface load (3D)': false });
+    App.LivePatches.syncDimensionAvailability(true);
   });
 
-  test('the Structures menu invokes load creation directly', function () {
+  test('hovering the Loads button opens its menu; leaving both closes it', function () {
+    var savedState = App.state;
+    var savedRun = App.runAction;
+    var ran = [];
+    App.state = Object.assign({}, savedState, { mode: 'structures', modelMode: '2d' });
+    function mouse(target, type) {
+      target.dispatchEvent(new MouseEvent(type, { bubbles: false, cancelable: true }));
+    }
+    function menus() { return document.querySelectorAll('#menu-layer .menu'); }
+    function wait(ms) { return new Promise(function (done) { setTimeout(done, ms); }); }
+    if (!document.getElementById('menu-layer')) {
+      var layer = document.createElement('div');
+      layer.id = 'menu-layer';
+      document.body.appendChild(layer);
+    }
+    App.Toolbars.mountRail('structures');
+    var button = document.querySelector('#toolrail .rail-btn[data-action="loads"]');
+    return Promise.resolve().then(function () {
+      T.ok(button, 'a Loads button on the rail');
+      T.eq(menus().length, 0);
+      mouse(button, 'mouseenter');
+      T.eq(menus().length, 1, 'open on hover, no click');
+      var labels = Array.prototype.map.call(menus()[0].querySelectorAll('.menu-item'),
+        function (row) { return row.textContent; });
+      T.ok(labels.some(function (l) { return /Draw point load/.test(l); }));
+      T.ok(labels.some(function (l) { return /Draw normal load/.test(l); }));
+      // Over the gap into the menu: it stays.
+      mouse(button, 'mouseleave');
+      mouse(menus()[0], 'mouseenter');
+      return wait(400);
+    }).then(function () {
+      T.eq(menus().length, 1, 'kept open while the pointer is on the menu');
+      button.click();
+      T.eq(menus().length, 1, 'a click on the button keeps the one menu');
+      App.runAction = function (item) { ran.push(item.action); };
+      menus()[0].querySelector('.menu-item').click();
+      T.eq(ran, ['createPointLoad']);
+      T.eq(menus().length, 0, 'a pick closes it');
+      T.ok(button.classList.contains('active'));
+      App.runAction = savedRun;
+      mouse(button, 'mouseenter');
+      T.eq(menus().length, 1);
+      mouse(button, 'mouseleave');
+      return wait(400);
+    }).then(function () {
+      T.eq(menus().length, 0, 'closed once the pointer has left');
+    }).then(function () {
+      App.UI.closePopups(0);
+      App.state = savedState;
+      App.runAction = savedRun;
+      App.UI.clear(document.getElementById('toolrail'));
+    }, function (err) {
+      App.UI.closePopups(0);
+      App.state = savedState;
+      App.runAction = savedRun;
+      App.UI.clear(document.getElementById('toolrail'));
+      throw err;
+    });
+  });
+
+  /* The boundary condition button works as the Loads button does: the condition is
+     picked from a menu that opens on hover, and a click opens that menu rather than a
+     window. */
+  test('hovering the boundary condition button opens its menu, as the Loads one', function () {
+    var savedState = App.state;
+    var savedRun = App.runAction;
+    var ran = [];
+    App.state = Object.assign({}, savedState, { mode: 'structures', modelMode: '2d' });
+    function mouse(target, type) {
+      target.dispatchEvent(new MouseEvent(type, { bubbles: false, cancelable: true }));
+    }
+    function menus() { return document.querySelectorAll('#menu-layer .menu'); }
+    function wait(ms) { return new Promise(function (done) { setTimeout(done, ms); }); }
+    function restore() {
+      App.UI.closePopups(0);
+      App.state = savedState;
+      App.runAction = savedRun;
+      App.UI.clear(document.getElementById('toolrail'));
+    }
+    if (!document.getElementById('menu-layer')) {
+      var layer = document.createElement('div');
+      layer.id = 'menu-layer';
+      document.body.appendChild(layer);
+    }
+    T.eq(railTool('createBoundaryCondition').hoverFlyout, true, 'its menu opens on hover');
+    App.Toolbars.mountRail('structures');
+    var button = document.querySelector(
+      '#toolrail .rail-btn[data-action="createBoundaryCondition"]');
+    return Promise.resolve().then(function () {
+      T.ok(button, 'a boundary condition button on the rail');
+      T.eq(menus().length, 0);
+      mouse(button, 'mouseenter');
+      T.eq(menus().length, 1, 'open on hover, no click');
+      var labels = Array.prototype.map.call(menus()[0].querySelectorAll('.menu-item'),
+        function (row) { return row.textContent; });
+      T.ok(labels.some(function (l) { return /Line prescribed displacement/.test(l); }));
+      T.ok(labels.some(function (l) { return /Point prescribed displacement/.test(l); }));
+      App.runAction = function (item) { ran.push(item.action); };
+      button.click();
+      T.eq(ran, [], 'a click on the button opens no window of its own');
+      T.eq(menus().length, 1, 'a click keeps the one menu');
+      var rows = menus()[0].querySelectorAll('.menu-item');
+      Array.prototype.filter.call(rows, function (row) {
+        return /Line prescribed displacement/.test(row.textContent);
+      })[0].click();
+      T.eq(ran, ['createSupportLine']);
+      T.eq(menus().length, 0, 'a pick closes it');
+      App.runAction = savedRun;
+      mouse(button, 'mouseenter');
+      mouse(button, 'mouseleave');
+      return wait(400);
+    }).then(function () {
+      T.eq(menus().length, 0, 'closed once the pointer has left');
+      restore();
+    }, function (err) { restore(); throw err; });
+  });
+
+  test('the load tools draw in 2D; the surface load opens its window in 3D', function () {
+    // The test page loads no js/app.js: a frozen App.runAction for the overlay to wrap,
+    // as test-toolbar.js's `withInstall` gives it.
+    var saved = { Loads: App.Loads, NormalLoads: App.NormalLoads, PROJECT: App.PROJECT,
+                  state: App.state, runAction: App.runAction, Command: App.Command };
+    App.runAction = function () {};
+    App.Command = { note: function () {}, ok: function () {}, err: function () {},
+                    write: function () {}, run: function () {} };
+    App.LivePatches.install();
+    var calls = [];
+    App.Loads = {
+      draw: function (kind) { calls.push(['draw', kind]); },
+      start: function (kind) { calls.push(['start', kind]); }
+    };
+    App.NormalLoads = {
+      draw: function () { calls.push(['normal draw']); },
+      start: function () { calls.push(['normal start']); }
+    };
+    try {
+      App.PROJECT = Object.assign({}, SECTION);
+      App.state = Object.assign({}, saved.state, { modelMode: '2d' });
+      ['createPointLoad', 'createLineLoad', 'createNormalLoad'].forEach(function (action) {
+        App.runAction({ action: action });
+      });
+      T.eq(calls, [['draw', 'point'], ['draw', 'line'], ['normal draw']]);
+      calls.length = 0;
+      App.PROJECT = Object.assign({}, SOLID);
+      App.state = Object.assign({}, saved.state, { modelMode: '3d' });
+      App.runAction({ action: 'createLineLoad' });
+      App.runAction({ action: 'createSurfaceLoad' });
+      T.eq(calls, [['start', 'surface'], ['start', 'surface']]);
+    } finally {
+      Object.assign(App, saved);
+      App.LivePatches.resetForTests();
+    }
+  });
+
+  test('the Structures menu creates each load, beside each other', function () {
     var menu = (App.MENUS || []).filter(function (item) { return item.label === 'Structures'; })[0];
-    var item = (menu.items || []).filter(function (entry) { return entry && entry.label === 'Create load'; })[0];
-    T.eq(item.action, 'createLoad');
-    T.eq(item.sub, false);
+    var actions = (menu.items || []).map(function (entry) { return entry && entry.action; });
+    var at = actions.indexOf('createPointLoad');
+    T.ok(at >= 0);
+    T.eq(actions.slice(at, at + 3), ['createPointLoad', 'createLineLoad', 'createNormalLoad']);
+    T.eq(actions.indexOf('createLoad'), -1);
+    (menu.items || []).slice(at, at + 3).forEach(function (item) { T.eq(item.sub, false); });
   });
 
   test('named loads are visible in the Structures and Staged modes', function () {

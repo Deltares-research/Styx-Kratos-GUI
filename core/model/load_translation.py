@@ -126,7 +126,7 @@ def _translatable(load: Load, project: Project) -> bool:
     the ground surface even though it is well above the layer block. Compared within
     `GROUND_TOLERANCE`, because neither number is exact.
     """
-    return (load.kind == "line"
+    return (load.kind == "line" and load.level
             and abs(load.y - project.ground_y()) <= GROUND_TOLERANCE)
 
 

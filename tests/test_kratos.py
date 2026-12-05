@@ -1485,3 +1485,48 @@ def test_panel_lookup_selects_the_named_panel():
 def test_export_names_collapse_repeated_separators_and_refuse_numeric_prefixes():
     assert writer._sanitise("  Wall / contact___A  ") == "Wall_contact_A"
     assert writer._sanitise("123 wall") == ""
+
+
+# ── A line load on a sloping line ───────────────────────────────────────────
+
+def _sloping_section(**load) -> dict:
+    """A section split by a line from (0, -2) down to (24, -9), with a line load along
+    it. The slope is 7/24, so a height on it, rounded to 4 decimals as the GUI shows the
+    soil's lines, is not on it to the micrometre."""
+    p = seed_project().model_dump()
+    p.update(dimension=2, section_offset=20.0)
+    p["lines"] = [{"id": "slope", "name": "Slope", "points": [[0, -2], [24, -9]]}]
+    p["loads"] = [{"id": "load_slope", "name": "LineLoad_1", "kind": "line",
+                   "thickness": 0.25, "components": (0.0, -10_000.0), **load}]
+    return writer.export_project(schemas.Project.model_validate(p),
+                                 MeshRequest(element_size=3.0, order=1))
+
+
+def test_a_line_load_on_a_sloping_line_loads_the_edges_along_it(session):
+    load = LineLoad(id="load_slope", name="LineLoad_1", x0=6.0, x1=18.0,
+                    y=round(-2 - 7 * 6 / 24, 4), y1=round(-2 - 7 * 18 / 24, 4),
+                    components=(0.0, -10_000.0))
+    deck = deck_of(_sloping_section(x0=load.x0, x1=load.x1, y=load.y, y1=load.y1))
+    part = deck.parts["LineLoad_1"]
+    assert part.conditions
+    points = [deck.nodes[node] for node in part.nodes]
+    assert all(load.distance_to(x, y) <= solid_model.ONTO_SOIL for x, y, _ in points)
+    xs = [x for x, _, _ in points]
+    assert min(xs) == pytest.approx(6.0, abs=1e-3)
+    assert max(xs) == pytest.approx(18.0, abs=1e-3)
+    # Every edge between its ends, and no more: their lengths add up to the line's.
+    rows = [nodes for block in deck.conditions for condition, nodes in block.entries.items()
+            if condition in set(part.conditions)]
+    length = sum(((deck.nodes[a][0] - deck.nodes[b][0]) ** 2
+                  + (deck.nodes[a][1] - deck.nodes[b][1]) ** 2) ** 0.5 for a, b, *_ in rows)
+    assert length == pytest.approx(12.0 * 25 / 24, abs=1e-2)
+
+
+def test_a_sloping_line_load_has_no_surface_load_in_3d():
+    project = seed_project()
+    project.dimension = 2
+    project.loads = [LineLoad(id="load_slope", name="LineLoad_1", x0=6.0, x1=18.0,
+                              y=0.0, y1=-1.0, components=(0.0, -10_000.0))]
+    assert not project.loads[0].level
+    from core.model import load_translation
+    assert not load_translation._translatable(project.loads[0], project)

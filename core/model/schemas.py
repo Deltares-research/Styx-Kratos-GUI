@@ -530,8 +530,13 @@ class LineLoad(Base):
     x0: float
     x1: float
     y: float
+    """The elevation at `x0`."""
+    y1: float | None = None
+    """The elevation at `x1` of a load on a sloping line: the straight line from
+    `(x0, y)` to `(x1, y1)`. None -- what every load saved before this field reads as --
+    is a level load at `y`."""
     thickness: float = Field(default=0.15, gt=0)
-    components: tuple[float, float]  # in-plane x/y, a force per length
+    components: tuple[float, float]  # in-plane x/y, a force per length along the line
     distribution: Literal["Uniform"] = "Uniform"
     active: bool = True
     derived_from: Ident | None = None
@@ -545,11 +550,28 @@ class LineLoad(Base):
     def _valid_condition(self) -> LineLoad:
         if self.x1 <= self.x0:
             raise ValueError("line load extents must be strictly increasing")
-        if not all(math.isfinite(value) for value in (self.x0, self.x1, self.y)):
+        if not all(math.isfinite(value) for value in (self.x0, self.x1, self.y, self.end_y)):
             raise ValueError("line load coordinates must be finite")
         if not all(math.isfinite(value) for value in self.components):
             raise ValueError("load components must be finite")
         return self
+
+    @property
+    def end_y(self) -> float:
+        """The elevation at `x1`."""
+        return self.y if self.y1 is None else self.y1
+
+    @property
+    def level(self) -> bool:
+        """Whether the load lies level, at `y` all the way."""
+        return self.end_y == self.y
+
+    def distance_to(self, x: float, y: float) -> float:
+        """How far `(x, y)` is from the loaded stretch, ends included."""
+        dx, dy = self.x1 - self.x0, self.end_y - self.y
+        t = ((x - self.x0) * dx + (y - self.y) * dy) / (dx * dx + dy * dy)
+        t = min(1.0, max(0.0, t))
+        return math.hypot(x - (self.x0 + t * dx), y - (self.y + t * dy))
 
 
 class SurfaceLoad(Base):
@@ -2682,7 +2704,8 @@ class Project(Base):
                 )
             if load.kind == "line" and not (
                 extent.x0 <= load.x0 < load.x1 <= extent.x1
-                and extent.y_bottom <= load.y <= extent.y_top
+                and extent.y_bottom <= min(load.y, load.end_y)
+                and max(load.y, load.end_y) <= extent.y_top
             ):
                 raise ValueError(f"line load {load.id!r} lies outside the domain")
 

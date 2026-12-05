@@ -8,8 +8,8 @@
    (core/model/regions.py, `Project.soil_bodies`): the project publishes them, and this
    file only edits the lines.
 
-   Drawn or typed: the Create line tool draws, its flyout's "Line by coordinates…" opens
-   the same window with no drawing first, and the points stay editable in both places.
+   Drawn, then typed: the Create line tool draws, the window opens on what was drawn,
+   and the points stay editable there.
    `kratos-cli line` is the same edit.
    ══════════════════════════════════════════════════════════════════ */
 
@@ -189,7 +189,7 @@ App.Lines = (function () {
     return pick();
   }
 
-  /* The flyout's "Line by coordinates…": the same window, on a line across the section. */
+  /* The same window with nothing drawn, on a line across the section. */
   function typed() {
     if (!available(App.PROJECT)) {
       if (App.Command) App.Command.note(UNAVAILABLE);

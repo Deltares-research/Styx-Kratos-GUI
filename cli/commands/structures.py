@@ -3,9 +3,9 @@ structures of a model and the sections they are built with.
 
 Each new structure starts where the GUI's Structure mode puts one (`core.model.drafts`):
 a sheet pile down the middle of the section, an anchor raking back from a quarter of the
-way down the pile, an interface on the first pile, a 20 kN load. The first of a kind
-brings the GUI's default section with it, and `section set` changes that section's
-numbers -- Kratos' variables, `NAME=VALUE` in the project's units, as a material's are.
+way down the pile, an interface on the first pile, a point or line load of nought, and
+a surface load of 20 kN/m2 down. The first of a kind brings the GUI's default section
+with it, and `section set` changes that section's numbers -- Kratos' variables, `NAME=VALUE` in the project's units, as a material's are.
 
 What is a sheet pile in a section is a wall or a member in the solid model, so `beam`
 works in 2D and `wall` and `member` in 3D. An anchor needs no structure: a head within a
@@ -355,8 +355,8 @@ def _register_loads(commands, common) -> None:
     listed = action(actions, common, "list", list_structures, writes=False)
     listed.set_defaults(kinds=("point", "line", "surface"))
     add = action(actions, common, "add", add_structure,
-                 help="a load, down unless --components says otherwise: 20 kN for a "
-                      "point, 20 kN/m for a line (2D), 20 kN/m2 for a surface (3D)")
+                 help="a load, of nought unless --components says otherwise for a "
+                      "point or a line (2D), 20 kN/m2 down for a surface (3D)")
     add.add_argument("load_kind", choices=("point", "line", "surface"),
                      help="the kind of load: point or line in 2D, surface in 3D")
     add.add_argument("id", nargs="?", help=id_help("the first free load_<n>"))
@@ -399,7 +399,11 @@ def _load_fields(parser: argparse.ArgumentParser) -> None:
                         help="line, surface")
     parser.add_argument("--z", type=float, nargs=2, metavar=("FROM", "TO"), help="surface")
     parser.add_argument("--y", type=float,
-                        help="line, surface: its level (default: the top of the model)")
+                        help="line, surface: its level (default: the top of the model); "
+                             "a sloping line: its level at the first --x")
+    parser.add_argument("--y1", type=float,
+                        help="line: its level at the second --x, for a load on a "
+                             "sloping line (default: level)")
     parser.add_argument("--components", type=float, nargs="+", metavar="F",
                         help="x y in 2D, x y z in 3D, in the project's units: N or kN for "
                              "a point, N/m or kN/m for a line, Pa or kPa for a surface; "
@@ -527,7 +531,8 @@ def _drafted(project: Project, args: argparse.Namespace):
     if args.load_kind == "point":
         return drafts.point_load(project, args.at, components=components, **named)
     if args.load_kind == "line":
-        return drafts.line_load(project, args.x, y=args.y, components=components, **named)
+        return drafts.line_load(project, args.x, y=args.y, y1=args.y1,
+                                 components=components, **named)
     return drafts.surface_load(project, args.x, args.z, components=components, **named)
 
 
@@ -590,10 +595,17 @@ def _fields(project: Project, record, args: argparse.Namespace) -> dict:
             fields["x"], fields["y"] = args.at
         if args.x is not None:
             fields["x0"], fields["x1"] = sorted(args.x)
+            if kind == "line" and args.x[1] < args.x[0]:
+                # The levels go with the ends they were given for.
+                y, y1 = (record.y if args.y is None else args.y,
+                         record.end_y if args.y1 is None else args.y1)
+                args.y, args.y1 = y1, y
         if args.z is not None:
             fields["z0"], fields["z1"] = sorted(args.z)
         if args.y is not None and kind != "point":
             fields["y"] = args.y
+        if getattr(args, "y1", None) is not None and kind == "line":
+            fields["y1"] = args.y1
         if args.components is not None:
             fields["components"] = _components(project, args.components,
                                                3 if kind == "surface" else 2)
@@ -661,7 +673,8 @@ def _line(record) -> str:
     elif kind == "point":
         where = f"at {_xy((record.x, record.y))}"
     elif kind == "line":
-        where = f"x {record.x0:g} .. {record.x1:g} at y {record.y:g}"
+        where = (f"x {record.x0:g} .. {record.x1:g} at y {record.y:g}" if record.level
+                 else f"{_xy((record.x0, record.y))} -> {_xy((record.x1, record.end_y))}")
     elif kind == "surface":
         where = f"x {record.x0:g} .. {record.x1:g}, z {record.z0:g} .. {record.z1:g}"
     if kind in ("point", "line", "surface"):

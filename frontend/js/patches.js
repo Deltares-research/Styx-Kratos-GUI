@@ -174,7 +174,8 @@ App.LivePatches = (function () {
       createSheetPile: is2d ? 'Create sheet pile…' : 'Create wall panel…',
       createMember: 'Create member…',
       createAnchor: is2d ? 'Create anchor…' : 'Create anchor in space…',
-      interface: 'Create interface…'
+      interface: 'Create interface…',
+      createLineLoad: is2d ? 'Create line load…' : 'Create surface load…'
     };
     Object.keys(labels).forEach(function (action) {
       ((App.RAILS && App.RAILS.structures) || []).forEach(function (tool) {
@@ -1051,26 +1052,123 @@ App.LivePatches = (function () {
 
   /* The boundary conditions come in two groups, each in its own mode: the
      mechanical ones (supports) in Structures, the flow ones (water pressure, seepage
-     face) in Flow conditions. Each mode has a button that opens the window of one new
-     condition of its group, and one that opens the window of all of its group.
-     The rail button of the boundary conditions, in Structures mode. A new
-     object each call: a rail item is one button, and the dimension gate below sets each
-     flyout's items on their own. */
+     face) in Flow conditions. Each mode has a button that opens the window of all of
+     its group.
+     The rail button of the boundary conditions, in Structures mode. Like the Loads
+     button, its menu opens while the pointer rests on it (`hoverFlyout`), and a click
+     opens that menu too: the condition is always picked from it. A new object each
+     call: a rail item is one button, and the dimension gate below sets each flyout's
+     items on their own. */
   function conditionTool() {
     return {
       icon: 'prescribed', action: 'createBoundaryCondition',
-      tip: 'Create boundary condition',
+      tip: 'Boundary conditions', hoverFlyout: true,
       flyout: [
-        { icon: 'prescribed', label: 'Create boundary condition…',
-          action: 'createBoundaryCondition' },
-        { icon: 'conditionlist', label: 'Mechanical boundary conditions…',
-          action: 'mechanicalConditions' },
         { icon: 'prescribed', label: 'Line prescribed displacement',
           action: 'createSupportLine' },
         { icon: 'prescribed', label: 'Point prescribed displacement',
           action: 'createSupportPoint' }
       ]
     };
+  }
+
+  /* The loads, one rail button: a point load, a line load and a normal load, each
+     drawn on a line of the model in the 2D section (js/model-lines.js), and the solid
+     model's surface load. A drawn load's window opens on what was drawn, where its
+     coordinates can still be typed, so there is no "by coordinates" entry. Its menu
+     opens while the pointer rests on the button (`hoverFlyout`, wireHoverFlyouts) --
+     there is no corner to aim for. A new object each call, as `conditionTool`'s. */
+  var LOADS_ACTION = 'loads';
+
+  function loadsTool() {
+    return { icon: 'load', tip: 'Loads', action: LOADS_ACTION, hoverFlyout: true,
+             flyout: [
+               { icon: 'pointload', label: 'Draw point load', action: 'createPointLoad' },
+               { icon: 'load', label: 'Draw line load (2D section)', action: 'createLineLoad',
+                 loadKind: 'line' },
+               { icon: 'normalload', label: 'Draw normal load', action: 'createNormalLoad' },
+               '-',
+               { icon: 'surface', label: 'Surface load (3D)', action: 'createSurfaceLoad' } ] };
+  }
+
+  /* A rail tool marked `hoverFlyout` opens its menu as the pointer enters it, and the
+     menu closes a moment after the pointer has left both the button and the menu. The
+     frozen rail (js/toolbars.js) opens a flyout only from the button's corner or on a
+     long press; this is added after each mount, the buttons matched positionally as
+     gateRail matches them. A click on the button, or the `loads` action, opens the same
+     menu, for a pointer or a keyboard that did not hover first. The Loads and the
+     boundary condition buttons are such tools. */
+  var HOVER_CLOSE_MS = 250;
+  var railFlyout = { menu: null, button: null, timer: null };
+
+  function railFlyoutOpen() { return !!(railFlyout.menu && railFlyout.menu.parentNode); }
+
+  function markRailActive(button) {
+    var rail = document.getElementById('toolrail');
+    if (rail) {
+      rail.querySelectorAll('.rail-btn').forEach(function (b) { b.classList.remove('active'); });
+    }
+    button.classList.add('active');
+  }
+
+  function openRailFlyout(button, tool) {
+    clearTimeout(railFlyout.timer);
+    if (railFlyoutOpen() && railFlyout.button === button) return;
+    if (App.UI.hideTip) App.UI.hideTip();
+    App.UI.closePopups(0);
+    var r = button.getBoundingClientRect();
+    var menu = App.Menu.build(tool.flyout, function (item) {
+      if (item.action) App.runAction(item);
+      markRailActive(button);
+    });
+    menu.addEventListener('mouseenter', function () { clearTimeout(railFlyout.timer); });
+    menu.addEventListener('mouseleave', closeRailFlyoutSoon);
+    App.UI.popup(menu, r.right - 2, r.top + 4);
+    railFlyout.menu = menu;
+    railFlyout.button = button;
+  }
+
+  function closeRailFlyoutSoon() {
+    clearTimeout(railFlyout.timer);
+    railFlyout.timer = setTimeout(function () {
+      if (railFlyoutOpen()) App.UI.closePopups(0);
+      railFlyout.menu = null;
+      railFlyout.button = null;
+    }, HOVER_CLOSE_MS);
+  }
+
+  function wireHoverFlyouts(mode) {
+    var rail = document.getElementById('toolrail');
+    if (!rail) return;
+    var tools = (App.RAILS || {})[mode || (App.state || {}).mode] || [];
+    var buttons = rail.querySelectorAll('.rail-btn');
+    var i = 0;
+    tools.forEach(function (tool) {
+      if (tool === '-') return;
+      var button = buttons[i++];
+      if (!button || !tool.hoverFlyout || !tool.flyout) return;
+      button.addEventListener('mouseenter', function () {
+        if (!button.disabled) openRailFlyout(button, tool);
+      });
+      button.addEventListener('mouseleave', closeRailFlyoutSoon);
+      // A click anywhere on it, its corner too, opens this same menu: captured ahead
+      // of the frozen handler, which would open an untracked copy that stays open.
+      button.addEventListener('click', function (e) {
+        e.stopImmediatePropagation();
+        if (!button.disabled) openRailFlyout(button, tool);
+      }, true);
+      // And the frozen long press, which would open such a copy too.
+      button.addEventListener('mousedown', function (e) { e.stopImmediatePropagation(); }, true);
+    });
+  }
+
+  /* The `loads` action: the menu of the Loads button, opened from a click on it. */
+  function openLoadsFlyout() {
+    var button = document.querySelector('#toolrail .rail-btn[data-action="' + LOADS_ACTION + '"]');
+    var tool = (((App.RAILS || {}).structures) || []).filter(function (t) {
+      return t && t.action === LOADS_ACTION;
+    })[0];
+    if (button && tool) openRailFlyout(button, tool);
   }
 
   /* The Structures rail button of the window of all mechanical conditions. */
@@ -1140,9 +1238,6 @@ App.LivePatches = (function () {
         item.icon = 'conditionlist';
         item.action = 'mechanicalConditions';
         item.sub = false;
-        items.splice(items.indexOf(item), 0, { label: 'Create boundary condition…',
-                                               icon: 'prescribed',
-                                               action: 'createBoundaryCondition' });
       }
     });
   }
@@ -1389,14 +1484,18 @@ App.LivePatches = (function () {
      solid model alone. `createSheetPile` is not here: it makes the wall of whichever
      dimension is open. */
   var THREE_D_ONLY = ['viewFront', 'viewTop', 'viewSide', 'viewIso',
-                      'toggleProjection', 'navRotate', 'createMember'];
+                      'toggleProjection', 'navRotate', 'createMember', 'createSurfaceLoad'];
 
   /* And the mirror of it. An interface is a zero-thickness contact along a line in
      the section: every reference deck that has one is plane strain, and the 3D
      element is a surface with a different node layout and no fixture to pin it. */
   /* The rulers measure two named axes of one plane. In 3D the screen edges are three
      axes mixed by the orbit, so a number on an edge would be a number for nothing. */
-  var TWO_D_ONLY = ['interface', 'createNormalLoad', 'drawLine', 'createLineByCoordinates',
+  /* A point load and a normal load are plane strain; a line load is too, but its tool
+     makes a surface load in the solid model (`createLineLoad`), so it is not gated. */
+  var TWO_D_ONLY = ['interface', 'createNormalLoad',
+                    'createPointLoad',
+                    'drawLine',
                     'drawSoilSurface',
                     'toggleRuler', 'createSupportLine',
                     'createSupportPoint', 'createWaterPressureLine',
@@ -1634,7 +1733,7 @@ App.LivePatches = (function () {
     ['drawLine'],
     ['plate', 'beam', 'embedded', 'createSheetPile', 'createMember', 'createAnchor',
      'interface'],
-    ['createLoad', 'createBoundaryCondition', 'mechanicalConditions'],
+    [LOADS_ACTION, 'createBoundaryCondition', 'mechanicalConditions'],
     ['tunnel']
   ];
 
@@ -1794,13 +1893,19 @@ App.LivePatches = (function () {
       menuItemsFor(action).forEach(function (item) { item.disabled = !is2d; });
     });
 
+    // The Loads tool's menu: drawn and typed point, line and normal loads are plane
+    // strain, a surface load is the solid model's.
     (((App.RAILS || {}).structures || []).filter(function (tool) {
-      return tool && tool.icon === 'load';
-    })[0] || { flyout: [] }).flyout.forEach(function (item) {
-      // A normal load is plane strain like an interface, and carries no loadKind to
-      // sort it by -- see TWO_D_ONLY, which gates its menu twin the same way.
-      if (item.action === 'createNormalLoad') { item.disabled = !is2d; return; }
-      item.disabled = is2d ? item.loadKind === 'surface' : item.loadKind !== 'surface';
+      return tool && tool.action === LOADS_ACTION;
+    })).forEach(function (tool) {
+      (tool.flyout || []).forEach(function (item) {
+        if (!item || typeof item !== 'object') return;
+        if (TWO_D_ONLY.indexOf(item.action) >= 0 || item.loadKind === 'line') {
+          item.disabled = !is2d;
+        } else {
+          item.disabled = THREE_D_ONLY.indexOf(item.action) >= 0 ? !!is2d : false;
+        }
+      });
     });
     // A support drawn along a line or at a point is plane strain; the windows are not.
     ['structures', 'mesh'].forEach(function (mode) {
@@ -3861,10 +3966,6 @@ App.LivePatches = (function () {
         if (App.Lines) App.Lines.start();
         return;
       }
-      if (item && item.action === 'createLineByCoordinates') {
-        if (App.Lines) App.Lines.typed();
-        return;
-      }
       if (item && item.action === 'clearMesh') {
         clearMesh();
         return;
@@ -3887,12 +3988,38 @@ App.LivePatches = (function () {
         if (App.SoilVolumeDialog) App.SoilVolumeDialog.open();
         return;
       }
+      if (item && item.action === LOADS_ACTION) {
+        openLoadsFlyout();
+        return;
+      }
       if (item && item.action === 'createLoad') {
         if (App.Loads) App.Loads.start(item.loadKind || (in2D() ? 'line' : 'surface'));
         return;
       }
+      // The load tools draw on a line of the model in the 2D section; the window then
+      // opens on what was drawn. In the solid model the line load's tool is the surface
+      // load's, whose window opens straight away.
+      var loadTools = {
+        createPointLoad: function (L) { if (L.draw) L.draw('point'); else L.start('point'); },
+        createLineLoad: function (L) {
+          if (!in2D()) L.start('surface');
+          else if (L.draw) L.draw('line');
+          else L.start('line');
+        },
+        createSurfaceLoad: function (L) { L.start('surface'); }
+      };
+      if (item && loadTools[item.action]) {
+        if (App.Loads) loadTools[item.action](App.Loads);
+        return;
+      }
+      // The structure tools draw in the 2D section; the window then opens on what was
+      // drawn. A wall panel and a member have no plane to draw on, so their windows open
+      // straight away.
       if (item && item.action === 'createSheetPile') {
-        if (App.Beams) App.Beams.start(item.beamKind);
+        var pile = item.beamKind ? item.beamKind === 'beam'
+          : !!(App.PROJECT && App.PROJECT.dimension === 2);
+        if (App.Beams && pile && App.Beams.draw) App.Beams.draw();
+        else if (App.Beams) App.Beams.start(item.beamKind);
         return;
       }
       if (item && item.action === 'createMember') {
@@ -3900,15 +4027,18 @@ App.LivePatches = (function () {
         return;
       }
       if (item && item.action === 'createAnchor') {
-        if (App.Anchors) App.Anchors.start();
+        if (App.Anchors && App.Anchors.draw) App.Anchors.draw();
+        else if (App.Anchors) App.Anchors.start();
         return;
       }
       if (item && item.action === 'interface') {
-        if (App.Interfaces) App.Interfaces.start();
+        if (App.Interfaces && App.Interfaces.draw) App.Interfaces.draw();
+        else if (App.Interfaces) App.Interfaces.start();
         return;
       }
       if (item && item.action === 'createNormalLoad') {
-        if (App.NormalLoads) App.NormalLoads.start();
+        if (App.NormalLoads && App.NormalLoads.draw) App.NormalLoads.draw();
+        else if (App.NormalLoads) App.NormalLoads.start();
         return;
       }
       // The window of all conditions, of the mechanical ones, or of the flow ones.
@@ -4086,6 +4216,7 @@ App.LivePatches = (function () {
       App.Toolbars.mountRail = function (mode) {
         frozenMountRail(mode);
         gateRail(mode);
+        wireHoverFlyouts(mode);
       };
     }
 
@@ -4131,6 +4262,14 @@ App.LivePatches = (function () {
     App.ICONS.watercondition = '<path d="M8 3.5h8L12 9.5z"/><path d="M3 9.5h18"/>'
                              + '<path d="M3 14.5c3-3 6 3 9 0s6-3 9 0"/>'
                              + '<path d="M3 19.5c3-3 6 3 9 0s6-3 9 0"/>';
+    /* The three loads, in the family of data.js's 'load' (three arrows down onto a
+       line, now the line load's): one arrow onto a line for a point load, and three
+       arrows square onto a sloping line for a normal load. */
+    App.ICONS.pointload = '<path d="M12 3v12M12 15l-3-4M12 15l3-4"/><path d="M3 18h18"/>';
+    App.ICONS.normalload = '<path d="M3 20L21 8"/>'
+                         + '<path d="M3.1 11.5L7 17.3l.1-3M7 17.3l-2.8-1.1"/>'
+                         + '<path d="M8.1 8.2L12 14l.1-3M12 14l-2.8-1.1"/>'
+                         + '<path d="M13.1 4.9L17 10.7l.1-3M17 10.7l-2.8-1.1"/>';
     // The window of all conditions of a group: a table of rows.
     App.ICONS.conditionlist = '<path d="M3 4h18v16H3z"/>'
                             + '<path d="M3 9h18M3 14.5h18M8.5 4v16"/>';
@@ -4346,45 +4485,27 @@ App.LivePatches = (function () {
       App.RAILS.structures.forEach(function(tool) {
         if (!tool || !tool.icon) return;
         if (tool.icon === 'point') tool.action = 'drawPoint';
-        // A line that splits the soil: drawn, or typed in its window.
+        // A line that splits the soil, drawn; its window opens on what was drawn.
         if (tool.icon === 'line') {
           tool.action = 'drawLine';
-          tool.flyout = [
-            { icon: 'line', label: 'Draw line', action: 'drawLine' },
-            { icon: 'line', label: 'Line by coordinates…', action: 'createLineByCoordinates' }
-          ];
+          delete tool.flyout;
         }
         if (tool.icon === 'polygon') tool.action = 'drawPolygon';
-        // The frozen rail drew an interface button but had nothing to hang on it.
-        if (tool.icon === 'interface') tool.action = 'interface';
-        // And a prescribed displacement tool, which is a boundary condition: the button
-        // opens the window of one new condition, the flyout the window of them all, or
-        // draws one along a line or at a point.
-        if (tool.icon === 'prescribed') Object.assign(tool, conditionTool());
-        if (tool.icon === 'load') {
-          tool.action = 'createLoad';
-          (tool.flyout || []).forEach(function (item) {
-            // The normal load below is not one of the three vector kinds: it is
-            // owned by App.NormalLoads and carries its own action, so the label
-            // test that sorts the frozen three must not claim it.
-            if (item.action === 'createNormalLoad') return;
-            item.action = 'createLoad';
-            item.loadKind = /point/i.test(item.label) ? 'point'
-              : (/line/i.test(item.label) ? 'line' : 'surface');
-          });
-          // A pressure normal to a polyline rather than a vector on a flat run, so
-          // App.Loads cannot make it -- but a user looking for a load looks here,
-          // not in a tool of its own, so it joins the flyout the other three are in.
-          if (!(tool.flyout || []).some(function (item) {
-            return item && item.action === 'createNormalLoad';
-          })) {
-            tool.flyout = (tool.flyout || []).concat([
-              { icon: 'load', label: 'Normal load', action: 'createNormalLoad' }
-            ]);
-          }
+        // The frozen rail drew an interface button but had nothing to hang on it. It
+        // draws one along a line of the model.
+        if (tool.icon === 'interface') {
+          tool.action = 'interface';
+          delete tool.flyout;
         }
+        // And a prescribed displacement tool, which is a boundary condition: its menu
+        // opens on hover, as the Loads tool's, and offers one drawn along a line or at
+        // a point. The window of them all is the rail button beside it.
+        if (tool.icon === 'prescribed') Object.assign(tool, conditionTool());
+        // The frozen load button is the Loads tool: every load in a menu that opens on
+        // hover.
+        if (tool.icon === 'load') Object.assign(tool, loadsTool());
       });
-      
+
       // A sheet-pile tool of its own: the frozen rail has no structural-member
       // action, only the aggregate wall the mockup drew from constants.
       if (!App.RAILS.structures.some(function (tool) {
@@ -4397,7 +4518,7 @@ App.LivePatches = (function () {
         // still be asked for.
         App.RAILS.structures.push({ icon: 'wall', tip: 'Create sheet pile…',
                                     action: 'createSheetPile', flyout: [
-          { icon: 'wall', label: 'Sheet pile (2D section)',
+          { icon: 'wall', label: 'Draw sheet pile (2D section)',
             action: 'createSheetPile', beamKind: 'beam' },
           { icon: 'wall', label: 'Wall panel (3D)',
             action: 'createSheetPile', beamKind: 'panel' },
@@ -4435,12 +4556,32 @@ App.LivePatches = (function () {
     }
 
     if (structuresMenu) {
+      // The frozen "Create load" is the line load's, beside a point load and a normal
+      // load of their own, as on the rail.
       structuresMenu.items.forEach(function (item) {
         if (item && item.label === 'Create load') {
-          item.action = 'createLoad';
+          item.label = 'Create line load';
+          item.action = 'createLineLoad';
           item.sub = false;
         }
       });
+      var lineLoadAt = structuresMenu.items.map(function (item) {
+        return item && item.action;
+      }).indexOf('createLineLoad');
+      if (lineLoadAt >= 0 && !structuresMenu.items.some(function (item) {
+        return item && item.action === 'createPointLoad';
+      })) {
+        structuresMenu.items.splice(lineLoadAt, 0, { label: 'Create point load',
+                                                    action: 'createPointLoad', sub: false });
+        lineLoadAt += 1;
+      }
+      if (lineLoadAt >= 0 && !structuresMenu.items.some(function (item) {
+        return item && item.action === 'createNormalLoad';
+      })) {
+        structuresMenu.items.splice(lineLoadAt + 1, 0, { label: 'Create normal load',
+                                                        action: 'createNormalLoad',
+                                                        sub: false });
+      }
       if (!structuresMenu.items.some(function (item) {
         return item && item.action === 'createSheetPile';
       })) {

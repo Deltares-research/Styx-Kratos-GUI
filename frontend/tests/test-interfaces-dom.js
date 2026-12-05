@@ -264,24 +264,87 @@
     }));
   });
 
-  test('picking a free interface reopens the form with the picked section coordinates', function () {
+  test('Pick on model draws it again along a line of the model, keeping its name', function () {
     var ctx = rig(2), picked;
     return ctx.done(Promise.resolve().then(function () {
+      App.PROJECT.lines = [{ id: 'line_1', name: 'Floor', points: [[20, -2], [22, -9]] }];
       App.DrawInput = { start: function (mode, options) { picked = { mode: mode, options: options }; } };
       var first = opened(ctx, function () { App.Interfaces.start(); });
       first.set('Along', '');
+      first.control('Name').value = 'Slip';
       first.spec.buttons[0].onClick();
-      T.eq(picked.mode, 'load');
-      T.eq(picked.options.count, 2);
+      T.eq(picked.mode, 'line');
+      T.eq(typeof picked.options.snapPoint, 'function', 'every click lands on a line');
       var second = opened(ctx, function () {
         picked.options.onComplete([[20, -2, 0], [22, -9, 0]]);
       });
+      T.eq(second.control('Name').value, 'Slip');
       T.eq(second.control('x1').value, '20');
       T.eq(second.control('y2').value, '-9');
+      // Drawn downward: the positive interface is the face left of that, the right one.
+      T.eq(second.control('Side').value, 'right');
+      T.ok(/positive interface, on the right face/.test(second.message()), second.message());
       return second.save().then(function () {
         T.eq(ctx.sent[0].body.interfaces[1].points, [[20, -2], [22, -9]]);
+        T.eq(ctx.sent[0].body.interfaces[1].side, 'right');
         T.ok(second.closed());
       });
+    }));
+  });
+
+  test('draw: the tool snaps each click onto a line and opens on what was drawn', function () {
+    var ctx = rig(2), picked;
+    return ctx.done(Promise.resolve().then(function () {
+      App.PROJECT.interfaces = [];
+      App.INTERFACES = [];
+      App.DrawInput = { start: function (mode, options) { picked = { mode: mode, options: options }; } };
+      App.Interfaces.draw();
+      T.eq(picked.mode, 'line');
+      // A click 3 m off the pile lands on it.
+      T.eq(picked.options.snapPoint([15, -5], null), [12, -5]);
+      T.ok(/positive/.test(picked.options.noun), picked.options.noun);
+      // Drawn up the pile: the negative-going way round, so the left face.
+      var w = opened(ctx, function () {
+        picked.options.onComplete([[12, -14, 0], [12, 0, 0]]);
+      });
+      T.eq(w.control('Along').value, 'beam_1');
+      T.eq(w.control('Side').value, 'left');
+      T.ok(/Drawn upward/.test(w.message()), w.message());
+      T.eq(ctx.sent.length, 0, 'nothing is saved before Save');
+    }));
+  });
+
+  test('draw: a drawing off the lines of the model is refused in the log', function () {
+    var ctx = rig(2), picked, errors = [];
+    return ctx.done(Promise.resolve().then(function () {
+      App.Command.err = function (text) { errors.push(text); };
+      App.DrawInput = { start: function (mode, options) { picked = options; } };
+      App.Interfaces.draw();
+      var w = opened(ctx, function () { picked.onComplete([[12, -2, 0], [30, -2, 0]]); });
+      T.eq(w.spec, null, 'no window');
+      T.ok(/along a line the model has/.test(errors[0] || ''), errors.join(' | '));
+    }));
+  });
+
+  test('draw: in the solid model the tool says why not', function () {
+    var ctx = rig(3), started = false;
+    return ctx.done(Promise.resolve().then(function () {
+      App.DrawInput = { start: function () { started = true; } };
+      App.Interfaces.draw();
+      T.eq(started, false);
+      T.ok(/plane-strain/.test(ctx.notes.join(' ')), ctx.notes.join(' | '));
+    }));
+  });
+
+  test('draw: with nothing to draw along, the tool says what to make first', function () {
+    var ctx = rig(2), started = false, errors = [];
+    return ctx.done(Promise.resolve().then(function () {
+      App.PROJECT.beams = [];
+      App.Command.err = function (text) { errors.push(text); };
+      App.DrawInput = { start: function () { started = true; } };
+      App.Interfaces.draw();
+      T.eq(started, false);
+      T.ok(/draw a sheet pile or a line first/.test(errors[0] || ''), errors.join(' | '));
     }));
   });
 

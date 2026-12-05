@@ -21,6 +21,12 @@
 
    Plane strain only, like a free interface -- see NORMAL_LOAD_CONDITIONS in
    core/kratos/writer.py.
+
+   The Create normal load tool draws one (`draw`) along lines the model already has
+   (js/model-lines.js): each click is moved onto the nearest line, and with snapping
+   on along it to a corner or a round coordinate; a drawing that cuts across the soil
+   between two clicks is refused. The window opens on the drawn points, which can still
+   be typed there; `start` opens it with nothing drawn (the tool outside the section).
    ══════════════════════════════════════════════════════════════════ */
 
 var App = window.App || {};
@@ -171,18 +177,73 @@ App.NormalLoads = (function () {
     });
   }
 
-  /* Click the points, then right-click or Enter, as a line is drawn; "x y" in the
-     command box places one too (App.DrawInput). The window opens on what was drawn,
-     and `source`, when given, keeps its name and its pressure. */
-  function pick(source) {
-    if (!App.DrawInput || !App.DrawInput.start) return;
+  /* The lines a normal load is drawn on (App.ModelLines.edges): the soil's -- its
+     ground, a pit's floor and faces, a layer boundary -- and the drawn lines. */
+  function drawEdges(project, sections) {
+    return App.ModelLines ? App.ModelLines.edges(project, {}, sections) : [];
+  }
+
+  /* The normal load through the drawn `points` (each already on a line of `edges`),
+     which must run along `edges` all the way. `base`, when given, is the load the
+     window was editing: its name and its pressure are kept. Throws with what to do
+     when the drawing leaves the lines. */
+  function fromDrawing(project, points, edges, base) {
+    var drawn = App.ModelLines.drawn(points);
+    if (drawn.length < 2) {
+      throw new Error('A normal load needs two points or more along a line of the model; '
+                      + 'the clicks were on one point.');
+    }
+    if ((edges || []).length && !App.ModelLines.follows(edges, drawn)) {
+      throw new Error('A normal load runs along lines of the model -- the ground, the '
+                      + 'faces of a pit, a layer boundary, a line -- and part of this one '
+                      + 'cuts across the soil. Click each bend of the line it follows.');
+    }
+    var record = base ? copy(base) : draft(project);
+    record.points = drawn;
+    return record;
+  }
+
+  /* The Create normal load tool: click points along a line of the model, each moved
+     onto it, then right-click or Enter; "x y" in the command box places one too
+     (App.DrawInput). The window opens on what was drawn, and `source`, when given,
+     keeps its name and its pressure. True when the drawing started. */
+  function draw(source) {
+    var project = App.PROJECT;
+    if (!project) return false;
+    if (!available(project)) {
+      if (App.Command) App.Command.note(unavailableMessage(project));
+      return false;
+    }
+    if (!App.DrawInput || !App.DrawInput.start || !App.ModelLines) return false;
+    var edges = drawEdges(project);
+    if (!edges.length) {
+      if (App.Command && App.Command.err) {
+        App.Command.err('There is no line to draw a normal load on: the model has no soil '
+                        + 'built and no line. Give its points in its window instead.');
+      }
+      return false;
+    }
     App.DrawInput.start('line', {
+      snapPoint: App.ModelLines.snapper(edges),
+      noun: 'normal load along a line of the model (it presses on the soil to the right '
+        + 'of the drawing direction)',
       onComplete: function (points) {
-        var record = source ? copy(source) : draft(App.PROJECT);
-        record.points = points.map(function (point) { return [point[0], point[1]]; });
-        open(record);
+        var record;
+        try {
+          record = fromDrawing(App.PROJECT, points, edges, source);
+        } catch (error) {
+          if (App.Command && App.Command.err) App.Command.err(error.message);
+          return null;
+        }
+        return open(record);
       }
     });
+    return true;
+  }
+
+  /* The window's Pick on model…: draw it again, keeping its name and its pressure. */
+  function pick(source) {
+    return draw(source);
   }
 
   /* The same form a line load gets (frontend/js/loads.js): where it is, how big it is,
@@ -214,9 +275,8 @@ App.NormalLoads = (function () {
           return null;
         }
       }
-      // A uniform load is asked for its pressure every time: a load whose magnitude was
-      // never given is one nobody has finished describing, and Number('') would quietly
-      // read a blank box as a load of zero. A hydrostatic one does not read it.
+      // A uniform load needs its pressure: Number('') would quietly read a box cleared
+      // by hand as a load of zero. A hydrostatic one does not read it.
       var pressure = controls.pressure.value.trim();
       if (record.fluid_pressure_type === 'Uniform') {
         if (pressure === '') {
@@ -243,7 +303,10 @@ App.NormalLoads = (function () {
       title: (known ? 'Edit' : 'Create') + ' normal load',
       width: 590, height: 580,
       buttons: [
-        { label: 'Pick on model…', onClick: function () { pick(record); } },
+        // Open until the drawing starts: with no line to draw on, the window stays.
+        { label: 'Pick on model…', keepOpen: true, onClick: function () {
+          if (pick(record)) shell.close();
+        } },
         { label: 'Save', primary: true, keepOpen: true, onClick: submit },
         { label: 'Cancel' }
       ],
@@ -276,9 +339,8 @@ App.NormalLoads = (function () {
             + 'the pressure from the reference level instead, growing with depth.');
 
 
-        // Blank on a new load rather than pre-filled with nought, so the magnitude is
-        // something the user states rather than something they can walk past.
-        controls.pressure = input(known ? record.pressure : (record.pressure || ''));
+        // Nought on a new load (`draft`), as a new point or line load's force is.
+        controls.pressure = input(record.pressure);
         row('Pressure', controls.pressure,
             'Uniform: required. Magnitude [' + App.Units.label('stress')
             + '], normal to the line, compression positive.');
@@ -358,7 +420,7 @@ App.NormalLoads = (function () {
     draft: draft, length: length,
     validate: validate,
     save: save, remove: remove, start: start, edit: edit,
-    pick: pick, open: open,
+    draw: draw, pick: pick, open: open, drawEdges: drawEdges, fromDrawing: fromDrawing,
     isNormalLoadKey: isNormalLoadKey
   };
 })();

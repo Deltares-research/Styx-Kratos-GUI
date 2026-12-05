@@ -69,6 +69,12 @@ SUITES = {
         [JS / "surface-water.js"],
         TESTS / "test-surface-water.js",
     ),
+    # The lines of the model a load or a boundary condition is drawn on, and the two
+    # snaps onto them. Sending the drawing to the tool is draw-input.js's.
+    "model-lines": (
+        [JS / "surface-water.js", JS / "model-lines.js"],
+        TESTS / "test-model-lines.js",
+    ),
     # `water <level>` / `water off`: what was asked and what to send. The request and
     # the redraw are patches.js's.
     "water": (

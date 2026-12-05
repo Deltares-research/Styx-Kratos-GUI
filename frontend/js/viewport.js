@@ -574,8 +574,11 @@ App.Viewport = (function () {
     }
     if (project.dimension === 2) {
       var offset = sectionOffset(project);
-      samples(load.x0, load.x1, 5).forEach(function (x) {
-        spec.anchors.push([x, load.y, offset]);
+      // Along the line, from its left end to its right: level unless `y1` says.
+      var endY = load.y1 === null || load.y1 === undefined ? load.y : load.y1;
+      var ys = samples(load.y, endY, 5);
+      samples(load.x0, load.x1, 5).forEach(function (x, i) {
+        spec.anchors.push([x, ys[i], offset]);
       });
       spec.tails.push(tailsOf(spec, [spec.anchors[0], spec.anchors[4]]));
       return spec;
@@ -2378,14 +2381,25 @@ App.Viewport = (function () {
 
     scene = new THREE.Scene();
 
-    var hemi = new THREE.HemisphereLight(0xffffff, 0x94a1b2, 0.95);
-    hemi.position.set(0, 0, 1);
+    /* Scaled so that a face looking straight up +z -- every face of a 2D section, the
+       top of a 3D model -- receives exactly 1 and so shows its material's own colour,
+       the one the Model explorer's swatch shows. r149's Lambert multiplies the colour by
+       the sum of the light terms (picture-draw.js `shade`), and the 0.95/0.72/0.24 these
+       used to be summed to ~1.59 there: every soil was drawn half again too light,
+       clamped toward white. Side faces of a 3D model still fall off below 1, which is
+       the shading that shows its shape. */
+    var hemiDir = new THREE.Vector3(0, 0, 1);
+    var keyDir = new THREE.Vector3(-40, -60, 90);
+    var fillDir = new THREE.Vector3(70, 40, 30);
+    var faceOn = 0.95 + 0.72 * keyDir.clone().normalize().z + 0.24 * fillDir.clone().normalize().z;
+    var hemi = new THREE.HemisphereLight(0xffffff, 0x94a1b2, 0.95 / faceOn);
+    hemi.position.copy(hemiDir);
     scene.add(hemi);
-    var dir = new THREE.DirectionalLight(0xffffff, 0.72);
-    dir.position.set(-40, -60, 90);
+    var dir = new THREE.DirectionalLight(0xffffff, 0.72 / faceOn);
+    dir.position.copy(keyDir);
     scene.add(dir);
-    var dir2 = new THREE.DirectionalLight(0xffffff, 0.24);
-    dir2.position.set(70, 40, 30);
+    var dir2 = new THREE.DirectionalLight(0xffffff, 0.24 / faceOn);
+    dir2.position.copy(fillDir);
     scene.add(dir2);
 
     rebuildModeGroups();
