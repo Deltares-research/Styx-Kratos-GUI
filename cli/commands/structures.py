@@ -455,6 +455,7 @@ def add_structure(args: argparse.Namespace) -> Answer:
             f"with a new {drafts.section_kind(record)} section ({id_and_name(section)}); "
             f"change it with `kratos-cli section {args.project} set "
             f"{section.id} NAME=VALUE ...`")
+    answer.warnings += _soil_warnings(project, record.id)
     return answer
 
 
@@ -462,8 +463,18 @@ def update_structure(args: argparse.Namespace) -> Answer:
     project = read(args)
     record = _own(project, args.id, args.kinds)
     fields = _fields(project, record, args)
-    return edited(args, session.update_structure(project, args.id, **fields),
-                  f"changed {NOUNS[record.kind]} {args.id}")
+    project = session.update_structure(project, args.id, **fields)
+    answer = edited(args, project, f"changed {NOUNS[record.kind]} {args.id}")
+    answer.warnings += _soil_warnings(project, args.id)
+    return answer
+
+
+def _soil_warnings(project: Project, id: str) -> list[str]:
+    """The warning for anchor `id` when a free end of it has no soil yet
+    (`drafts.anchor_soil_warning`); none for any other structure."""
+    anchor = next((a for a in project.anchors if a.id == id), None)
+    warning = drafts.anchor_soil_warning(project, anchor) if anchor else None
+    return [warning] if warning else []
 
 
 def remove_structure(args: argparse.Namespace) -> Answer:

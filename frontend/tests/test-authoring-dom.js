@@ -529,9 +529,19 @@
     return withEnvironment(anchoredProject(2), function (ctx) {
       App.Anchors.start();
       var dialog = latest(ctx);
+      var note = dialog.form.querySelector('.mesh-settings-note');
+      T.eq(note.textContent, '', 'no warning for an anchor in the soil');
       field(dialog, 'Head x').value = '20';
       field(dialog, 'Head y').value = '1';
       field(dialog, 'Tail y').value = '2';
+      field(dialog, 'Tail y').dispatchEvent(new Event('input', { bubbles: true }));
+      var warning = 'The free head and tail of anchor anchor_1 are above the soil. '
+        + 'Before you calculate, add soil there, move them down, or make those ends fixed.';
+      T.eq(note.textContent, warning, 'the window warns as the ends are typed');
+      change(field(dialog, 'Tail end'), 'fixed');
+      T.ok(note.textContent.indexOf('The free head of anchor') === 0,
+           'and drops a tail that is made fixed');
+      change(field(dialog, 'Tail end'), 'free');
       button(dialog, 'Save');
       return drain().then(function () {
         T.ok(dialog.closed);
@@ -540,6 +550,8 @@
         T.eq(saved.tail[1], 2);
         T.eq(saved.head_end, 'free');
         T.eq(saved.tail_end, 'free');
+        T.ok(ctx.logs.some(function (log) { return log[0] === 'note' && log[1] === warning; }),
+             'and says so again in the command box once it is saved');
       });
     });
   });

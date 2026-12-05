@@ -3054,6 +3054,11 @@ class Project(Base):
         return any(point_on_polyline(anchor.head, beam.points, ATTACHMENT_TOLERANCE)
                    for beam in self.sheet_piles if beam.active)
 
+    def has_soil(self) -> bool:
+        """Whether there is any soil yet: a layer, or a drawn or imported part with a
+        material. A project with neither is the empty site a new project opens on."""
+        return bool(self.layers) or any(part.mat is not None for part in self.custom_parts)
+
     def anchor_soil_ends(self, anchor: Anchor | SpaceAnchor
                          ) -> list[tuple[str, tuple[float, ...]]]:
         """The ends of `anchor` that are nodes of the soil mesh, as ("head" | "tail",

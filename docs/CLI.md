@@ -400,7 +400,8 @@ kratos-cli mesh pit.json --body-size sheet 0.5
   the tail on whole metres. The tail is free, a node of the soil mesh, unless
   `--tail-end fixed` makes it a pinned support. A strut is an anchor with a fixed tail end.
   A free tail may also be drawn where there is no soil yet; the export refuses it while
-  there is still no soil there.
+  there is still no soil there. `anchor add`, `anchor set` and `check` warn about a free
+  end that has no soil yet: in a project with no soil, or above the top of the model.
 - **Removing.** A structure a stage names, or a pile an anchor or an interface depends
   on, is not removed; the refusal names what still uses it. A section in use is not
   removed either.

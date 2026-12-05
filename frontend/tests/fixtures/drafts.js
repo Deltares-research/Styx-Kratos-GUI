@@ -1913,6 +1913,22 @@ window.DRAFTS_FIXTURE =
           "interface_permeability": "Impermeable"
         }
       ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": "m2",
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": "m4",
+          "top": -8.0,
+          "bottom": -25.0
+        }
+      ],
       "loads": [
         {
           "id": "load",
@@ -2221,6 +2237,22 @@ window.DRAFTS_FIXTURE =
           "color": "#8d8d99",
           "r_inter": 1.0,
           "interface_permeability": "Impermeable"
+        }
+      ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": "m2",
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": "m4",
+          "top": -8.0,
+          "bottom": -25.0
         }
       ],
       "loads": [
@@ -2533,6 +2565,22 @@ window.DRAFTS_FIXTURE =
           "interface_permeability": "Impermeable"
         }
       ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": "m2",
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": "m4",
+          "top": -8.0,
+          "bottom": -25.0
+        }
+      ],
       "loads": [
         {
           "id": "load",
@@ -2743,6 +2791,22 @@ window.DRAFTS_FIXTURE =
           "color": "#8d8d99",
           "r_inter": 1.0,
           "interface_permeability": "Impermeable"
+        }
+      ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": "m2",
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": "m4",
+          "top": -8.0,
+          "bottom": -25.0
         }
       ],
       "loads": [
@@ -2980,6 +3044,22 @@ window.DRAFTS_FIXTURE =
           "color": "#8d8d99",
           "r_inter": 1.0,
           "interface_permeability": "Impermeable"
+        }
+      ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": "m2",
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": "m4",
+          "top": -8.0,
+          "bottom": -25.0
         }
       ],
       "loads": [
@@ -3326,6 +3406,22 @@ window.DRAFTS_FIXTURE =
           "interface_permeability": "Impermeable"
         }
       ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": "m2",
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": "m4",
+          "top": -8.0,
+          "bottom": -25.0
+        }
+      ],
       "loads": [
         {
           "id": "load",
@@ -3566,6 +3662,29 @@ window.DRAFTS_FIXTURE =
           "color": "#b08a6a",
           "r_inter": 0.7,
           "interface_permeability": "Neutral"
+        }
+      ],
+      "layers": [
+        {
+          "id": "L_top",
+          "name": "Soil_Top",
+          "mat": "m_upper",
+          "top": 0.0,
+          "bottom": -7.0
+        },
+        {
+          "id": "L_mid",
+          "name": "Soil_Middle",
+          "mat": "m_upper",
+          "top": -7.0,
+          "bottom": -10.0
+        },
+        {
+          "id": "L_bot",
+          "name": "Soil_Bottom",
+          "mat": "m_lower",
+          "top": -10.0,
+          "bottom": -40.0
         }
       ],
       "lines": [
@@ -4052,6 +4171,22 @@ window.DRAFTS_FIXTURE =
           "interface_permeability": "Impermeable"
         }
       ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": "m2",
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": "m4",
+          "top": -8.0,
+          "bottom": -25.0
+        }
+      ],
       "loads": [
         {
           "id": "load",
@@ -4178,6 +4313,214 @@ window.DRAFTS_FIXTURE =
           "y_coordinates": null,
           "z_coordinates": null,
           "pressure_tension_cut_off": 0.0,
+          "active": true
+        }
+      ],
+      "custom_parts": []
+    },
+    "blank": {
+      "name": "Untitled project",
+      "dimension": 2,
+      "unit_system": "SI",
+      "section_offset": 0.0,
+      "domain": {
+        "x0": 0.0,
+        "x1": 20.0,
+        "z0": -10.0,
+        "z1": 10.0,
+        "y_top": 0.0,
+        "y_bottom": -15.0
+      },
+      "materials": [],
+      "layers": [],
+      "loads": [],
+      "beam_sections": [],
+      "panel_sections": [],
+      "beams": [],
+      "anchor_sections": [],
+      "anchors": [],
+      "interface_sections": [],
+      "interfaces": [],
+      "normal_loads": [],
+      "water": null,
+      "boundary_conditions": [
+        {
+          "id": "fixed_bottom",
+          "name": "Fixed bottom",
+          "kind": "displacement",
+          "on": "face",
+          "face": "bottom",
+          "part": null,
+          "points": null,
+          "fixed": [
+            true,
+            true,
+            true
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_left",
+          "name": "Roller left",
+          "kind": "displacement",
+          "on": "face",
+          "face": "left",
+          "part": null,
+          "points": null,
+          "fixed": [
+            true,
+            false,
+            false
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_right",
+          "name": "Roller right",
+          "kind": "displacement",
+          "on": "face",
+          "face": "right",
+          "part": null,
+          "points": null,
+          "fixed": [
+            true,
+            false,
+            false
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_front",
+          "name": "Roller front",
+          "kind": "displacement",
+          "on": "face",
+          "face": "front",
+          "part": null,
+          "points": null,
+          "fixed": [
+            false,
+            false,
+            true
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_back",
+          "name": "Roller back",
+          "kind": "displacement",
+          "on": "face",
+          "face": "back",
+          "part": null,
+          "points": null,
+          "fixed": [
+            false,
+            false,
+            true
+          ],
+          "active": true
+        }
+      ],
+      "custom_parts": []
+    },
+    "solid_blank": {
+      "name": "Untitled project",
+      "dimension": 3,
+      "unit_system": "SI",
+      "section_offset": null,
+      "domain": {
+        "x0": 0.0,
+        "x1": 20.0,
+        "z0": -10.0,
+        "z1": 10.0,
+        "y_top": 0.0,
+        "y_bottom": -15.0
+      },
+      "materials": [],
+      "layers": [],
+      "loads": [],
+      "beam_sections": [],
+      "panel_sections": [],
+      "beams": [],
+      "anchor_sections": [],
+      "anchors": [],
+      "interface_sections": [],
+      "interfaces": [],
+      "normal_loads": [],
+      "water": null,
+      "boundary_conditions": [
+        {
+          "id": "fixed_bottom",
+          "name": "Fixed bottom",
+          "kind": "displacement",
+          "on": "face",
+          "face": "bottom",
+          "part": null,
+          "points": null,
+          "fixed": [
+            true,
+            true,
+            true
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_left",
+          "name": "Roller left",
+          "kind": "displacement",
+          "on": "face",
+          "face": "left",
+          "part": null,
+          "points": null,
+          "fixed": [
+            true,
+            false,
+            false
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_right",
+          "name": "Roller right",
+          "kind": "displacement",
+          "on": "face",
+          "face": "right",
+          "part": null,
+          "points": null,
+          "fixed": [
+            true,
+            false,
+            false
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_front",
+          "name": "Roller front",
+          "kind": "displacement",
+          "on": "face",
+          "face": "front",
+          "part": null,
+          "points": null,
+          "fixed": [
+            false,
+            false,
+            true
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_back",
+          "name": "Roller back",
+          "kind": "displacement",
+          "on": "face",
+          "face": "back",
+          "part": null,
+          "points": null,
+          "fixed": [
+            false,
+            false,
+            true
+          ],
           "active": true
         }
       ],
@@ -4344,6 +4687,22 @@ window.DRAFTS_FIXTURE =
           "color": "#8d8d99",
           "r_inter": 1.0,
           "interface_permeability": "Impermeable"
+        }
+      ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": "m2",
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": "m4",
+          "top": -8.0,
+          "bottom": -25.0
         }
       ],
       "loads": [
@@ -4672,6 +5031,22 @@ window.DRAFTS_FIXTURE =
           "color": "#8d8d99",
           "r_inter": 1.0,
           "interface_permeability": "Impermeable"
+        }
+      ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": "m2",
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": "m4",
+          "top": -8.0,
+          "bottom": -25.0
         }
       ],
       "loads": [
@@ -5530,6 +5905,296 @@ window.DRAFTS_FIXTURE =
         "tail_end": "free",
         "active": true
       }
+    },
+    {
+      "title": "no warning for an anchor in the soil",
+      "call": "Anchors.soilWarning",
+      "project": "section",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            10.0,
+            -2.0
+          ],
+          "tail": [
+            20.0,
+            -8.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "free",
+          "active": true
+        }
+      ],
+      "result": null
+    },
+    {
+      "title": "a free head above the soil is warned about",
+      "call": "Anchors.soilWarning",
+      "project": "section",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            20.0,
+            3.0
+          ],
+          "tail": [
+            25.0,
+            -8.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "free",
+          "active": true
+        }
+      ],
+      "result": "The free head of anchor anchor_1 is above the soil. Before you calculate, add soil there, move the head down, or make the head end fixed."
+    },
+    {
+      "title": "a free head and tail above the soil are warned about",
+      "call": "Anchors.soilWarning",
+      "project": "section",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            20.0,
+            3.0
+          ],
+          "tail": [
+            25.0,
+            2.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "free",
+          "active": true
+        }
+      ],
+      "result": "The free head and tail of anchor anchor_1 are above the soil. Before you calculate, add soil there, move them down, or make those ends fixed."
+    },
+    {
+      "title": "no warning for ends that are fixed",
+      "call": "Anchors.soilWarning",
+      "project": "section",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            20.0,
+            3.0
+          ],
+          "tail": [
+            25.0,
+            2.0
+          ],
+          "prestress": 0.0,
+          "head_end": "fixed",
+          "tail_end": "fixed",
+          "active": true
+        }
+      ],
+      "result": null
+    },
+    {
+      "title": "no warning for a head on a pile above the ground",
+      "call": "Anchors.soilWarning",
+      "project": "section_tall_pile",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            12.0,
+            4.0
+          ],
+          "tail": [
+            16.0,
+            4.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "fixed",
+          "active": true
+        }
+      ],
+      "result": null
+    },
+    {
+      "title": "a free tail above the soil from a pile is warned about",
+      "call": "Anchors.soilWarning",
+      "project": "section_tall_pile",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            12.0,
+            4.0
+          ],
+          "tail": [
+            16.0,
+            4.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "free",
+          "active": true
+        }
+      ],
+      "result": "The free tail of anchor anchor_1 is above the soil. Before you calculate, add soil there, move the tail down, or make the tail end fixed."
+    },
+    {
+      "title": "a free head with no soil yet is warned about",
+      "call": "Anchors.soilWarning",
+      "project": "blank",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            5.0,
+            -2.0
+          ],
+          "tail": [
+            10.0,
+            -5.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "fixed",
+          "active": true
+        }
+      ],
+      "result": "The free head of anchor anchor_1 is joined to the soil, but there is no soil yet. Before you calculate, add soil, or make the head end fixed."
+    },
+    {
+      "title": "a free head and tail with no soil yet are warned about",
+      "call": "Anchors.soilWarning",
+      "project": "blank",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            5.0,
+            -2.0
+          ],
+          "tail": [
+            10.0,
+            -5.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "free",
+          "active": true
+        }
+      ],
+      "result": "The free head and tail of anchor anchor_1 are joined to the soil, but there is no soil yet. Before you calculate, add soil, or make those ends fixed."
+    },
+    {
+      "title": "no warning for an anchor on a wall with a fixed tail",
+      "call": "Anchors.soilWarning",
+      "project": "solid_wall",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor3d",
+          "section": "tendon_1",
+          "head": [
+            12.5,
+            -3.125,
+            12.5
+          ],
+          "tail": [
+            21.0,
+            -9.0,
+            12.5
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "fixed",
+          "active": true
+        }
+      ],
+      "result": null
+    },
+    {
+      "title": "a free 3D anchor with no soil yet is warned about",
+      "call": "Anchors.soilWarning",
+      "project": "solid_blank",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor3d",
+          "section": "tendon_1",
+          "head": [
+            2.0,
+            -2.0,
+            1.0
+          ],
+          "tail": [
+            8.0,
+            -5.0,
+            1.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "free",
+          "active": true
+        }
+      ],
+      "result": "The free head and tail of anchor anchor_1 are joined to the soil, but there is no soil yet. Before you calculate, add soil, or make those ends fixed."
+    },
+    {
+      "title": "no warning for an anchor that is switched off",
+      "call": "Anchors.soilWarning",
+      "project": "blank",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            5.0,
+            -2.0
+          ],
+          "tail": [
+            10.0,
+            -5.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "free",
+          "active": false
+        }
+      ],
+      "result": null
     },
     {
       "title": "an anchor on a wall",

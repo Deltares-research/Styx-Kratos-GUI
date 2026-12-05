@@ -312,6 +312,22 @@ def test_an_anchor_saved_without_a_tail_end_keeps_its_fixed_tail():
     assert old.tail_end == "fixed"
 
 
+def test_a_drawn_part_with_a_material_is_soil_for_the_anchor_warning():
+    """A project whose only soil is a drawn part is not the empty site: an anchor in it
+    is not warned about, and the same part with no material is no soil."""
+    from core.model.schemas import CustomPart
+
+    blank = blank_project()
+    tie = drafts.anchor(blank, (5, -2), (10, -5), tail_end="free")
+    fill = CustomPart(key="fill", label="Fill", source="gui", mat="clay")
+    drawn = blank.model_copy(update={"custom_parts": [fill]})
+    shape = blank.model_copy(update={"custom_parts": [fill.model_copy(update={"mat": None})]})
+
+    assert drawn.has_soil() and not shape.has_soil()
+    assert drafts.anchor_soil_warning(drawn, tie) is None
+    assert "no soil yet" in drafts.anchor_soil_warning(shape, tie)
+
+
 def test_a_new_wall_is_swept_from_the_ground_to_half_the_depth():
     project = seed_project()
 

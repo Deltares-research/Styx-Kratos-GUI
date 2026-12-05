@@ -14,7 +14,7 @@ from cli.terminal.files import add_project, add_writing, read, written
 from cli.terminal.output import Answer, CommandError
 from core import session
 from core.kratos import condition_checks
-from core.model import stages, units
+from core.model import drafts, stages, units
 from core.model.schemas import DimensionUpdate, Project, UnitsUpdate
 from core.model.templates import blank_project, seed_project
 
@@ -142,7 +142,9 @@ def check_project(args: argparse.Namespace) -> Answer:
     Loading has validated the rest. A groundwater flow project the export refuses
     (`condition_checks.flow_refusal`) is refused here, in the same words. The export's
     warnings about the boundary conditions that need no mesh (`core.kratos.condition_checks`)
-    are said too, as warnings: the model can still be exported."""
+    are said too, as warnings: the model can still be exported. So is an anchor end that
+    is joined to the soil where there is no soil yet (`drafts.anchor_soil_warning`),
+    which the export would refuse."""
     project = read(args)
     if project.deck is None:
         empty = nothing_to_mesh(project)
@@ -154,6 +156,9 @@ def check_project(args: argparse.Namespace) -> Answer:
             raise CommandError(refused)
         mesh_settings(project)
     warnings = condition_checks.warnings(project)
+    if project.deck is None:
+        warnings += [warning for warning in (drafts.anchor_soil_warning(project, anchor)
+                                             for anchor in project.anchors) if warning]
     return Answer(data={"ok": True, "file": str(args.project), **summary(project),
                         "warnings": warnings},
                   lines=[f"ok: {headline(project)}"], warnings=warnings)

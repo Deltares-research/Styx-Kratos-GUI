@@ -13,6 +13,7 @@ import pytest
 
 from core import session
 from core.model import drafts
+from core.model.templates import blank_project
 from tests.models import excavation
 
 STRUCTURES = ("beam_sections", "panel_sections", "beams", "anchor_sections", "anchors",
@@ -208,13 +209,37 @@ def test_an_anchor_head_far_from_the_pile_stays_in_the_soil(cli, pit):
 
     assert ran.code == 0, ran.err
     assert session.load(pit).anchors[-1].head == (10, -2)
+    assert "soil" not in ran.err, "an anchor in the soil needs no warning"
 
 
-def test_an_anchor_head_may_be_set_above_the_ground(cli, pit):
+def test_an_anchor_head_may_be_set_above_the_ground_with_a_warning(cli, pit):
     ran = cli("anchor", pit, "set", "strut", "--head", "10", "3")
 
     assert ran.code == 0, ran.err
     assert session.load(pit).anchors[0].head == (10, 3)
+    assert "The free head of anchor strut is above the soil." in ran.err
+
+
+def test_an_anchor_added_with_no_soil_yet_is_kept_with_a_warning(cli, tmp_path):
+    empty = session.save(blank_project(), tmp_path / "empty.json")
+
+    ran = cli("anchor", empty, "add", "tie", "--head", "5", "-2", "--tail", "10", "-5")
+
+    assert ran.code == 0, ran.err
+    assert [a.id for a in session.load(empty).anchors] == ["tie"]
+    assert ("The free head and tail of anchor tie are joined to the soil, but there is "
+            "no soil yet.") in ran.err
+
+
+def test_check_warns_about_an_anchor_end_above_the_soil(cli, pit):
+    assert "soil" not in cli("check", pit).err
+    assert cli("anchor", pit, "set", "strut", "--head", "10", "3").code == 0
+
+    ran = cli("check", pit)
+
+    assert ran.code == 0, ran.err
+    assert "The free head of anchor strut is above the soil." in ran.err
+    assert any("strut" in w for w in cli("check", pit, "--json").json()["warnings"])
 
 
 def test_anchor_set_moves_the_head_onto_the_pile_and_list_shows_it(cli, pit):

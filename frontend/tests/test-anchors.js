@@ -36,6 +36,17 @@
     }, extra || {});
   }
 
+  /* Soil drawn as a part with a material counts as soil, as a layer does; the same
+     part with no material is only a shape (core/model/drafts.py `anchor_soil_warning`). */
+  test('the soil warning counts a drawn part with a material as soil', function () {
+    var tie = { id: 'tie', kind: 'anchor', head: [30, -2], tail: [40, -5],
+                head_end: 'free', tail_end: 'free', active: true };
+    var drawn = section({ layers: [], custom_parts: [{ key: 'fill', mat: 'clay' }] });
+    var shape = section({ layers: [], custom_parts: [{ key: 'fill', mat: null }] });
+    T.eq(App.Anchors.soilWarning(drawn, tie), null, 'in the drawn soil: nothing to say');
+    T.ok(/no soil yet/.test(App.Anchors.soilWarning(shape, tie)), 'a shape is no soil');
+  });
+
   test('an anchor is available in any project, with or without a structure',
     function () {
       T.eq(App.Anchors.available(section()), true);
@@ -176,8 +187,8 @@
          'a zero-length anchor');
     T.eq(App.Anchors.validate(Object.assign({}, ok, { head: [30, -2] }), section()), null,
          'a head off the pile is a node of the soil');
-    T.ok(App.Anchors.validate(Object.assign({}, ok, { head: [30, 2] }), section()),
-         'a head off the pile and above the ground');
+    T.eq(App.Anchors.validate(Object.assign({}, ok, { head: [30, 2] }), section()), null,
+         'a head off the pile and above the ground: the export says if no soil is there');
     T.ok(App.Anchors.validate(Object.assign({}, ok, { prestress: NaN }), section()));
   });
 

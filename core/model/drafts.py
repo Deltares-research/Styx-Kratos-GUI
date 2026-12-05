@@ -650,6 +650,34 @@ def tail_end_problem(project: Project, tail_end: str, tail) -> str | None:
     return None
 
 
+def anchor_soil_warning(project: Project, anchor) -> str | None:
+    """A warning, not a refusal, for an active anchor with a free end that is joined to
+    the soil (`Project.anchor_soil_ends`) where there is no soil yet: in a project with
+    no soil at all, or above the top of the model. The anchor is kept, since the soil may
+    come later; the export refuses it if there is still no soil there
+    (`core.kratos.writer._anchor_ties`). Said after `anchor add` and `anchor set`, by
+    `kratos-cli check`, and by the GUI when an anchor is saved
+    (`App.Anchors.soilWarning`)."""
+    if anchor.active is False:
+        return None
+    ends = project.anchor_soil_ends(anchor)
+    soil = project.has_soil()
+    if soil:
+        top = project.extent().y_top
+        ends = [(end, point) for end, point in ends if point[1] > top]
+    if not ends:
+        return None
+    one = len(ends) == 1
+    names = " and ".join(end for end, _ in ends)
+    where = "above the soil" if soil else "joined to the soil, but there is no soil yet"
+    fix = (f"move the {names} down, or make the {names} end fixed" if one and soil
+           else f"or make the {names} end fixed" if one
+           else "move them down, or make those ends fixed" if soil
+           else "or make those ends fixed")
+    return (f"The free {names} of anchor {anchor.id} {'is' if one else 'are'} {where}. "
+            f"Before you calculate, add soil{' there' if soil else ''}, {fix}.")
+
+
 # Interfaces and normal loads -- plane strain only
 
 STRETCH_SNAP = 0.5

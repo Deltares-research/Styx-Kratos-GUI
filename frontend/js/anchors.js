@@ -324,6 +324,57 @@ App.Anchors = (function () {
     return null;
   }
 
+  /* Whether the head of `anchor` is on a live structure of its own kind, whose node it
+     then shares (core/model/schemas.py `Project.anchor_on_structure`). */
+  function onStructure(project, anchor) {
+    var wanted = anchor.kind === 'anchor3d' ? ['panel', 'member'] : ['beam'];
+    return ((project && project.beams) || []).some(function (beam) {
+      if (beam.active === false || wanted.indexOf(beam.kind || 'beam') < 0) return false;
+      var found = beam.kind === 'panel' ? nearestOnPanel(beam, anchor.head)
+                                        : nearestOnPolyline(beam.points || [], anchor.head);
+      return !!found && found.distance <= 1e-6;
+    });
+  }
+
+  /* Whether there is any soil yet: a layer, or a part with a material
+     (`Project.has_soil`). */
+  function hasSoil(project) {
+    return ((project && project.layers) || []).length > 0
+      || ((project && project.custom_parts) || []).some(function (part) {
+        return part.mat !== undefined && part.mat !== null;
+      });
+  }
+
+  /* A warning, not a refusal, for an active anchor with a free end joined to the soil
+     where there is no soil yet: in a project with no soil, or above the top of the
+     model (core/model/drafts.py `anchor_soil_warning`, word for word). The anchor is
+     saved all the same, since the soil may come later; the export refuses it if
+     there is still no soil there. Null when there is nothing to say. */
+  function soilWarning(project, anchor) {
+    if (!project || !anchor || anchor.active === false) return null;
+    var ends = [];
+    if ((anchor.head_end || 'free') === 'free' && !onStructure(project, anchor)) {
+      ends.push(['head', anchor.head]);
+    }
+    if (anchor.tail_end === 'free') ends.push(['tail', anchor.tail]);
+    var soil = hasSoil(project);
+    if (soil) {
+      var top = extent(project).y_top;
+      ends = ends.filter(function (end) { return end[1][1] > top; });
+    }
+    if (!ends.length) return null;
+    var one = ends.length === 1;
+    var names = ends.map(function (end) { return end[0]; }).join(' and ');
+    var where = soil ? 'above the soil' : 'joined to the soil, but there is no soil yet';
+    var fix = one && soil ? 'move the ' + names + ' down, or make the ' + names + ' end fixed'
+      : one ? 'or make the ' + names + ' end fixed'
+      : soil ? 'move them down, or make those ends fixed'
+      : 'or make those ends fixed';
+    return 'The free ' + names + ' of anchor ' + anchor.id + ' ' + (one ? 'is' : 'are')
+      + ' ' + where + '. Before you calculate, add soil' + (soil ? ' there' : '') + ', '
+      + fix + '.';
+  }
+
   function validateSection(section) {
     if (!section.name || !section.name.trim()) return 'Tendon name cannot be empty.';
     if (!(section.spacing > 0)) return 'Tendon spacing must be greater than zero.';
@@ -392,6 +443,8 @@ App.Anchors = (function () {
                  'Saved anchor ' + anchor.name + '.')
       .then(function () {
         if (App.selectObject) App.selectObject(anchor.id, 'tree');
+        var warning = soilWarning(App.PROJECT, anchor);
+        if (warning && App.Command) App.Command.note(warning);
         return anchor;
       });
   }
@@ -474,7 +527,21 @@ App.Anchors = (function () {
                        || library[0]);
     var axes = anchor.kind === 'anchor3d' ? ['x', 'y', 'z'] : ['x', 'y'];
     var el = App.UI.el, controls = {}, ends = { head: [], tail: [] }, sectionControls = {};
-    var shell, message;
+    var shell, message, note;
+
+    /* The soil warning for what the window holds now, kept up to date as the ends and
+       their kinds are edited: it says so before Save, and does not stop it. */
+    function refreshNote() {
+      var shown = Object.assign({}, anchor, {
+        head_end: controls.head_end.value, tail_end: controls.tail_end.value,
+        active: controls.active.checked
+      });
+      ['head', 'tail'].forEach(function (end) {
+        shown[end] = ends[end].map(function (control) { return Number(control.value); });
+      });
+      shown.head = snapHead(App.PROJECT, shown.head, shown.head_end);
+      note.textContent = soilWarning(App.PROJECT, shown) || '';
+    }
 
     function submit() {
       anchor.name = controls.name.value.trim();
@@ -542,6 +609,9 @@ App.Anchors = (function () {
           controls[key].value = anchor[key];
           row(end[1] + ' end', controls[key], endHelp[end[0]]);
         });
+        // Under the ends it is about, so it is seen without scrolling.
+        note = el('div.mesh-settings-note');
+        row('', note, '');
 
         controls.prestress = input(anchor.prestress);
         row('TRUSS_PRESTRESS_PK2', controls.prestress,
@@ -569,6 +639,9 @@ App.Anchors = (function () {
 
         message = el('div.mesh-settings-message');
         row('', message, '');
+        form.addEventListener('input', refreshNote);
+        form.addEventListener('change', refreshNote);
+        refreshNote();
       }
     });
     return shell;
@@ -595,7 +668,7 @@ App.Anchors = (function () {
     nearestOnPolyline: nearestOnPolyline, spatial: spatial, livePiles: livePiles,
     unavailableMessage: unavailableMessage,
     sectionsFor: sectionsFor, sectionOf: sectionOf,
-    validate: validate, validateSection: validateSection,
+    validate: validate, validateSection: validateSection, soilWarning: soilWarning,
     save: save, remove: remove, start: start, edit: edit, open: open,
     isAnchorKey: isAnchorKey, length: length, inclination: inclination,
     defaultSection: defaultSection, ANCHOR_ENDS: ANCHOR_ENDS, END_LABELS: END_LABELS
