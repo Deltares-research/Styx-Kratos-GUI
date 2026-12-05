@@ -849,6 +849,67 @@
     });
   });
 
+  /* The 3D build leaves out every wall and member while there is no soil, and any that
+     is switched off. Each is still drawn from its record, as the build would draw it:
+     a wall as its swept face, a member as its line, and a sheet pile or an anchor
+     drawn in the section on the cut. */
+  test('viewport: 3D structures with no soil around them are still drawn', function () {
+    function restore() {
+      App.Viewport.select(null);
+      standIns();
+      App.state.mode = 'soil';
+      return App.Viewport.refresh();
+    }
+    function opacity(key) {
+      var found = null;
+      sceneGroups()[key].traverse(function (o) { if (o.material && found === null) found = o.material.opacity; });
+      return found;
+    }
+    function meshes(key) {
+      var count = 0;
+      sceneGroups()[key].traverse(function (o) { if (o.isMesh) count += 1; });
+      return count;
+    }
+    return boot().then(function () {
+      var project = JSON.parse(JSON.stringify(P.project3d));
+      project.beams.push(
+        { id: 'king_post', name: 'King post', kind: 'member', section: 'sheetpile',
+          points: [[20, 0, 5], [20, -8, 5]], active: true, derived_from: null },
+        { id: 'old_wall', name: 'Old wall', kind: 'panel', section: 'sheetpile_wall',
+          footprint: [[30, 0], [30, 10]], y_top: 0, y_toe: -6, active: false,
+          derived_from: null },
+        { id: 'raking_pile', name: 'Raking pile', kind: 'beam', section: 'sheetpile',
+          points: [[40, 0], [42, -8]], active: true, derived_from: null });
+      var geometry = { bbox: [0, -40, 0, 60, 0, 10], sections: [] };
+      App.Api.get = function (path) {
+        return Promise.resolve(path === '/api/project' ? project : geometry);
+      };
+      return App.Viewport.refresh().then(function () {
+        App.state.mode = 'structures'; App.Viewport.setMode('structures');
+        ['sheetpile_3d', 'king_post', 'old_wall', 'raking_pile', 'strut'].forEach(function (key) {
+          T.ok(sceneGroups()[key], key + ' is drawn though the build left it out');
+          T.eq(sceneGroups()[key].visible, true, key + ' is shown');
+        });
+        T.ok(!sceneGroups().sheetpile, 'the pile a wall was made from is not drawn twice');
+        T.eq(meshes('sheetpile_3d'), 1, 'a wall is drawn as its face');
+        var box = new THREE.Box3().setFromObject(sceneGroups().sheetpile_3d);
+        T.near(box.min.y, -12, 1e-6, 'from its toe');
+        T.near(box.max.y, 0, 1e-6, 'up to its top');
+        T.near(box.max.z - box.min.z, 10, 1e-6, 'along its footprint');
+        T.near(opacity('sheetpile_3d'), 1, 1e-9, 'not faded: it is switched on');
+        T.near(opacity('old_wall'), 0.5, 1e-9, 'a wall that is switched off is faded');
+        var pile = new THREE.Box3().setFromObject(sceneGroups().raking_pile);
+        T.near((pile.min.z + pile.max.z) / 2, 5, 1e-6, 'a section pile sits on the cut');
+        App.Viewport.select('king_post');
+        T.ok(App.Viewport.getScene().children.some(function (child) {
+          return child.type === 'Box3Helper';
+        }), 'a member drawn from its record can be selected');
+      });
+    }).then(restore, function (error) {
+      return restore().then(function () { throw error; });
+    });
+  });
+
   test('viewport: a 3D free-interface face is visible with structures and follows its eye', function () {
     function restore() {
       App.Viewport.select(null);

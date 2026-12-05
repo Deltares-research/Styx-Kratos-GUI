@@ -323,52 +323,106 @@ App.Viewport = (function () {
     });
   }
 
-  /* A sheet pile, an anchor or an interface the build left out has no section, so it
-     is drawn here from its record instead. Two kinds are left out:
+  /* A structure the build left out has no section, so it is drawn here from its
+     record instead. Two kinds are left out:
 
      *   one whose Active box is off: the server does not build it. It is drawn faded
          (`structureOpacity`), so the user can still see where it is and pick it to
          switch it back on. An interface along a pile that is off goes with the pile.
-     *   one with no soil around it, such as a pile drawn before any layer: it is only
-         part of the model once there is soil for it to stand in
-         (core/geometry/solid_model.py `_embed_beams`). It is drawn as it is, so what
-         was just added does not seem to vanish. An interface along such a pile goes
-         with it.
+     *   one with no soil around it, such as a pile or a wall drawn before any layer:
+         it is only part of the model once there is soil for it to stand in
+         (core/geometry/solid_model.py `_embed_beams`, `_embed_3d_structures`). It is
+         drawn as it is, so what was just added does not seem to vanish. An interface
+         along such a pile goes with it.
 
-     Plane strain only: a 2D section lies at z = 0 (core/geometry/solid_model.py). */
+     Each is drawn as the build would draw it. A 2D section lies at z = 0. In the solid
+     model a wall is its footprint swept from its top down to its toe, a member is its
+     own polyline, and a sheet pile or an anchor drawn in the section sits on the cut
+     (`sectionOffset`), the pile swept over its profile's spacing
+     (core/geometry/solid_model.py `_section_sweeps`). The solid model builds no
+     interface, so there is none to draw there. */
   var inactiveKeys = {};
+
+  /* The colour core/geometry/tessellation.py gives a wall face (`PART_COLORS["beam"]`). */
+  var WALL_COLOR = '#8c8f96';
+
+  /* A sheet between two polylines of the same length, as a section the build could
+     have sent: both windings, as a wall face has, and its outline as edges. */
+  function sheetSection(key, top, bottom) {
+    var positions = [], indices = [], edges = [], n = top.length;
+    top.concat(bottom).forEach(function (p) { positions.push(p[0], p[1], p[2]); });
+    function edge(a, b) { edges.push(a[0], a[1], a[2], b[0], b[1], b[2]); }
+    for (var i = 0; i + 1 < n; i += 1) {
+      var a = i, b = i + 1, c = n + i + 1, d = n + i;
+      indices.push(a, b, c, a, c, d, a, c, b, a, d, c);
+      edge(top[i], top[i + 1]);
+      edge(bottom[i], bottom[i + 1]);
+    }
+    edge(top[0], bottom[0]);
+    edge(top[n - 1], bottom[n - 1]);
+    return { key: key, color: WALL_COLOR, positions: positions, indices: indices,
+             edges: edges };
+  }
 
   function addUnbuiltStructures() {
     inactiveKeys = {};
-    var G = App.StructureGlyphs;
-    if (!G || dimension !== 2 || !App.PROJECT) return;
-    function at(p) { return [p[0], p[1], 0]; }
-    function draw(id, paths, style, inactive) {
-      if (groups[id] || !paths.length) return;
+    var G = App.StructureGlyphs, project = App.PROJECT;
+    if (!G || !project) return;
+    var solid = dimension !== 2;
+    var cut = solid ? sectionOffset(project) : 0;
+    function at(p) { return p.length > 2 ? [p[0], p[1], p[2]] : [p[0], p[1], cut]; }
+    function draw(id, make, inactive) {
+      if (groups[id]) return;
+      var children = make();
+      if (!children.length) return;
       var g = groups[id] = new THREE.Group();
       g.name = id;
-      g.add(glyphMesh(id, paths, style));
+      children.forEach(function (child) { g.add(child); });
       scene.add(g);
       if (inactive) inactiveKeys[id] = true;
     }
+    function line(id, paths, style, inactive) {
+      if (!paths.length) return;
+      draw(id, function () { return [glyphMesh(id, paths, style)]; }, inactive);
+    }
+    function sheet(id, top, bottom, inactive) {
+      if (top.length < 2) return;
+      draw(id, function () {
+        var section = sheetSection(id, top, bottom);
+        return [sectionMesh(section), sectionEdges(section)];
+      }, inactive);
+    }
+    var spacing = {};
+    (App.BEAM_SECTIONS || []).forEach(function (s) { spacing[s.id] = s.spacing; });
     var off = {};
     (App.BEAMS || []).forEach(function (beam) {
       if (beam.active === false) off[beam.id] = true;
-      if ((beam.points || []).length >= 2) {
-        draw(beam.id, [{ points: beam.points.map(at) }], G.STYLES.pile, off[beam.id]);
+      if (beam.kind === 'panel') {
+        var footprint = beam.footprint || [];
+        sheet(beam.id,
+              footprint.map(function (p) { return [p[0], beam.y_top, p[1]]; }),
+              footprint.map(function (p) { return [p[0], beam.y_toe, p[1]]; }), off[beam.id]);
+      } else if (solid && beam.kind !== 'member') {
+        var half = (spacing[beam.section] || 1) / 2;
+        var points = beam.points || [];
+        sheet(beam.id,
+              points.map(function (p) { return [p[0], p[1], cut - half]; }),
+              points.map(function (p) { return [p[0], p[1], cut + half]; }), off[beam.id]);
+      } else if ((beam.points || []).length >= 2) {
+        line(beam.id, [{ points: beam.points.map(at) }], G.STYLES.pile, off[beam.id]);
       }
     });
     (App.ANCHORS || []).forEach(function (anchor) {
       if (!anchor.head || !anchor.tail) return;
-      draw(anchor.id, [{ points: [at(anchor.head), at(anchor.tail)] }], G.STYLES.anchor,
+      line(anchor.id, [{ points: [at(anchor.head), at(anchor.tail)] }], G.STYLES.anchor,
            anchor.active === false);
     });
-    if (!App.Interfaces) return;
+    if (solid || !App.Interfaces) return;
     (App.INTERFACES || []).forEach(function (record) {
       if (groups[record.id]) return;
-      var path = App.Interfaces.pathOf(record, App.PROJECT);
+      var path = App.Interfaces.pathOf(record, project);
       var faces = record.structure ? App.Interfaces.faces(path) : null;
-      draw(record.id, G.interfacePaths(record, path, faces, 0), G.STYLES.interface,
+      line(record.id, G.interfacePaths(record, path, faces, 0), G.STYLES.interface,
            record.active === false || !!(record.structure && off[record.structure]));
     });
   }
