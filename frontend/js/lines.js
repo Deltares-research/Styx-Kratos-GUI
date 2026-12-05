@@ -65,8 +65,10 @@ App.Lines = (function () {
   /* The whole list, as the structures and conditions routes take theirs: the server
      validates the project as one transaction and works out the bodies. `edit_notes`
      (a line that splits no soil) reaches the log through App.Api. */
-  function patch(lines, describe) {
-    return App.Api.patch('/api/project/lines', { lines: lines })
+  function patch(lines, describe, stages) {
+    var body = { lines: lines };
+    if (stages) body.stages = stages;
+    return App.Api.patch('/api/project/lines', body)
       .then(function (response) {
         App.Model.apply(response.project);
         return App.Viewport.refresh();
@@ -105,12 +107,14 @@ App.Lines = (function () {
     });
   }
 
-  function remove(id) {
+  /* `stages`, when given, goes in the same request: the stages without the soil parts
+     the line cut off, which join up again without it (`session.deletion`). */
+  function remove(id, stages) {
     var record = stored().filter(function (item) { return item.id === id; })[0];
     if (!record) return Promise.resolve(false);
     if (App.state && App.state.selection === id && App.selectObject) App.selectObject(null);
     return patch(copy(stored()).filter(function (item) { return item.id !== id; }),
-                 'Deleted line ' + record.name + '.');
+                 'Deleted line ' + record.name + '.', stages);
   }
 
   /* Click the points, then right-click or Enter; "x y" in the command box places one too

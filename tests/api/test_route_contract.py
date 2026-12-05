@@ -183,6 +183,10 @@ CONTRACTS = [
                         c.delete(f"/api/project/bodies/{c.get('/api/project').json()['soil_body_keys'][0]}"))[1],
              EDITED, EVERYTHING,
              bad=lambda c: c.delete("/api/project/bodies/no_such_body"), bad_status=404),
+    Contract("GET", "/api/project/deletion/{kind}/{key}",
+             lambda c: c.get(f"/api/project/deletion/layer/soil_{_project(c)['layers'][0]['id']}"),
+             {"stages", "losses", "carried"},
+             bad=lambda c: c.get("/api/project/deletion/borehole/b1"), bad_status=404),
     Contract("PATCH", "/api/project/conditions",
              lambda c: c.patch("/api/project/conditions", json={
                  "boundary_conditions": _project(c)["boundary_conditions"]}),

@@ -175,7 +175,7 @@ and adds only the values that are missing
 | Start | `run.bat` or `run.sh` makes its own Python environment and starts the server. `run.bat` also opens the browser when the server is ready. `--check` only checks the setup. | Tested on Windows, Linux and macOS |
 | Project files | New, Open, Save, Save as (a project JSON file). The server keeps the open project in memory only. | Tested |
 | Undo and redo | Up to 40 steps, each a copy of the full project | Tested |
-| Keyboard shortcuts | Ctrl+Z, Ctrl+Y, Ctrl+S, Ctrl+O, Ctrl+N, F1 (the documentation site), F5 (zoom to fit), F9 (calculate, or make the mesh in Mesh mode), Esc. The arrow keys recall earlier commands. | Tested |
+| Keyboard shortcuts | Ctrl+Z, Ctrl+Y, Ctrl+S, Ctrl+O, Ctrl+N, F1 (the documentation site), F5 (zoom to fit), F9 (calculate, or make the mesh in Mesh mode), Delete (delete the selected object, as **Edit** → **Delete**, in Soil, Structures and Flow conditions mode), Esc. The arrow keys recall earlier commands. | Tested |
 | Help | **Help** → **Documentation** (F1) and **GUI tutorials** open the documentation site, published from `main` on GitHub Pages, in a new browser tab ([documentation.js](../frontend/js/documentation.js)) | Tested |
 | Checks | The server checks the full project at each edit | Tested |
 | Display | WebGL, with a CPU renderer when no GPU is available | Tested |

@@ -147,8 +147,11 @@ def test_beam_set_list_and_remove(cli, pit):
         "beam", pit, "list").out
 
     assert cli("beam", pit, "remove", "kingpost").code == 0
-    ran = cli("beam", pit, "remove", "sheetpile")     # the strut hangs from it
-    assert ran.code == 1 and "strut" in ran.err
+    # The interface that follows the pile goes with it; the strut on it stays.
+    ran = cli("beam", pit, "remove", "sheetpile")
+    assert ran.code == 0 and "interface wall_contact went with it" in ran.out
+    after = session.load(pit)
+    assert ([a.id for a in after.anchors], after.interfaces) == (["strut"], [])
 
 
 @pytest.mark.parametrize("noun, id, message", [

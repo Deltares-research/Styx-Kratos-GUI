@@ -215,7 +215,10 @@
     };
 
     App.PROJECT = { custom_parts: [{ key: 'drawn_0' }] };
-    App.Api = { base: '' };
+    // The server says the Delete takes nothing more with it (`session.deletion`).
+    App.Api = { base: '', get: function () {
+      return Promise.resolve({ stages: [], losses: [], carried: [] });
+    } };
     App.Viewport = { isVisible: function () { return true; }, refresh: function () { return Promise.resolve(); } };
     App.Model = { load: function () { return Promise.resolve(); } };
     App.state = { mode: 'structures', selection: 'drawn_0' };
@@ -284,9 +287,18 @@
       project: App.PROJECT, layers: App.LAYERS, menu: App.Menu, viewport: App.Viewport,
       state: App.state, commit: App.commitSelectionEdit, select: App.selectObject,
       deleteLayer: App.deleteLayerById, command: App.Command, ask: App.NameDialog,
-      dialogs: App.Dialogs
+      dialogs: App.Dialogs, api: App.Api
     };
-    var seen = { commits: [], selected: [], deleted: [], lines: [], asked: [] };
+    var seen = { commits: [], selected: [], deleted: [], lines: [], asked: [], gets: [] };
+    // What the server says a Delete takes with it (`GET /api/project/deletion`): nothing
+    // more than the object, unless a test says otherwise.
+    seen.plan = { stages: [], losses: [], carried: [] };
+    seen.get = function (path) {
+      seen.gets.push(path);
+      if (seen.plan instanceof Error) return Promise.reject(seen.plan);
+      return Promise.resolve(JSON.parse(JSON.stringify(seen.plan)));
+    };
+    App.Api = { base: '', told: function (reply) { return reply; }, get: seen.get };
     App.LAYERS = [{ id: 'L1', name: 'Sand', mat: 'm1', top: 0, bottom: -5 }];
     App.PROJECT = {
       dimension: 2,
@@ -324,7 +336,7 @@
       App.Viewport = saved.viewport; App.state = saved.state;
       App.commitSelectionEdit = saved.commit; App.selectObject = saved.select;
       App.deleteLayerById = saved.deleteLayer; App.Command = saved.command;
-      App.NameDialog = saved.ask; App.Dialogs = saved.dialogs;
+      App.NameDialog = saved.ask; App.Dialogs = saved.dialogs; App.Api = saved.api;
     }
     var result;
     try { result = run(seen); } catch (error) { restore(); throw error; }
@@ -431,7 +443,7 @@
   });
 
   /* Delete part with fetch, the model and the explorer stubbed: what it sends. */
-  function deletingAPart(seen, key) {
+  function deletingAPart(seen, key, run) {
     var saved = { fetch: window.fetch, api: App.Api, model: App.Model, explorer: App.Explorer };
     seen.sent = [];
     window.fetch = function (url, options) {
@@ -439,15 +451,17 @@
       return Promise.resolve({ ok: true, json: function () {
         return Promise.resolve({ project: { name: 'after' } }); } });
     };
-    App.Api = { base: '', told: function (reply) { return reply; } };
-    App.Model = { apply: function (project) { seen.applied = project.name; } };
+    App.Api = { base: '', told: function (reply) { return reply; }, get: seen.get };
+    App.Model = { apply: function (project) { seen.applied = project.name; },
+                  load: function () { return Promise.resolve(); } };
     App.Viewport.refresh = function () { return Promise.resolve(); };
     App.Explorer = { mountTree: function () {} };
     function restore() {
       window.fetch = saved.fetch; App.Api = saved.api; App.Model = saved.model;
       App.Explorer = saved.explorer;
     }
-    return Promise.resolve(App.LivePatches.deleteBodyPart(key)).then(restore, function (e) {
+    var done = run ? run() : App.LivePatches.deleteBodyPart(key);
+    return Promise.resolve(done).then(restore, function (e) {
       restore(); throw e; });
   }
 
@@ -482,6 +496,273 @@
         T.eq(seen.deleted, []);
         T.eq(seen.commits, []);
       });
+    });
+  });
+
+  /* ── The Delete key and Edit > Delete (deleteSelection) ──────────────── */
+
+  test('Delete on a part of a cut layer asks first, then deletes that part alone',
+       function () {
+    return withCutSoil(function (seen) {
+      return deletingAPart(seen, null, App.LivePatches.deleteSelection).then(function () {
+        T.eq(seen.asked.map(function (a) { return a[0]; }), ['Delete part']);
+        T.eq(seen.sent, ['DELETE /api/project/bodies/soil_L1__part1']);
+        T.eq(seen.deleted, [], 'not the layer');
+      });
+    });
+  });
+
+  test('Delete on the last part left deletes its whole layer, after asking', function () {
+    return withCutSoil(function (seen) {
+      App.PROJECT.soil_body_keys = ['soil_L1__part1', 'drawn_0__part1', 'drawn_0__part2'];
+      return App.LivePatches.deleteSelection().then(function () {
+        T.eq(seen.asked, [['Delete layer',
+                           'Delete layerThis deletes layer Sand and its last part.']]);
+        T.eq(seen.deleted, ['L1']);
+        T.eq(seen.commits, [null]);
+      });
+    });
+  });
+
+  test('Delete with nothing deletable selected, or in Mesh mode, says why and deletes nothing',
+       function () {
+    return withCutSoil(function (seen) {
+      var notes = [];
+      App.Command.note = function (t) { notes.push(t); };
+      App.state.selection = null;
+      return App.LivePatches.deleteSelection().then(function () {
+        App.state.selection = 'group:anchors';
+        return App.LivePatches.deleteSelection();
+      }).then(function () {
+        App.state.selection = 'soil_L1__part1';
+        App.state.mode = 'mesh';
+        return App.LivePatches.deleteSelection();
+      }).then(function () {
+        T.eq(notes, ['Select an object first, then press Delete.',
+                     'The selected item cannot be deleted.',
+                     'Objects are deleted in Soil, Structures or Flow conditions mode.']);
+        T.eq(seen.asked, []);
+        T.eq(seen.deleted, []);
+      });
+    });
+  });
+
+  test('Delete works in Soil, Structures and Flow conditions mode only', function () {
+    return withCutSoil(function () {
+      T.eq(App.LivePatches.DELETE_MODES, ['soil', 'structures', 'flow']);
+      ['soil', 'structures', 'flow'].forEach(function (mode) {
+        App.state.mode = mode;
+        T.eq(App.LivePatches.deleteRefusal(), null, mode);
+      });
+      ['mesh', 'staged', 'results'].forEach(function (mode) {
+        App.state.mode = mode;
+        T.ok(App.LivePatches.deleteRefusal(), mode);
+      });
+    });
+  });
+
+  /* A load module that records what it is asked to delete; `answer` makes its reply. */
+  function withLoadModule(answer, run) {
+    var saved = App.Loads;
+    var removed = [], sent = [];
+    App.Loads = {
+      isLoadKey: function (key) { return key === 'point_1'; },
+      remove: function (key, stages) {
+        removed.push(key);
+        sent.push(stages);
+        return answer();
+      }
+    };
+    App.state.selection = 'point_1';
+    App.state.mode = 'structures';
+    return Promise.resolve().then(function () { return run(removed, sent); })
+      .then(function () { App.Loads = saved; }, function (error) {
+        App.Loads = saved; throw error; });
+  }
+
+  test('Delete on a load hands it to the load module; a refusal is the module\'s to say',
+       function () {
+    return withCutSoil(function (seen) {
+      var refuse = function () { return Promise.reject(new Error('busy')); };
+      return withLoadModule(refuse, function (removed) {
+        return App.LivePatches.deleteSelection().then(function () {
+          T.eq(removed, ['point_1']);
+          T.eq(seen.lines, [], 'said once, by the module, not twice');
+        });
+      });
+    });
+  });
+
+  /* The server's answer for a point load two stages switch: the stages without it. */
+  function stagedLoadPlan() {
+    return {
+      stages: [{ id: 'initial', name: 'Initial', activate: [], deactivate: [] },
+               { id: 's1', name: 'Excavation', activate: [], deactivate: [] },
+               { id: 's2', name: 'Load', activate: ['wall'], deactivate: [] }],
+      losses: [{ id: 's1', name: 'Excavation', parts: ['point_1'], labels: ['Point load'] },
+               { id: 's2', name: 'Load', parts: ['point_1'], labels: ['Point load'] }],
+      carried: []
+    };
+  }
+
+  test('Delete asks the server first what it takes with it', function () {
+    return withCutSoil(function (seen) {
+      return withLoadModule(function () { return Promise.resolve(true); },
+                            function (removed, sent) {
+        return App.LivePatches.deleteSelection().then(function () {
+          T.eq(seen.gets, ['/api/project/deletion/load/point_1']);
+          T.eq(seen.asked, [], 'nothing more than the load: no window');
+          T.eq(removed, ['point_1']);
+          T.eq(sent, [undefined], 'no stages sent');
+        });
+      });
+    });
+  });
+
+  test('Delete on an object stages switch asks first, then takes it out of them too',
+       function () {
+    return withCutSoil(function (seen) {
+      seen.plan = stagedLoadPlan();
+      var answer = function () { return Promise.resolve(true); };
+      return withLoadModule(answer, function (removed, sent) {
+        return App.LivePatches.deleteSelection().then(function () {
+          T.eq(seen.asked, [['Delete point_1', 'Delete point_1These construction stages '
+            + 'switch parts that this Delete takes away. The parts are taken out of them:'
+            + 'Excavation: Point loadLoad: Point load']]);
+          T.eq(removed, ['point_1']);
+          T.eq(sent, [stagedLoadPlan().stages], 'the stages the server said');
+        });
+      });
+    });
+  });
+
+  test('Cancel in that window deletes nothing', function () {
+    return withCutSoil(function (seen) {
+      seen.plan = stagedLoadPlan();
+      seen.answer = false;
+      return withLoadModule(function () { return Promise.resolve(true); }, function (removed) {
+        return App.LivePatches.deleteSelection().then(function () {
+          T.eq(seen.asked.length, 1);
+          T.eq(removed, []);
+        });
+      });
+    });
+  });
+
+  test('a Delete the server refuses says why and deletes nothing', function () {
+    return withCutSoil(function (seen) {
+      seen.plan = new Error('cannot delete it');
+      return withLoadModule(function () { return Promise.resolve(true); }, function (removed) {
+        return App.LivePatches.deleteSelection().then(function () {
+          T.eq(seen.lines, ['err:Could not delete point_1: cannot delete it']);
+          T.eq(seen.asked, []);
+          T.eq(removed, []);
+        });
+      });
+    });
+  });
+
+  test('a sheet pile takes its interface with it, and the window says so and why the '
+       + 'lifts go', function () {
+    return withCutSoil(function (seen) {
+      var saved = App.Beams, removed = [];
+      App.Beams = { isBeamKey: function (key) { return key === 'pile'; },
+                    remove: function () {
+                      removed.push(Array.prototype.slice.call(arguments));
+                      return Promise.resolve(true);
+                    } };
+      App.state.selection = 'pile';
+      App.state.mode = 'structures';
+      seen.plan = {
+        stages: [{ id: 'dig', name: 'Dig', activate: [], deactivate: [] }],
+        losses: [{ id: 'dig', name: 'Dig', parts: ['pile', 'soil_L1__lift1'],
+                   labels: ['Wall', 'lift 1'] }],
+        carried: [{ id: 'contact', name: 'Interface', noun: 'interface' }]
+      };
+      return App.LivePatches.deleteSelection().then(function () {
+        App.Beams = saved;
+        T.eq(seen.gets, ['/api/project/deletion/beam/pile']);
+        T.eq(seen.asked, [['Delete pile', 'Delete pileInterface Interface goes with it, as '
+          + 'only pile holds it.These construction stages switch parts that this Delete '
+          + 'takes away. The parts are taken out of them:Dig: Wall, lift 1A soil part goes '
+          + 'when the line, layer or sheet pile that cut it off goes: it joins the soil next '
+          + 'to it.']]);
+        T.eq(removed, [['pile', seen.plan.stages, ['contact']]]);
+      }, function (error) { App.Beams = saved; throw error; });
+    });
+  });
+
+  test('the last part of a layer stages switch goes with the layer, out of the stages too',
+       function () {
+    return withCutSoil(function (seen) {
+      var options = [];
+      App.commitSelectionEdit = function (key, given) {
+        seen.commits.push(key); options.push(given);
+        return Promise.resolve();
+      };
+      App.PROJECT.soil_body_keys = ['soil_L1__part1', 'drawn_0__part1', 'drawn_0__part2'];
+      seen.plan = {
+        stages: [{ id: 's1', name: 'Dig', activate: [], deactivate: ['drawn_0__part1'] }],
+        losses: [{ id: 's1', name: 'Dig', parts: ['soil_L1__part1'],
+                   labels: ['Sand · Part 1'] }],
+        carried: []
+      };
+      return App.LivePatches.deleteSelection().then(function () {
+        T.eq(seen.gets, ['/api/project/deletion/layer/soil_L1']);
+        T.eq(seen.asked, [['Delete layer', 'Delete layerThis deletes layer Sand and its last '
+          + 'part.These construction stages switch parts that this Delete takes away. The '
+          + 'parts are taken out of them:Dig: Sand · Part 1']]);
+        T.eq(seen.deleted, ['L1']);
+        T.eq(seen.commits, [null]);
+        T.eq(options, [{ ok: 'Deleted soil layer Sand.', stages: seen.plan.stages }]);
+      });
+    });
+  });
+
+  test('a layer no stage switches is sent without the stages', function () {
+    return withCutSoil(function (seen) {
+      var options = [];
+      App.commitSelectionEdit = function (key, given) {
+        seen.commits.push(key); options.push(given);
+        return Promise.resolve();
+      };
+      App.PROJECT.soil_body_keys = ['soil_L1__part1', 'drawn_0__part1', 'drawn_0__part2'];
+      return App.LivePatches.deleteSelection().then(function () {
+        T.eq(seen.commits, [null]);
+        T.eq(options, [{ ok: 'Deleted soil layer Sand.' }],
+             'said once the server has stored it');
+      });
+    });
+  });
+
+  test('a custom part stages switch is deleted with from_stages, after asking', function () {
+    return withCutSoil(function (seen) {
+      seen.plan = { stages: [{ id: 's1', name: 'Fill', activate: [], deactivate: [] }],
+                    losses: [{ id: 's1', name: 'Fill', parts: ['drawn_0'],
+                               labels: ['Embankment'] }],
+                    carried: [] };
+      App.PROJECT.soil_body_keys = ['soil_L1__part1', 'soil_L1__part2'];
+      App.state.selection = 'drawn_0';
+      return deletingAPart(seen, null, App.LivePatches.deleteSelection).then(function () {
+        T.eq(seen.asked.map(function (a) { return a[0]; }), ['Delete Embankment']);
+        T.eq(seen.sent, ['DELETE /api/geometry/parts/drawn_0?from_stages=true']);
+      });
+    });
+  });
+
+  test('Edit > Delete is greyed out exactly when the Delete key would refuse', function () {
+    return withCutSoil(function () {
+      var item = { label: 'Delete', disabled: true };
+      T.ok(App.LivePatches.liveDeleteMenuItem(item) === item);
+      T.eq(item.disabled, false, 'a part is selected');
+      App.state.selection = null;
+      T.eq(item.disabled, true, 'nothing selected');
+      App.state.selection = 'soil_L1__part1';
+      item.disabled = true;   // a write from elsewhere does not stick
+      T.eq(item.disabled, false);
+      App.LivePatches.liveDeleteMenuItem(item);   // twice is once
+      App.state.mode = 'staged';
+      T.eq(item.disabled, true, 'not in Staged construction');
     });
   });
 
@@ -613,6 +894,11 @@
                   viewport: App.Viewport, anchorsModule: App.Anchors };
     var anchor = { id: 'anchor_1', name: 'Anchor 1' };
     App.PROJECT = { custom_parts: [] };
+    saved.api = App.Api;
+    // The server says the Delete takes nothing more with it (`session.deletion`).
+    App.Api = { base: '', get: function () {
+      return Promise.resolve({ stages: [], losses: [], carried: [] });
+    } };
     App.ANCHORS = [anchor];
     App.Viewport = { isVisible: function () { return true; } };
     var removedId = null;
@@ -635,7 +921,7 @@
 
     function restore() {
       App.PROJECT = saved.project; App.ANCHORS = saved.anchors; App.Menu = saved.menu;
-      App.Viewport = saved.viewport; App.Anchors = saved.anchorsModule;
+      App.Viewport = saved.viewport; App.Anchors = saved.anchorsModule; App.Api = saved.api;
     }
 
     App.LivePatches.onTreeContextMenu(event);

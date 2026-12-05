@@ -1897,6 +1897,10 @@ class LayersUpdate(Base):
     # Custom soil bodies, so reassigning one's material is validated against the
     # same library in the same request.
     custom_parts: list[CustomPart] | None = None
+    stages: list[Stage] | None = None
+    """The construction sequence, as a whole: a Delete of a layer a stage switches sends
+    the stages without what it takes away (`session.deletion`) in the same request. None
+    leaves them."""
 
 
 class MaterialsUpdate(Base):
@@ -1929,6 +1933,10 @@ class StructuresUpdate(Base):
     interface_sections: list[InterfaceSection] | None = None
     interfaces: list[Interface] | None = None
     normal_loads: list[NormalLoad] | None = None
+    stages: list[Stage] | None = None
+    """The construction sequence, as a whole: a Delete of a structure a stage switches
+    sends the stages without what it takes away (`session.deletion`) in the same
+    request, so the two are checked as one edit. None leaves them."""
 
 
 class ConditionsUpdate(Base):
@@ -1949,6 +1957,10 @@ class ConditionsUpdate(Base):
 class LinesUpdate(Base):
     """The lines, as one list: what the GUI's Line window sends."""
     lines: list[Line]
+    stages: list[Stage] | None = None
+    """The construction sequence, as a whole: a Delete of a line sends the stages without
+    the soil bodies it cut off, which join up again (`session.deletion`). None leaves
+    them."""
 
 
 class BodyUpdate(Base):

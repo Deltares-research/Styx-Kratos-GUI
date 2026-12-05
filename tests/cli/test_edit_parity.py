@@ -3,7 +3,9 @@
 The two front ends save the same project file through `core.session`, but they do not
 make an edit the same way. `kratos-cli anchor FILE remove strut` calls
 `session.remove_structure`; the GUI's Delete works out the new list in JavaScript and
-sends it (`PATCH /api/project/structures` -> `session.replace_structures`). A rule kept
+sends it (`PATCH /api/project/structures` -> `session.replace_structures`). What else
+the Delete takes with it -- a record, a part out of the stages -- it asks the server
+first (`GET /api/project/deletion` -> `session.deletion`), which the fixture holds too. A rule kept
 in one path and not the other is a project one front end makes and the other refuses,
 as the mesh size of a deleted body was.
 
@@ -79,12 +81,38 @@ def _with_a_drawn_box() -> Project:
     return edits.sized(built)
 
 
+def _switched_in_a_stage(project: Project, key: str) -> Project:
+    """`project` with its stage `install_sheetpile` switching `key` off as well."""
+    listed = [stage.model_copy(deep=True) for stage in project.stages]
+    for stage in listed:
+        if stage.id == "install_sheetpile":
+            stage.deactivate.append(key)
+    return project.model_copy(update={"stages": listed})
+
+
+def _staged_with_a_drawn_box() -> Project:
+    built, _ = session.with_created_part(excavation_project(staged=True), BOX, BRICK)
+    return edits.sized(_switched_in_a_stage(built, "drawn_0"))
+
+
+def _staged_with_a_short_pile() -> Project:
+    """The staged pit with its pile ending above the middle layer's bottom: without that
+    layer the top layer reaches below the toe, and the lowest lift joins the retained
+    soil (the workshop's case)."""
+    return session.update_structure(_pit(staged=True), "sheetpile",
+                                    points=[(6.0, 0.0), (6.0, -8.0)])
+
+
 PROJECTS: dict[str, Callable[[], Project]] = {
     "pit": _pit,
     "pit without strut or contact": lambda: _pit("strut", "wall_contact"),
     "staged pit": lambda: _pit(staged=True),
     "pit with a spare material": _with_a_spare_material,
     "pit with a drawn box": _with_a_drawn_box,
+    "staged pit with a support a stage switches":
+        lambda: _switched_in_a_stage(_pit(staged=True), "roller_front"),
+    "staged pit with a drawn box a stage switches": _staged_with_a_drawn_box,
+    "staged pit with a short pile": _staged_with_a_short_pile,
 }
 
 
@@ -135,6 +163,36 @@ def _stages(project: dict, id: str) -> dict:
     return {"stages": stages}
 
 
+def _deletion(project: dict, kind: str, key: str) -> dict:
+    """What the server says the GUI's Delete takes with it, before it asks
+    (`GET /api/project/deletion`, `session.deletion`)."""
+    return session.deletion(Project.model_validate(project), kind, key)
+
+
+def _key(kind: str, id: str) -> str:
+    """The key the GUI deletes by: a layer's part key, else the record's id."""
+    return f"soil_{id}" if kind == "layer" else id
+
+
+def _unstaged(body: Callable[[dict, str], dict], kind: str) -> Callable[[dict, str], dict]:
+    """The same Delete, after OK in the window that asks (`patches.js` `deleteObject`):
+    with the stages the server said, without what it takes away, as `--from-stages`
+    takes it out of them."""
+    def sent(project: dict, id: str) -> dict:
+        return body(project, id) | {"stages": _deletion(project, kind, _key(kind, id))["stages"]}
+    return sent
+
+
+def _pile_and_its_interface(project: dict, id: str) -> dict:
+    """`beams.js` `remove` of a pile an interface follows, after OK in the window that
+    says the interface goes with it: the loads, the piles and the interfaces without
+    them, and the section library as it is."""
+    return edits.structures_sent(project, beams=edits.without(project["beams"], id),
+                                 beam_sections=project["beam_sections"],
+                                 interfaces=[i for i in project["interfaces"]
+                                             if i["structure"] != id])
+
+
 def _materials(project: dict, id: str) -> dict:
     """The Material sets window's Delete, then its OK: the library without it, and the
     water edited in the same window, as it was."""
@@ -157,6 +215,9 @@ class Case:
     """The key of `PROJECTS` the case starts from."""
     method: str = "PATCH"
     refused: bool = False
+    kind: str | None = None
+    """For `LivePatches.deleteObject`: the kind it deletes, whose `GET
+    /api/project/deletion` answer the fixture holds for the GUI to read first."""
 
     @property
     def target(self) -> str:
@@ -211,12 +272,64 @@ CASES = [
          "DELETE /api/project/bodies/", "LivePatches.deleteBody",
          "/api/project/bodies/soil_L_top__lift3", None, project="staged pit",
          method="DELETE"),
-    Case("a sheet pile an anchor hangs from", ("beam", "remove", "sheetpile"),
-         "App.Beams.remove", "Beams.remove", STRUCTURES,
-         _structures("beams", "beam_sections"), refused=True),
+    # A pile takes the interface that follows it with it, after the window that says
+    # so; the anchor on it stays, as an anchor needs no structure.
+    Case("a sheet pile, with the interface that follows it", ("beam", "remove", "sheetpile"),
+         "App.Beams.remove", "LivePatches.deleteObject", STRUCTURES,
+         _pile_and_its_interface, kind="beam"),
     Case("an anchor a stage switches on", ("anchor", "remove", "strut"),
          "App.Anchors.remove", "Anchors.remove", STRUCTURES,
          _structures("anchors", "anchor_sections"), project="staged pit", refused=True),
+    # The Delete of a record a stage switches asks first, then takes it out of the
+    # stages too, as `--from-stages` does.
+    Case("an anchor a stage switches on, out of the stages too",
+         ("anchor", "remove", "--from-stages", "strut"), "App.Anchors.remove",
+         "LivePatches.deleteObject", STRUCTURES,
+         _unstaged(_structures("anchors", "anchor_sections"), "anchor"),
+         project="staged pit", kind="anchor"),
+    Case("an interface a stage switches on, out of the stages too",
+         ("interface", "remove", "--from-stages", "wall_contact"), "App.Interfaces.remove",
+         "LivePatches.deleteObject", STRUCTURES,
+         _unstaged(_structures("interfaces", "interface_sections"), "interface"),
+         project="staged pit", kind="interface"),
+    Case("a line load a stage switches on, out of the stages too",
+         ("load", "remove", "--from-stages", "surcharge"), "App.Loads.remove",
+         "LivePatches.deleteObject", STRUCTURES, _unstaged(_loads, "load"),
+         project="staged pit", kind="load"),
+    Case("a normal load stages switch, out of the stages too",
+         ("normal-load", "remove", "--from-stages", "water_1"), "App.NormalLoads.remove",
+         "LivePatches.deleteObject", STRUCTURES,
+         _unstaged(_structures("normal_loads", None), "normal_load"),
+         project="staged pit", kind="normal_load"),
+    Case("a support a stage switches off, out of the stages too",
+         ("boundary", "remove", "--from-stages", "roller_front"),
+         "App.BoundaryConditions.remove", "LivePatches.deleteObject",
+         "/api/project/conditions", _unstaged(_conditions, "condition"),
+         project="staged pit with a support a stage switches", kind="condition"),
+    Case("a soil layer stages switch parts of, in the model tree, out of the stages too",
+         ("layer", "remove", "--from-stages", "L_top"), "App.SoilLayersDialog.removeById",
+         "LivePatches.deleteObject", "/api/project/layers",
+         _unstaged(_layers_from_the_tree, "layer"), project="staged pit", kind="layer"),
+    Case("a custom volume a stage switches off, out of the stages too",
+         ("volume", "remove", "--from-stages", "drawn_0"), "DELETE /api/geometry/parts/",
+         "LivePatches.deleteObject", "/api/geometry/parts/drawn_0?from_stages=true", None,
+         project="staged pit with a drawn box a stage switches", method="DELETE",
+         kind="part"),
+    # A Delete can also take away a soil part it does not name: the lift a line, a pile
+    # or a layer cut off joins the soil next to it, so the stages lose it too.
+    Case("a staged sheet pile, with its interface and the lifts it cut off",
+         ("beam", "remove", "--from-stages", "sheetpile"), "App.Beams.remove",
+         "LivePatches.deleteObject", STRUCTURES,
+         _unstaged(_pile_and_its_interface, "beam"), project="staged pit", kind="beam"),
+    Case("a line that cut off a lift a stage digs, out of the stages too",
+         ("line", "remove", "--from-stages", "floor_2"), "App.Lines.remove",
+         "LivePatches.deleteObject", "/api/project/lines", _unstaged(_lines, "line"),
+         project="staged pit", kind="line"),
+    Case("a soil layer whose removal joins a lift to the soil next to it",
+         ("layer", "remove", "--from-stages", "L_mid"), "App.SoilLayersDialog.removeById",
+         "LivePatches.deleteObject", "/api/project/layers",
+         _unstaged(_layers_from_the_tree, "layer"), project="staged pit with a short pile",
+         kind="layer"),
 ]
 
 
@@ -312,7 +425,10 @@ def document() -> dict:
         project = projects[case.project]
         cases.append({"title": case.title, "call": case.call, "target": case.target,
                       "method": case.method, "route": case.route, "project": case.project,
-                      "body": case.body(project, case.target) if case.body else None})
+                      "body": case.body(project, case.target) if case.body else None,
+                      "kind": case.kind,
+                      "deletion": (_deletion(project, case.kind, _key(case.kind, case.target))
+                                   if case.kind else None)})
     return {"projects": projects, "cases": cases}
 
 

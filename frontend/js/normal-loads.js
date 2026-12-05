@@ -153,13 +153,16 @@ App.NormalLoads = (function () {
       });
   }
 
-  function remove(id) {
+  /* `stages`, when given, goes in the same request: the stages without what the Delete
+     takes away (`session.deletion`), so it is taken out of the stages that switch it. */
+  function remove(id, stages) {
     var record = collection().filter(function (item) { return item.id === id; })[0];
     if (!record) return Promise.resolve(false);
     var all = copy(storedNormalLoads()).filter(function (item) { return item.id !== id; });
     if (App.state && App.state.selection === id && App.selectObject) App.selectObject(null);
-    return patch({ loads: copy(storedLoads()), normal_loads: all },
-                 'Deleted normal load ' + record.name + '.');
+    var body = { loads: copy(storedLoads()), normal_loads: all };
+    if (stages) body.stages = stages;
+    return patch(body, 'Deleted normal load ' + record.name + '.');
   }
 
   function input(value, step) {

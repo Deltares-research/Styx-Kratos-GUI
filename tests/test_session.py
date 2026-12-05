@@ -17,7 +17,7 @@ from pydantic import ValidationError
 
 from core import session
 from core.model import stages
-from core.model.schemas import (FULL_BUILD_BLOCKS, Deck, DimensionUpdate, LayersUpdate,
+from core.model.schemas import (FULL_BUILD_BLOCKS, Deck, DimensionUpdate, LayersUpdate, LinesUpdate,
                                 MaterialsUpdate, MeshRequest, Stage, StagesUpdate, Project, StructuresUpdate, UnitsUpdate,
                                 WaterLevel, WaterUpdate)
 from core.model.templates import blank_project, seed_project
@@ -402,6 +402,216 @@ def test_a_part_a_stage_uses_is_not_removed():
 
     with pytest.raises(session.EditRefused, match="dig_1.*drawn_0"):
         session.without_custom_parts(project, ["drawn_0"])
+
+
+def test_a_part_a_stage_uses_goes_out_of_the_stages_too_when_asked():
+    project = with_box(seed_project())
+    project = session.replace_stages(project, StagesUpdate(stages=[
+        Stage(id="initial", name="Initial stage"),
+        Stage(id="dig_1", name="Dig", parent="initial", deactivate=["drawn_0", "soil_L1"])]))
+
+    edited = session.without_custom_part(project, "drawn_0", from_stages=True)
+
+    assert edited.custom_parts == []
+    assert edited.stages[1].deactivate == ["soil_L1"]
+
+
+# ── Deleting what a stage switches ──────────────────────────────────────────
+#
+# Refused unless asked, as which stages lose a part is a modelling decision; asked
+# (`from_stages`, the GUI's Delete after its OK, `kratos-cli ... remove --from-stages`),
+# the part goes out of every stage with it -- and so does a piece of soil that joins
+# the soil next to it once the line, layer or pile that cut it off is gone.
+
+def _switched(project, key: str) -> list[str]:
+    """The stages that switch the part `key` on or off."""
+    return [stage.id for stage in project.stages
+            if key in stage.activate + stage.deactivate]
+
+
+def test_a_structure_a_stage_switches_is_refused_naming_the_stages_and_the_way_out():
+    with pytest.raises(session.EditRefused,
+                       match=r"stage 'initial' names strut; stage 'install_strut' names "
+                             r"strut\); take it out of those stages first, or delete it "
+                             r"with --from-stages"):
+        session.remove_structure(excavation_project(staged=True), "strut")
+
+
+def test_a_structure_goes_out_of_every_stage_with_from_stages():
+    project = excavation_project(staged=True)
+
+    edited = session.remove_structure(project, "strut", from_stages=True)
+
+    assert "strut" not in [anchor.id for anchor in edited.anchors]
+    assert _switched(edited, "strut") == []
+    # Nothing else in the stages changed.
+    assert [(s.id, [k for k in s.activate if k != "strut"],
+             [k for k in s.deactivate if k != "strut"]) for s in project.stages] \
+        == [(s.id, s.activate, s.deactivate) for s in edited.stages]
+
+
+def test_a_pile_takes_its_interface_with_it_and_leaves_its_anchor():
+    """An interface follows the pile and has nothing else to hold it; an anchor needs no
+    structure, so its head is a node of the soil then."""
+    edited = session.remove_structure(excavation_project(staged=False), "sheetpile")
+
+    assert edited.beams == [] and edited.interfaces == []
+    assert [anchor.id for anchor in edited.anchors] == ["strut"]
+
+
+def test_a_staged_pile_goes_with_its_interface_and_the_lifts_it_cut_off():
+    """Without the pile the excavation lifts join the retained soil, so they are no
+    parts any more: the stages that dig them lose them too."""
+    project = excavation_project(staged=True)
+    with pytest.raises(session.EditRefused,
+                       match=r"stage 'dig_1' names soil_L_top__lift1"):
+        session.remove_structure(project, "sheetpile")
+
+    edited = session.remove_structure(project, "sheetpile", from_stages=True)
+
+    assert [(s.id, s.activate, s.deactivate) for s in edited.stages][:4] == [
+        ("initial", [], ["strut", "surcharge", "water_1", "water_2", "water_3"]),
+        ("null_step", [], []),
+        ("install_sheetpile", ["surcharge"], []),
+        ("dig_1", ["water_1"], [])]
+
+
+def test_a_layer_goes_out_of_the_stages_with_the_pieces_cut_off_it():
+    project = excavation_project(staged=True)
+    with pytest.raises(session.EditRefused, match="cannot remove a layer a stage still uses"):
+        session.remove_layer(project, "L_top")
+
+    edited = session.remove_layer(project, "L_top", from_stages=True)
+
+    assert [layer.id for layer in edited.layers] == ["L_mid", "L_bot"]
+    assert [key for stage in edited.stages for key in stage.deactivate
+            if key.startswith("soil_L_top")] == []
+
+
+def test_removing_a_layer_below_a_lift_that_then_joins_up_takes_the_lift_out():
+    """The case of the workshop: a short pile, and the layer under the lifts removed.
+    The top layer closes the gap and reaches below the pile's toe, so the lowest lift
+    joins the soil on the other side of the pile."""
+    project = session.update_structure(excavation_project(staged=True), "sheetpile",
+                                       points=[(6.0, 0.0), (6.0, -8.0)])
+    with pytest.raises(session.EditRefused, match=r"stage 'dig_3' names soil_L_top__lift3"):
+        session.remove_layer(project, "L_mid")
+
+    edited = session.remove_layer(project, "L_mid", from_stages=True)
+
+    assert [layer.id for layer in edited.layers] == ["L_top", "L_bot"]
+    assert _switched(edited, "soil_L_top__lift3") == []
+    assert _switched(edited, "soil_L_top__lift2") == ["dig_2"]
+
+
+def test_removing_a_line_takes_the_lift_it_cut_off_out_of_the_stages():
+    project = excavation_project(staged=True)
+    with pytest.raises(session.EditRefused, match=r"stage 'dig_3' names soil_L_top__lift3"):
+        session.remove_line(project, "floor_2")
+
+    edited = session.remove_line(project, "floor_2", from_stages=True)
+
+    assert [line.id for line in edited.lines] == ["floor_1"]
+    assert _switched(edited, "soil_L_top__lift3") == []
+
+
+def test_a_layer_no_stage_switches_is_removed_as_before():
+    edited = session.remove_layer(excavation_project(staged=True), "L_bot")
+    assert [layer.id for layer in edited.layers] == ["L_top", "L_mid"]
+
+
+def test_a_condition_a_stage_switches_goes_out_of_the_stages_with_from_stages():
+    project = excavation_project(staged=True)
+    listed = [stage.model_copy(deep=True) for stage in project.stages]
+    listed[2].deactivate.append("roller_front")
+    project = project.model_copy(update={"stages": listed})
+    with pytest.raises(session.EditRefused, match="still switches"):
+        session.remove_condition(project, "roller_front")
+
+    edited = session.remove_condition(project, "roller_front", from_stages=True)
+
+    assert "roller_front" not in [c.id for c in edited.boundary_conditions]
+    assert _switched(edited, "roller_front") == []
+
+
+def test_the_stages_of_a_deck_are_not_changed_by_a_delete():
+    project = excavation_project(staged=True).model_copy(
+        update={"deck": Deck(directory="C:/decks/pit")})
+    with pytest.raises(session.DeckReadOnly):
+        session.remove_structure(project, "strut", from_stages=True)
+
+
+def test_deletion_says_what_a_delete_takes_with_it_and_stores_nothing():
+    """What the GUI's Delete window says before anything is deleted: the parts each stage
+    loses, with the names the user sees, and what goes with the object."""
+    project = excavation_project(staged=True)
+
+    said = session.deletion(project, "beam", "sheetpile")
+
+    assert said["carried"] == [{"id": "wall_contact", "name": "Interface",
+                                "noun": "interface"}]
+    assert [(loss["id"], loss["parts"]) for loss in said["losses"]] == [
+        ("initial", ["sheetpile", "wall_contact"]),
+        ("install_sheetpile", ["sheetpile", "wall_contact"]),
+        ("dig_1", ["soil_L_top__lift1"]), ("dig_2", ["soil_L_top__lift2"]),
+        ("dig_3", ["soil_L_top__lift3"])]
+    assert said["losses"][2]["labels"] == [project.soil_body_labels["soil_L_top__lift1"]]
+    assert said["stages"] == [stage.model_dump(mode="json") for stage in
+                              session.remove_structure(project, "sheetpile",
+                                                       from_stages=True).stages]
+    assert [beam.id for beam in project.beams] == ["sheetpile"], "nothing is changed"
+
+
+def test_deletion_of_what_nothing_else_needs_says_nothing_more():
+    said = session.deletion(excavation_project(staged=True), "layer", "soil_L_bot")
+    assert (said["losses"], said["carried"]) == ([], [])
+
+
+def test_deletion_refuses_as_the_remove_refuses():
+    with pytest.raises(session.EditRefused, match="cannot delete a borehole"):
+        session.deletion(excavation_project(staged=True), "borehole", "b1")
+    with pytest.raises(session.UnknownRecord):
+        session.deletion(excavation_project(staged=True), "beam", "no_such_pile")
+
+
+def test_a_structures_edit_carries_the_stages_with_it():
+    """What the GUI's Delete sends after its OK: the list without the anchor, and the
+    stages without it, checked as one edit."""
+    project = excavation_project(staged=True)
+    update = StructuresUpdate(
+        loads=project.loads, anchors=[], anchor_sections=project.anchor_sections,
+        stages=session.deletion(project, "anchor", "strut")["stages"])
+
+    edited = session.replace_structures(project, update)
+
+    assert edited.anchors == []
+    assert _switched(edited, "strut") == []
+    with pytest.raises(session.DeckReadOnly):
+        session.replace_structures(project.model_copy(
+            update={"deck": Deck(directory="C:/decks/pit")}), update)
+
+
+def test_a_layers_edit_carries_the_stages_with_it():
+    project = excavation_project(staged=True)
+    layers = [layer.model_copy() for layer in project.layers[1:]]
+    layers[0] = layers[0].model_copy(update={"top": project.layers[0].top})
+    update = LayersUpdate(layers=layers,
+                          stages=session.deletion(project, "layer", "soil_L_top")["stages"])
+
+    edited = session.replace_layers(project, update)
+
+    assert [layer.id for layer in edited.layers] == ["L_mid", "L_bot"]
+
+
+def test_a_lines_edit_carries_the_stages_with_it():
+    project = excavation_project(staged=True)
+    update = LinesUpdate(lines=project.lines[:1],
+                         stages=session.deletion(project, "line", "floor_2")["stages"])
+
+    edited = session.replace_lines(project, update)
+
+    assert [line.id for line in edited.lines] == ["floor_1"]
+    assert _switched(edited, "soil_L_top__lift3") == []
 
 
 def test_removing_a_part_that_is_not_there_is_refused():
@@ -902,14 +1112,7 @@ def test_a_structure_lookup_in_an_empty_project_says_there_are_none():
         session.find_structure(blank_project(), "missing")
 
 
-def test_a_pile_carrying_an_anchor_or_an_interface_is_not_removed():
-    project = excavation_project(staged=False)
-
-    with pytest.raises(session.EditRefused, match="strut, wall_contact"):
-        session.remove_structure(project, "sheetpile")
-
-
-def test_a_wall_carrying_a_three_dimensional_anchor_is_not_removed():
+def test_a_wall_carrying_a_three_dimensional_anchor_leaves_the_anchor():
     from core.model import drafts
 
     project, _ = session.set_dimension(seed_project(), DimensionUpdate(dimension=3))
@@ -918,11 +1121,13 @@ def test_a_wall_carrying_a_three_dimensional_anchor_is_not_removed():
     anchor = drafts.anchor(project, id="anchor")
     project = session.add_structure(project, anchor, drafts.section_for(project, anchor))
 
-    with pytest.raises(session.EditRefused, match="support_wall carries anchor"):
-        session.remove_structure(project, "support_wall")
+    edited = session.remove_structure(project, "support_wall")
+
+    assert [a.id for a in edited.anchors] == ["anchor"]
+    assert not edited.anchor_on_structure(edited.anchors[0])
 
 
-def test_a_pile_carrying_a_point_load_above_the_ground_is_not_removed():
+def test_a_pile_takes_the_point_load_above_the_ground_on_it_with_it():
     from core.model import drafts
 
     project = plane_strain()
@@ -935,8 +1140,11 @@ def test_a_pile_carrying_a_point_load_above_the_ground_is_not_removed():
     load = drafts.point_load(project, at=(x, project.domain.y_top + 1), id="pile_load")
     project = session.add_structure(project, load)
 
-    with pytest.raises(session.EditRefused, match="pile carries pile_load"):
-        session.remove_structure(project, "pile")
+    assert [r.id for r in session.carried_by(project, "pile")] == ["pile_load"]
+    edited = session.remove_structure(project, "pile")
+
+    assert edited.beams == []
+    assert [r.id for r in edited.loads] == [r.id for r in project.loads if r.id != "pile_load"]
 
 
 def test_a_structure_a_stage_names_is_not_removed():
@@ -1080,7 +1288,8 @@ def test_every_edit_makes_its_result_through_the_one_rule():
                and call.func.attr == "model_validate"
                and getattr(call.func.value, "id", None) == "Project"}
 
-    assert callers == {"load", "_edited"}
+    # `_stage_losses` only reads which parts a trial model has; its model is no result.
+    assert callers == {"load", "_edited", "_stage_losses"}
 
 
 def test_a_section_is_added_changed_and_removed():

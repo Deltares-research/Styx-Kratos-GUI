@@ -100,7 +100,15 @@
       };
     }
     App.Api = { base: '', told: function (reply) { return reply; },
-                patch: recorded('PATCH'), post: recorded('POST'), put: recorded('PUT') };
+                patch: recorded('PATCH'), post: recorded('POST'), put: recorded('PUT'),
+                // What the server says a Delete takes with it, read before the Delete
+                // (`session.deletion`): it asks, and changes nothing.
+                get: function (path) {
+                  if (path.indexOf('/api/project/deletion/') === 0 && c.deletion) {
+                    return Promise.resolve(copy(c.deletion));
+                  }
+                  return Promise.reject(new Error('no answer for GET ' + path));
+                } };
     window.fetch = function (url, options) {
       sent.push({ method: (options && options.method) || 'GET', path: url, body: null });
       return Promise.resolve({ ok: true, status: 200, json: answer });
@@ -196,6 +204,23 @@
        `deleteBodyPart`, after its OK). */
     'LivePatches.deleteBody': function (c) {
       return App.LivePatches.deleteBody(c.target);
+    },
+    /* The Delete that takes more than the record (patches.js `deleteObject`, as the
+       Model explorer, the Selection explorer and the Delete key call it): a part out of
+       the stages, or a record with it. OK in the window that asks, and the record goes
+       as the server said. A layer by its id. */
+    'LivePatches.deleteObject': function (c) {
+      var asked = [];
+      App.Dialogs.open = function (opts) {
+        asked.push(opts.title);
+        opts.buttons[0].onClick();
+        if (opts.onClose) opts.onClose();
+        return { close: function () {} };
+      };
+      var key = c.kind === 'layer' ? 'soil_' + c.target : c.target;
+      T.eq(App.LivePatches.objectKind(key), c.kind, 'the Model explorer knows the kind');
+      return App.LivePatches.deleteObject(c.kind, key)
+        .then(function () { T.eq(asked.length, 1, 'one window asks first'); });
     },
     /* The command box: `cleargeometry`. */
     'Command.run': function () { return App.Command.run('cleargeometry'); }

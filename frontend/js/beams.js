@@ -86,6 +86,10 @@ App.Beams = (function () {
     return (App.PROJECT && App.PROJECT.loads) || [];
   }
 
+  function storedInterfaces() {
+    return (App.PROJECT && App.PROJECT.interfaces) || App.INTERFACES || [];
+  }
+
   /* A sheet pile is authored in the 2D x-y section and nowhere else: that is the
      plane the confirmed beam elements describe. A wall or a member is authored in
      the solid model, for the mirror of that reason. */
@@ -363,15 +367,24 @@ App.Beams = (function () {
       });
   }
 
-  function remove(id) {
+  /* `stages`, when given, goes in the same request: the stages without what the Delete
+     takes away (`session.deletion`), so it is taken out of the stages that switch it.
+     `carried` are the ids of what goes with it, as only it holds them
+     (`session.carried_by`): the interfaces that follow it and the point loads on it
+     above the ground. */
+  function remove(id, stages, carried) {
     var beam = collection().filter(function (item) { return item.id === id; })[0];
     if (!beam) return Promise.resolve(false);
     var beams = copy(storedBeams()).filter(function (item) { return item.id !== id; });
+    var going = carried || [];
+    function kept(item) { return going.indexOf(item.id) < 0; }
     if (App.state && App.state.selection === id && App.selectObject) App.selectObject(null);
     // The sections stay: a profile is a reusable library entry, not something the
     // last structure using it takes with it.
-    var body = Object.assign({ loads: copy(storedLoads()), beams: beams },
+    var body = Object.assign({ loads: copy(storedLoads()).filter(kept), beams: beams },
                              libraries(beam, copy(sections(beam))));
+    if (going.length) body.interfaces = copy(storedInterfaces()).filter(kept);
+    if (stages) body.stages = stages;
     return patch(body, 'Deleted ' + noun(beam) + ' ' + beam.name + '.');
   }
 

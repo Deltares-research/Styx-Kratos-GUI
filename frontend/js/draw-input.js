@@ -395,5 +395,8 @@ App.DrawInput = (function () {
     App.Viewport.resize();
   }
   
-  return { start: start, cancel: cancel, handleCommand: handleCommand };
+  /* Whether a drawing is under way: keys such as Delete then belong to it. */
+  function isActive() { return !!activeMode; }
+
+  return { start: start, cancel: cancel, handleCommand: handleCommand, isActive: isActive };
 })();
