@@ -622,7 +622,7 @@ App.Model = (function () {
       ['Edit', '', '', false, { kind: 'button', text: 'Edit condition…',
         run: function () { if (App.BoundaryConditions) App.BoundaryConditions.edit(record.id); } }],
       ['Delete', '', '', false, { kind: 'button', text: 'Delete condition',
-        run: function () { if (App.BoundaryConditions) App.BoundaryConditions.remove(record.id); } }]
+        run: function () { deleted('condition', record.id); } }]
     ];
     var what = [];
     if (support) {
@@ -887,6 +887,13 @@ App.Model = (function () {
   /* ── Derived: the selection-explorer property grid ───────────── */
 
   function fixed(v) { return v.toFixed(3); }
+
+  /* A Delete button of the Selection explorer: the Model explorer's Delete
+     (js/patches.js `deleteObject`), which asks first when a stage switches the object
+     and then takes it out of the stages too. */
+  function deleted(kind, id) {
+    if (App.LivePatches) return App.LivePatches.deleteObject(kind, id);
+  }
 
   /* The domain is one object for the whole project, so these rows edit the model
      rather than the selected layer. Mirrors the server's ordering validator
@@ -1162,7 +1169,7 @@ App.Model = (function () {
     geometry.push(['Length', fixed(panelLength(panel)), 'm', true]);
     geometry.push(['Height', fixed(panel.y_top - panel.y_toe), 'm', true]);
     geometry.push(['Delete', '', '', false, { kind: 'button', text: 'Delete wall',
-      run: function () { if (App.Beams) App.Beams.remove(panel.id); } }]);
+      run: function () { deleted('beam', panel.id); } }]);
     return {
       title: panel.name, icon: 'wall',
       groups: {
@@ -1191,7 +1198,7 @@ App.Model = (function () {
     });
     geometry.push(['Length', fixed(memberLength(member)), 'm', true]);
     geometry.push(['Delete', '', '', false, { kind: 'button', text: 'Delete member',
-      run: function () { if (App.Beams) App.Beams.remove(member.id); } }]);
+      run: function () { deleted('beam', member.id); } }]);
     return {
       title: member.name, icon: 'beam',
       groups: {
@@ -1221,7 +1228,7 @@ App.Model = (function () {
     });
     geometry.push(['Length', fixed(beamLength(beam)), 'm', true]);
     geometry.push(['Delete', '', '', false, { kind: 'button', text: 'Delete sheet pile',
-      run: function () { if (App.Beams) App.Beams.remove(beam.id); } }]);
+      run: function () { deleted('beam', beam.id); } }]);
     return {
       title: beam.name, icon: 'wall',
       groups: {
@@ -1382,7 +1389,7 @@ App.Model = (function () {
     geometry.push(['Inclination', fixed(App.Anchors ? App.Anchors.inclination(anchor) : 0),
                    '°', true]);
     geometry.push(['Delete', '', '', false, { kind: 'button', text: 'Delete anchor',
-      run: function () { if (App.Anchors) App.Anchors.remove(anchor.id); } }]);
+      run: function () { deleted('anchor', anchor.id); } }]);
     return {
       title: anchor.name, icon: 'anchor',
       groups: {
@@ -1413,7 +1420,7 @@ App.Model = (function () {
       ['Length', fixed(App.Anchors ? App.Anchors.length(anchor) : 0), 'm', true],
       ['Inclination', fixed(App.Anchors ? App.Anchors.inclination(anchor) : 0), '°', true],
       ['Delete', '', '', false, { kind: 'button', text: 'Delete anchor',
-        run: function () { if (App.Anchors) App.Anchors.remove(anchor.id); } }]
+        run: function () { deleted('anchor', anchor.id); } }]
     ];
     return {
       title: anchor.name, icon: 'anchor',
@@ -1750,7 +1757,7 @@ App.Model = (function () {
     geometry.push(['Edit', '', '', false, { kind: 'button', text: 'Edit interface…',
       run: function () { if (App.Interfaces) App.Interfaces.edit(record.id); } }]);
     geometry.push(['Delete', '', '', false, { kind: 'button', text: 'Delete interface',
-      run: function () { if (App.Interfaces) App.Interfaces.remove(record.id); } }]);
+      run: function () { deleted('interface', record.id); } }]);
 
     function check(s) { return App.Interfaces ? App.Interfaces.validateSection(s) : null; }
     var I = App.Interfaces;
@@ -1909,7 +1916,7 @@ App.Model = (function () {
           ['Delete', '', '', false, { kind: 'button', text: 'Delete line',
             run: function () {
               // A refusal is already in the log, with its reason.
-              if (App.Lines) App.Lines.remove(record.id).catch(function () {});
+              Promise.resolve(deleted('line', record.id)).catch(function () {});
             } }]
         ],
         'Geometry': geometry
@@ -1974,7 +1981,7 @@ App.Model = (function () {
     geometry.push(['Length',
                    fixed(App.NormalLoads ? App.NormalLoads.length(record) : 0), 'm', true]);
     geometry.push(['Delete', '', '', false, { kind: 'button', text: 'Delete normal load',
-      run: function () { if (App.NormalLoads) App.NormalLoads.remove(record.id); } }]);
+      run: function () { deleted('normal_load', record.id); } }]);
 
     /* The magnitude is always here and always editable, whichever mode the load is
        in: it is the field people come to this panel to change, and one that appears
@@ -2051,7 +2058,7 @@ App.Model = (function () {
       ['Area', fixed((load.x1 - load.x0) * (load.z1 - load.z0)), 'm²', true]
     ];
     geometry.push(['Delete', '', '', false, { kind: 'button', text: 'Delete load',
-      run: function () { if (App.Loads) App.Loads.remove(load.id); } }]);
+      run: function () { deleted('load', load.id); } }]);
     return {
       title: load.name, icon: 'load',
       groups: {

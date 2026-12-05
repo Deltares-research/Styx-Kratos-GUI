@@ -22,7 +22,8 @@ import argparse
 from cli.terminal.files import read
 from cli.terminal.output import Answer, CommandError
 from cli.terminal.words import (NAME_HELP, action, assignments, coordinates, edited, existing,
-                                given, id_and_name, id_help, named_ids, noun)
+                                from_stages, given, id_and_name, id_help, named_ids, noun,
+                                unstaged)
 from core import session
 from core.model import drafts
 from core.model.schemas import Project
@@ -227,6 +228,7 @@ def _register_beams(commands, common) -> None:
         change.set_defaults(kinds=(kind,))
         remove = action(actions, common, "remove", remove_structure)
         existing(remove, name)
+        from_stages(remove)
         remove.set_defaults(kinds=(kind,))
 
 
@@ -274,6 +276,7 @@ def _register_anchors(commands, common) -> None:
     change.set_defaults(kinds=("anchor", "anchor3d"))
     remove = action(actions, common, "remove", remove_structure)
     existing(remove, "anchor")
+    from_stages(remove)
     remove.set_defaults(kinds=("anchor", "anchor3d"))
 
 
@@ -316,6 +319,7 @@ def _register_interfaces(commands, common) -> None:
     change.set_defaults(kinds=("interface",))
     remove = action(actions, common, "remove", remove_structure)
     existing(remove, "interface")
+    from_stages(remove)
     remove.set_defaults(kinds=("interface",))
 
 
@@ -365,6 +369,7 @@ def _register_loads(commands, common) -> None:
     change.set_defaults(kinds=("point", "line", "surface"))
     remove = action(actions, common, "remove", remove_structure)
     existing(remove, "load")
+    from_stages(remove)
     remove.set_defaults(kinds=("point", "line", "surface"))
 
     actions = noun(commands, common, "normal-load",
@@ -383,6 +388,7 @@ def _register_loads(commands, common) -> None:
     change.set_defaults(kinds=("normal",))
     remove = action(actions, common, "remove", remove_structure)
     existing(remove, "normal load", "normal-load")
+    from_stages(remove)
     remove.set_defaults(kinds=("normal",))
 
 
@@ -473,8 +479,9 @@ def update_structure(args: argparse.Namespace) -> Answer:
 def remove_structure(args: argparse.Namespace) -> Answer:
     project = read(args)
     record = _own(project, args.id, args.kinds)
-    return edited(args, session.remove_structure(project, args.id),
-                  f"removed {NOUNS[record.kind]} {args.id}")
+    after = session.remove_structure(project, args.id, from_stages=args.from_stages)
+    return edited(args, after, f"removed {NOUNS[record.kind]} {args.id}"
+                  + unstaged(project, after, args.id))
 
 
 def _own(project: Project, id: str, kinds: tuple[str, ...]):

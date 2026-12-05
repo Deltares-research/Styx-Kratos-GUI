@@ -211,11 +211,15 @@ App.Loads = (function () {
       });
   }
 
-  function remove(id) {
+  /* `stages`, when given, goes in the same request: the stages without what the Delete
+     takes away (`session.deletion`), so it is taken out of the stages that switch it. */
+  function remove(id, stages) {
     var load = collection().filter(function (item) { return item.id === id; })[0];
     if (!load) return Promise.resolve(false);
     var loads = copy(storedCollection()).filter(function (item) { return item.id !== id; });
-    return App.Api.patch('/api/project/structures', { loads: loads })
+    var body = { loads: loads };
+    if (stages) body.stages = stages;
+    return App.Api.patch('/api/project/structures', body)
       .then(function (response) {
         App.Model.apply(response.project);
         if (App.state && App.state.selection === id && App.selectObject) App.selectObject(null);
@@ -225,6 +229,12 @@ App.Loads = (function () {
         if (App.Explorer && App.state) App.Explorer.mountTree(App.state.mode);
         if (App.Command && App.Command.ok) App.Command.ok('Deleted load ' + load.name + '.');
         return true;
+      }, function (error) {
+        // Nothing changed on the server, so the model on screen is still right.
+        if (App.Command && App.Command.err) {
+          App.Command.err('Could not delete load ' + load.name + ': ' + error.message);
+        }
+        throw error;
       });
   }
 

@@ -637,12 +637,16 @@ App.BoundaryConditions = (function () {
       });
   }
 
-  function remove(id) {
+  /* `stages`, when given, goes in the same request: the stages without what the Delete
+     takes away (`session.deletion`), so it is taken out of the stages that switch it. */
+  function remove(id, stages) {
     var record = find(id);
     if (!record) return Promise.resolve(false);
     if (App.state && App.state.selection === id && App.selectObject) App.selectObject(null);
-    return saveAll(records().filter(function (item) { return item.id !== id; }),
-                   'Deleted boundary condition ' + record.name + '.');
+    var kept = records().filter(function (item) { return item.id !== id; });
+    var message = 'Deleted boundary condition ' + record.name + '.';
+    if (!stages) return saveAll(kept, message);
+    return send({ boundary_conditions: copy(kept), stages: stages }, message);
   }
 
   /* Whether the conditions `ids` are exported: 'on', 'off', or 'mixed' when they differ.

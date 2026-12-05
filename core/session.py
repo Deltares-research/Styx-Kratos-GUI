@@ -33,6 +33,8 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from core import scripting
 from core.kratos import materials
 from core.model import drafts, migration, regions, soil_models, stages, units
@@ -40,11 +42,11 @@ from core.model.load_translation import translate as translate_loads
 from core.model.schemas import (DRY, INTERPOLATE, PHREATIC, SOIL_WATERS, STAGE_VALUES, ConditionsUpdate, CustomPart, DimensionUpdate,
                                 LayersUpdate,
                                 Line, LinesUpdate,
-                                MaterialsUpdate, MeshRequest, Panel, StagesUpdate, Project,
+                                MaterialsUpdate, MeshRequest, StagesUpdate, Project,
                                 StructuresUpdate,
                                 UnitsUpdate, WaterLevel, WaterUpdate, followed_tolerance,
                                 numbered_name,
-                                point_on_panel, point_on_polyline)
+                                point_on_polyline)
 from core.model.wall_translation import translate as translate_walls
 
 
@@ -348,6 +350,9 @@ def replace_layers(project: Project, update: LayersUpdate) -> Project:
         payload["water"] = update.water.model_dump()
     if update.custom_parts is not None:
         payload["custom_parts"] = [part.model_dump() for part in update.custom_parts]
+    if update.stages is not None:
+        _stages_of_a_deck_are_read_only(project)
+        payload["stages"] = [stage.model_dump() for stage in update.stages]
     _domain_from_layers(payload)
     _parts_take_their_layers_material(project, payload)
     return _edited(project, payload)
@@ -428,6 +433,9 @@ def replace_structures(project: Project, update: StructuresUpdate) -> Project:
         records = getattr(update, kind)
         if records is not None:
             payload[kind] = [record.model_dump() for record in records]
+    if update.stages is not None:
+        _stages_of_a_deck_are_read_only(project)
+        payload["stages"] = [stage.model_dump() for stage in update.stages]
     return _edited(project, payload)
 
 
@@ -628,35 +636,73 @@ def with_imported_part(project: Project, filename: str | None, built: dict,
     return edited, part
 
 
-def without_custom_parts(project: Project, keys: list[str]) -> Project:
-    """`project` minus the custom parts `keys`, validated like any other edit.
+def _stage_losses(payload: dict) -> dict[str, list[str]]:
+    """The parts each stage of `payload` switches that the model of `payload` does not
+    have, by stage id: what a delete takes away from the stages. That is the part
+    deleted, a record that goes with it, and also a piece of soil that is no piece any
+    more -- with the lines or the layer that cut it gone, it joins the soil next to it.
 
-    A part a stage still names is refused, not quietly unstaged: which stages should
-    lose it is a modelling decision. Left to validation instead, the project would be
-    one every later edit fails on with "names no such part". A mesh size for the part
-    goes with it -- it describes nothing else.
-    """
-    gone = set(keys)
-    # A piece a line cut off the part goes with it.
-    pieces = {key for key, *_ in project.soil_bodies() if key.partition("__")[0] in gone}
-    users = [(stage.id, sorted((gone | pieces) & set(stage.activate + stage.deactivate)))
-             for stage in project.stages]
-    users = [(stage, named) for stage, named in users if named]
-    if users:
-        listed = "; ".join(f"stage {stage!r} names {', '.join(named)}"
-                           for stage, named in users)
-        raise EditRefused(f"cannot delete a part that a stage still uses ({listed}); take "
-                          "it out of those stages first")
-    payload = project.model_dump()
-    payload["custom_parts"] = [p for p in payload["custom_parts"] if p["key"] not in gone]
+    Worked out on the model without its stages, so a stage cannot stop it; {} when that
+    model does not hold either, as the edit then fails for another reason."""
+    try:
+        model = Project.model_validate(payload | {"stages": []})
+    except ValidationError:
+        return {}
+    keys = set(model.stageable_keys())
+    losses = {stage["id"]: sorted({key for key in stage["activate"] + stage["deactivate"]
+                                   if key not in keys})
+              for stage in payload["stages"]}
+    return {id: lost for id, lost in losses.items() if lost}
+
+
+def _edited_out_of_stages(project: Project, payload: dict, from_stages: bool,
+                          refusal: str) -> Project:
+    """`_edited` for a delete. A part a stage still switches that the delete takes away
+    (`_stage_losses`) is refused -- `refusal` says what cannot be deleted -- unless
+    `from_stages` takes it out of those stages too.
+
+    Refused unless asked, as which stages should lose a part is a modelling decision.
+    Left to validation instead, the answer would be the "names no such part" of the
+    stage, which does not say what to do."""
+    try:
+        return _edited(project, payload)
+    except ValidationError:
+        losses = _stage_losses(payload)
+        if not losses:
+            raise
+    if not from_stages:
+        listed = "; ".join(f"stage {id!r} names {', '.join(lost)}"
+                           for id, lost in losses.items())
+        raise EditRefused(f"{refusal} ({listed}); take it out of those stages first, or "
+                          "delete it with --from-stages, which does that too")
+    _stages_of_a_deck_are_read_only(project)
+    for stage in payload["stages"]:
+        lost = set(losses.get(stage["id"], ()))
+        stage["activate"] = [key for key in stage["activate"] if key not in lost]
+        stage["deactivate"] = [key for key in stage["deactivate"] if key not in lost]
     return _edited(project, payload)
 
 
-def without_custom_part(project: Project, key: str) -> Project:
+def without_custom_parts(project: Project, keys: list[str], *,
+                         from_stages: bool = False) -> Project:
+    """`project` minus the custom parts `keys`, validated like any other edit.
+
+    A part a stage still names is refused, or with `from_stages` taken out of those
+    stages too (`_edited_out_of_stages`). A piece a line cut off the part goes with it,
+    and so does a mesh size for the part -- it describes nothing else.
+    """
+    gone = set(keys)
+    payload = project.model_dump()
+    payload["custom_parts"] = [p for p in payload["custom_parts"] if p["key"] not in gone]
+    return _edited_out_of_stages(project, payload, from_stages,
+                                 "cannot delete a part that a stage still uses")
+
+
+def without_custom_part(project: Project, key: str, *, from_stages: bool = False) -> Project:
     """`project` minus the one custom part `key`, which has to be there."""
     if not any(p.key == key for p in project.custom_parts):
         raise UnknownPart(f"no custom part with key {key!r}")
-    return without_custom_parts(project, [key])
+    return without_custom_parts(project, [key], from_stages=from_stages)
 
 
 IntersectionPlan = list[tuple[dict, str]]
@@ -1117,9 +1163,13 @@ def split_layer(project: Project, id: str, new_id: str | None = None) -> Project
     return _edited(project, payload)
 
 
-def remove_layer(project: Project, id: str) -> Project:
+def remove_layer(project: Project, id: str, *, from_stages: bool = False) -> Project:
     """The project without layer `id`, the gap closed by the layer above -- or, for the
-    top layer, by the one below -- as the soil layers dialog's Delete closes it."""
+    top layer, by the one below -- as the soil layers dialog's Delete closes it.
+
+    A layer a stage switches, or a part of it, is refused, or with `from_stages` taken
+    out of those stages too (`_edited_out_of_stages`). So is a part of the layer that
+    closes the gap, which the longer layer can join to the soil next to it."""
     index = _index(project.layers, id, "layer")
     payload = project.model_dump()
     layers = payload["layers"]
@@ -1129,7 +1179,8 @@ def remove_layer(project: Project, id: str) -> Project:
     elif layers:
         layers[0]["top"] = removed["top"]
     _domain_from_layers(payload)
-    return _edited(project, payload)
+    return _edited_out_of_stages(project, payload, from_stages,
+                                 "cannot remove a layer a stage still uses")
 
 
 def add_material(project: Project, material) -> Project:
@@ -1211,6 +1262,9 @@ def replace_lines(project: Project, update: LinesUpdate) -> Project:
     and refuses an edit that takes away a body a stage or a condition still names."""
     payload = project.model_dump()
     payload["lines"] = [line.model_dump() for line in update.lines]
+    if update.stages is not None:
+        _stages_of_a_deck_are_read_only(project)
+        payload["stages"] = [stage.model_dump() for stage in update.stages]
     return _edited(project, payload)
 
 
@@ -1227,10 +1281,15 @@ def update_line(project: Project, id: str, **fields) -> Project:
     return replace_lines(project, LinesUpdate(lines=lines))
 
 
-def remove_line(project: Project, id: str) -> Project:
-    at = _index(project.lines, id, "line")
-    return replace_lines(project, LinesUpdate(lines=[
-        line for index, line in enumerate(project.lines) if index != at]))
+def remove_line(project: Project, id: str, *, from_stages: bool = False) -> Project:
+    """The project without the line `id`. The soil bodies it cut join up again, so a body
+    a stage switches is refused, or with `from_stages` taken out of those stages too
+    (`_edited_out_of_stages`)."""
+    _index(project.lines, id, "line")
+    payload = project.model_dump()
+    payload["lines"] = [line for line in payload["lines"] if line["id"] != id]
+    return _edited_out_of_stages(project, payload, from_stages,
+                                 "cannot remove a line that cuts off a part a stage uses")
 
 
 def update_body(project: Project, key: str, **fields) -> Project:
@@ -1383,41 +1442,35 @@ def update_structure(project: Project, id: str, **fields) -> Project:
     return _edited(project, payload)
 
 
-def remove_structure(project: Project, id: str) -> Project:
-    """The project without the structure `id`, and without its mesh size.
+def remove_structure(project: Project, id: str, *, from_stages: bool = False) -> Project:
+    """The project without the structure `id`, and without its mesh size. What only it
+    holds goes with it (`carried_by`): an interface that follows a pile, and a point load
+    above the ground on it. An anchor on it stays, as an anchor needs no structure: its
+    head is a node of the soil then.
 
-    Refused while a stage names it -- which stages should lose it is a modelling decision,
-    as for a custom part (`without_custom_parts`) -- and, for a pile, while an anchor
-    hangs from it or an interface follows it: those would be left on nothing.
+    Refused while a stage names it or what goes with it, unless `from_stages` takes them
+    out of those stages too -- which stages should lose a part is a modelling decision
+    (`_edited_out_of_stages`). So is a pile whose soil pieces join up without it.
     """
     record = find_structure(project, id)
-    users = [stage.id for stage in project.stages
-             if id in stage.activate or id in stage.deactivate]
-    if users:
-        raise EditRefused("cannot remove a structure a stage still uses ("
-                          + "; ".join(f"stage {stage!r} names {id}" for stage in users)
-                          + "); take it out of those stages first")
-    if _collection(record) == "beams":
-        hanging = [a.id for a in project.anchors if _hangs_from(a, record)]
-        hanging += [i.id for i in project.interfaces if i.structure == id]
-        hanging += [load.id for load in project.loads if _stands_on(load, record, project)]
-        if hanging:
-            raise EditRefused(f"{id} carries {', '.join(hanging)}; remove or move them "
-                              "first")
     payload = project.model_dump()
     field = _collection(record)
     payload[field] = [r for r in payload[field] if r["id"] != id]
-    return _edited(project, payload)
+    carried = {r.id for r in carried_by(project, id)}
+    for each in ("interfaces", "loads"):
+        payload[each] = [r for r in payload[each] if r["id"] not in carried]
+    return _edited_out_of_stages(project, payload, from_stages,
+                                 "cannot remove a structure a stage still uses")
 
 
-def _hangs_from(anchor, structure) -> bool:
-    """Whether the head of `anchor` is on `structure`, the test `Project` holds it to."""
-    if len(anchor.head) == 3 and isinstance(structure, Panel):
-        return point_on_panel(anchor.head, structure)
-    points = getattr(structure, "points", None)
-    if points is None or len(points[0]) != len(anchor.head):
-        return False
-    return point_on_polyline(anchor.head, points)
+def carried_by(project: Project, id: str) -> list:
+    """What goes when the structure `id` goes, as only it holds it: for a pile, the
+    interfaces that follow it and the point loads above the ground on it."""
+    record = find_structure(project, id)
+    if _collection(record) != "beams":
+        return []
+    return ([i for i in project.interfaces if i.structure == id]
+            + [load for load in project.loads if _stands_on(load, record, project)])
 
 
 def _stands_on(load, structure, project: Project) -> bool:
@@ -1726,14 +1779,93 @@ def set_gravity_acceleration(project: Project, acceleration: float) -> Project:
     return _edited(project, payload)
 
 
-def remove_condition(project: Project, id: str) -> Project:
-    """The project without the boundary condition `id`."""
+def remove_condition(project: Project, id: str, *, from_stages: bool = False) -> Project:
+    """The project without the boundary condition `id`. One a stage switches is refused,
+    or with `from_stages` taken out of those stages too (`_edited_out_of_stages`)."""
     find_condition(project, id)
-    _refuse_staged_conditions(project, {c.id for c in project.boundary_conditions} - {id})
     payload = project.model_dump()
     payload["boundary_conditions"] = [c for c in payload["boundary_conditions"]
                                       if c["id"] != id]
-    return _edited(project, payload)
+    return _edited_out_of_stages(project, payload, from_stages,
+                                 "cannot remove a condition that a stage still switches")
+
+
+# ── One Delete, and what it takes with it ─────────────────────────────────────
+#
+# The GUI's Delete asks before it takes a part out of the stages, or takes a record
+# with it. What to ask is what the command line's own remove does with --from-stages,
+# so the two cannot differ: `deletion` runs it and says what changed.
+
+DELETE_KINDS = ("beam", "anchor", "interface", "normal_load", "load", "line", "condition",
+                "layer", "part")
+"""What the GUI deletes, by the name its Model explorer gives the kind (`objectKind` in
+frontend/js/patches.js). A layer goes by its part key, `soil_<id>`."""
+
+CARRIED_NOUNS = {"interface": "interface", "point": "point load", "line": "line load",
+                 "surface": "surface load"}
+
+
+def remove_object(project: Project, kind: str, key: str, *,
+                  from_stages: bool = False) -> Project:
+    """The project without the object `key` of the kind `kind` (`DELETE_KINDS`), as the
+    command line's `remove` of that kind makes it."""
+    if kind in ("beam", "anchor", "interface", "normal_load", "load"):
+        return remove_structure(project, key, from_stages=from_stages)
+    if kind == "line":
+        return remove_line(project, key, from_stages=from_stages)
+    if kind == "condition":
+        return remove_condition(project, key, from_stages=from_stages)
+    if kind == "layer":
+        return remove_layer(project, key.removeprefix("soil_"), from_stages=from_stages)
+    if kind == "part":
+        return without_custom_part(project, key, from_stages=from_stages)
+    raise EditRefused(f"cannot delete a {kind}; the kinds are: {', '.join(DELETE_KINDS)}")
+
+
+def part_label(project: Project, key: str) -> str:
+    """What the stages call the part `key` in front of a user: a soil body's label, or a
+    structure's or a condition's name."""
+    labels = project.soil_body_labels
+    if key in labels:
+        return labels[key]
+    records = [r for field in STRUCTURES for r in getattr(project, field)]
+    for record in records + list(project.boundary_conditions):
+        if record.id == key:
+            return record.name or key
+    return key
+
+
+def deletion(project: Project, kind: str, key: str) -> dict:
+    """What the Delete of the object `key` takes with it, from the command line's own
+    `remove --from-stages` (`remove_object`): a refusal is raised as that remove raises
+    it.
+
+    `stages` is the construction sequence after it, for the GUI to send with its Delete,
+    and `losses` and `carried` are what `removal` says. The GUI asks first when either
+    is not empty.
+    """
+    after = remove_object(project, kind, key, from_stages=True)
+    return {"stages": [stage.model_dump(mode="json") for stage in after.stages],
+            **removal(project, after, key)}
+
+
+def removal(before: Project, after: Project, key: str) -> dict:
+    """What the remove of `key` that made `after` took with it: in `losses` the parts each
+    stage no longer switches, with their labels, and in `carried` the records that went
+    too (`carried_by`)."""
+    kept = {stage.id: set(stage.activate + stage.deactivate) for stage in after.stages}
+    losses = []
+    for stage in before.stages:
+        lost = [k for k in dict.fromkeys(stage.activate + stage.deactivate)
+                if k not in kept.get(stage.id, set())]
+        if lost:
+            losses.append({"id": stage.id, "name": stage.name or stage.id, "parts": lost,
+                           "labels": [part_label(before, k) for k in lost]})
+    left = {r.id for field in STRUCTURES for r in getattr(after, field)}
+    carried = [{"id": r.id, "name": r.name or r.id, "noun": CARRIED_NOUNS.get(r.kind, r.kind)}
+               for field in STRUCTURES for r in getattr(before, field)
+               if r.id != key and r.id not in left]
+    return {"losses": losses, "carried": carried}
 
 
 # ── Stages, one at a time ───────────────────────────────────────────────────

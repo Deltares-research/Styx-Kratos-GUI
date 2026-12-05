@@ -107,6 +107,21 @@ Right-click an object in the Model explorer to zoom to it, rename it, delete it,
 properties. This works for every object, soil layers too. **Rename…** opens a small window:
 type the new name and click **OK**, or press <kbd>Enter</kbd>.
 
+To delete an object, select it in the viewport or in the Model explorer and press
+<kbd>Delete</kbd>, or click **Edit** → **Delete**. This works for soil layers, soil surfaces
+and volumes, lines, sheet piles and walls, anchors, interfaces, loads and boundary
+conditions, in Soil, Structures and Flow conditions mode. A part of a layer or soil surface
+that a line cut opens a window to ask first. If it is the last part, the whole layer or
+soil surface is deleted. Undo (<kbd>Ctrl</kbd>+<kbd>Z</kbd>) brings a deleted object back.
+Some objects take more with them. A sheet pile takes the interfaces that follow it, and
+a point load above the ground on it. An anchor on the pile stays. A soil part that a line,
+a sheet pile or a layer cut off goes when that line, pile or layer goes, because it then
+joins the soil next to it. If the Delete takes more than the object, or a stage switches
+something it takes away, a window says what goes and names the stages first. Click **OK**
+to delete and take those parts out of the stages too, or **Cancel** to keep everything.
+The **Delete** command in the Model explorer and the **Delete** buttons in the Selection
+explorer do the same.
+
 Each soil layer and soil surface has a name of its own. If you give one a name that is
 already in use, Styx adds a number: a second *Embankment* becomes *Embankment_2*. The
 Session log says so. The Model explorer, `kratos-cli` and the Kratos input files then use
