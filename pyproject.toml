@@ -1,6 +1,7 @@
 # Build system and project metadata
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+# 77 is the first version that reads the SPDX `license` string below.
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -9,6 +10,8 @@ name = "deltaresstyx"
 dynamic = ["version"]
 description = "A GUI for the Kratos structural analysis framework"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
     "fastapi==0.162.5",
@@ -37,6 +40,8 @@ include = ["backend*", "core*", "cli*"]
 
 [tool.setuptools.package-data]
 backend = ["../frontend/**/*"]
+# The UDSM soil libraries (core/model/udsm.py): binaries, not Python, so named here.
+core = ["model/udsm_libraries/*.dll", "model/udsm_libraries/*.so"]
 
 # Settings for the Python tools: pytest, coverage, mypy and ruff.
 
