@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 
 from core import session
-from core.model import drafts, soil_models, units
+from core.model import drafts, soil_models, udsm, units
 from core.model.schemas import (SOIL_LAW_PAIRS, Anchor, AnchorSection, Beam, BeamSection,
                                 DimensionUpdate, Interface, InterfaceSection, LineLoad,
                                 Material, Member, NormalLoad, Panel, PanelSection, PointLoad,
@@ -120,6 +120,8 @@ def test_every_library_soil_can_carry_a_model_and_has_what_it_needs():
         for model in soil_models.MODELS:
             material, _ = drafts.soil(blank_project(), "x", preset=entry["id"], model=model)
             assert material.constitutive_law == soil_models.law(model, 2)
+            if model == soil_models.UDSM and not udsm.models():
+                continue  # no UDSM library loads on this system (the .dll is Windows only)
             assert soil_models.missing(material.constitutive_law, material.variables) == [], \
                 f"{entry['name']} as {model}"
 
