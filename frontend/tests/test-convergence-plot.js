@@ -227,14 +227,50 @@
                      + 'Relative residual 1.23e-10 (target 0.0010)') !== -1);
   });
 
-  test('nan and inf are drawn on the top edge in red, zero on the bottom edge', function () {
+  test('nan is an X and inf an arrow, apart, zero on the bottom edge', function () {
     var svg = P.svg(data('nan_and_zero'));
     var upper = panels(svg)[0];
     T.eq(dots(upper).length, 1, 'only the zero is a dot');
-    T.eq(count(upper, 'cp-nan'), 2);
+    T.eq(count(upper, 'cp-nan'), 1, 'the nan of iteration 2');
+    T.eq(count(upper, 'cp-inf'), 1, 'the inf of iteration 3');
     var bottom = frameOf(upper);
     T.eq(dots(upper)[0][1], Number(bottom[1]) + P.FIG.panel, 'zero sits on the bottom edge');
     T.ok(svg.indexOf('NaN') === -1 && svg.indexOf('Infinity') === -1);
+  });
+
+  test('a value off the scale is purple, below the red event mark of its iteration',
+       function () {
+    // Iteration 3 is inf and hit the iteration limit: both on the top edge.
+    var upper = panels(P.svg(data('nan_and_zero')))[0];
+    var top = Number(frameOf(upper)[1]);
+    var inf = /class="cp-inf" d="M([\d.]+),([\d.]+)[^"]*" stroke="([^"]+)"/.exec(upper);
+    var event = /class="cp-event" d="M([\d.]+),(\d+)h8l-4,7z" fill="([^"]+)"/.exec(upper);
+    T.ok(inf && event, 'both drawn');
+    T.ok(Number(inf[2]) >= top + 8, 'the arrow starts below the event mark: ' + inf[2]);
+    T.ok(inf[3] !== event[3], 'not the same colour: ' + inf[3]);
+    var nan = /class="cp-nan" d="M[\d.]+,([\d.]+)/.exec(upper);
+    T.ok(Number(nan[1]) >= top + 8, 'the X too: ' + nan[1]);
+  });
+
+  test('-inf is an arrow to the bottom edge', function () {
+    var made = data('nan_and_zero');
+    made.iterations[1].relative = '-inf';
+    var upper = panels(P.svg(made))[0];
+    var bottom = Number(frameOf(upper)[1]) + P.FIG.panel;
+    var mark = /class="cp-inf" d="M[\d.]+,([\d.]+)v(-[\d.]+)/.exec(upper);
+    T.ok(mark, 'drawn as an arrow');
+    T.ok(Number(mark[1]) > bottom - 4, 'its tip at the bottom edge: ' + mark[1]);
+  });
+
+  test('the legend names the values off the scale the figure has, and only those',
+       function () {
+    var svg = P.svg(data('nan_and_zero'));
+    T.ok(svg.indexOf('>not a number (nan)</text>') !== -1, 'nan');
+    T.ok(svg.indexOf('>infinite (inf)</text>') !== -1, 'inf');
+    T.ok(svg.indexOf('minus infinite') === -1, 'no -inf in this run');
+    var plain = P.svg(data('seepage'));
+    T.ok(plain.indexOf('not a number') === -1 && plain.indexOf('infinite (') === -1,
+         'a run without them has no such entries');
   });
 
   test('stage labels say the name where it fits and only the number where it does not',
