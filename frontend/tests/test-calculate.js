@@ -146,6 +146,38 @@ test('a second press while one is in flight is refused rather than queued', func
   });
 });
 
+function failedIn(stage, error) {
+  return withCalculateStubs(function (logged) {
+    App.Api = { post: function () {
+      return Promise.resolve(calculationResult({
+        ok: false, returncode: 1, seconds: 12.0, stage: stage, error: error, log: 'kratos.log'
+      }));
+    } };
+    return App.Calculate.run().then(function () {
+      return logged.filter(function (line) { return line[0] === 'err'; })
+                   .map(function (line) { return line[1]; });
+    });
+  });
+}
+
+test('a stage that did not converge is named, and Results shows the stages before it',
+     function () {
+  return failedIn({ index: 4, of: 7, name: '4_First_excavation' },
+                  'RuntimeError: The maximum number of cycles is reached without convergence!'
+  ).then(function (red) {
+    T.eq(red[0], 'Stage 4 of 7 ("4_First_excavation") did not converge. The stages before '
+                 + 'it ran, and Results shows them.', red.join(' | '));
+  });
+});
+
+test('a first stage that failed for another reason says only that it failed', function () {
+  return failedIn({ index: 1, of: 3, name: '1_Initial' }, 'Error: Singular matrix')
+    .then(function (red) {
+      T.eq(red[0], 'Stage 1 of 3 ("1_Initial") failed. The stages before it ran.',
+           red.join(' | '));
+    });
+});
+
 test('a run the user stopped is reported as stopped, not as a failure', function () {
   return withCalculateStubs(function (logged) {
     App.Api = { post: function () {
