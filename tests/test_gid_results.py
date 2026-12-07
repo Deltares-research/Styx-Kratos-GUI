@@ -468,3 +468,34 @@ def test_a_results_file_cut_off_mid_write_reads_what_is_there():
     assert results.field("DISPLACEMENT").time == 1.0
     assert results.field("DISPLACEMENT").values[1] == [0.1, 0.0, 0.0]
     assert results.field("CAUCHY_STRESS_TENSOR").time == 0.5
+
+
+CUT_OFF = """GiD Post Results File 1.2
+Result "DISPLACEMENT" "Kratos" 3.25 Vector OnNodes
+Values
+1 0.1 -0.2 0
+2 0.3 -0.4 0
+End Values
+Result "DISPLACEMENT" "Kratos" 3.5 Vector OnNodes
+Values
+1 0.5 -0.6 0
+2 -
+"""
+
+
+def test_a_block_cut_off_in_a_number_is_dropped_and_the_step_before_it_read():
+    """A stopped run can end its file part way through a number. The block it was
+    writing has only some of its values, so the step before it is what is shown."""
+    results = gid_reader.read_results(CUT_OFF)
+
+    field = results.field("DISPLACEMENT")
+    assert field.time == 3.25
+    assert field.values == {1: [0.1, -0.2, 0.0], 2: [0.3, -0.4, 0.0]}
+    assert len(results.fields_named("DISPLACEMENT")) == 1
+
+
+def test_a_block_cut_off_after_its_header_is_dropped():
+    text = CUT_OFF.split('Result "DISPLACEMENT" "Kratos" 3.5')[0] \
+        + 'Result "DISPLACEMENT" "Kratos" 3.5 Vector OnNodes\n'
+
+    assert gid_reader.read_results(text).field("DISPLACEMENT").time == 3.25

@@ -23,6 +23,7 @@
        results range auto | <min> <max>
        results csv             the field on screen, as a file
        results convergence     how the solver converged (convergence-plot.js)
+       results log [save]      what Kratos wrote while it ran (calculation-log.js)
        results files | get <file> | zip     the run directory itself
 
    The Results menu and the Results explorer are two more ways in, and neither is a
@@ -245,8 +246,73 @@ App.Results = (function () {
                            && offered(view.field.field).entry.locations.length > 1),
       vectors: vectorFields(),
       arrows: options.arrows,
-      arrowsOf: arrowsSource()
+      arrowsOf: arrowsSource(),
+      // Where and why the open run ended inside a stage, as one sentence, or null for a
+      // run that finished (`endedIn`). The Results panel shows it above the controls.
+      ended: openRun && openRun.failed_at
+        ? endedIn(openRun.failed_at, openRun.stopped, openRun.stages) : null,
+      // The warning over the model while the stage on screen is the one the run ended
+      // in (`partialWarning`), or null.
+      warning: shownStage() && shownStage().partial ? partialWarning(shownStage()) : null
     };
+  }
+
+  function shownStage() {
+    return stagesOf().filter(function (s) { return s.index === view.stage; })[0] || null;
+  }
+
+  /* What a stage list says of the stage a run ended in and of the stages after it, by
+     its `status` (core/results/catalog.py `stage_list`), or '' for any other stage. The
+     same words as `kratos-cli results stages` (cli/commands/results.py `stage_state`). */
+  var WHY = { stopped: 'stopped', not_converged: 'not converged' };
+
+  function stageState(stage) {
+    if (!stage) return '';
+    if (stage.status === 'not_run') return 'not run';
+    if (stage.status !== 'failed' && stage.status !== 'stopped') return '';
+    return (WHY[stage.reason] || 'failed') + ', '
+         + (stage.results ? 'not final' : 'no results');
+  }
+
+  /* Where and why a run ended inside a stage (`failed_at`, with its `reason`), and what
+     of it can be read. Said the same way by `kratos-cli results show`
+     (cli/commands/results.py `ended_in`). */
+  function endedIn(failed, stopped, stages) {
+    var index = failed.index;
+    var where = 'stage ' + index + ' of ' + failed.of + ' (' + tidy(failed.name) + ')';
+    var why = stopped || failed.reason === 'stopped' ? 'was stopped by the user in ' + where
+            : failed.reason === 'not_converged'
+              ? 'failed in ' + where + ': it did not converge'
+              : 'failed in ' + where;
+    var first = index - 1;
+    var done = first < 1 ? ''
+             : first === 1 ? ' Stage 1 is complete.'
+             : first === 2 ? ' Stages 1 and 2 are complete.'
+             : ' Stages 1 to ' + first + ' are complete.';
+    var row = (stages || []).filter(function (s) { return s.index === index; })[0];
+    var own = row && row.results
+      ? ' Stage ' + index + ' shows the last results Kratos wrote, which are not final.'
+      : ' Stage ' + index + ' wrote no results: Kratos saves results only after a step '
+        + 'converges.';
+    return 'The calculation ' + why + '.' + done + own;
+  }
+
+  /* The warning over a stage a run ended in, while its results are on screen: they are
+     the last step Kratos wrote, not the stage's final result. Said the same way by
+     `kratos-cli results field` (cli/commands/results.py `partial_warning`). */
+  function partialWarning(stage) {
+    var what = stage.reason === 'stopped' ? 'was stopped by the user'
+             : stage.reason === 'not_converged' ? 'did not converge' : 'failed';
+    var known = typeof stage.last_time === 'number' && typeof stage.end_time === 'number';
+    var when = known ? ' (time ' + shortNumber(stage.last_time) + '; the stage ends at '
+                       + shortNumber(stage.end_time) + ')' : '';
+    return 'Stage ' + stage.index + ' (' + stage.stage + ') ' + what + '. These are the '
+         + 'last results Kratos wrote' + when + ', not the final results of this stage.';
+  }
+
+  /* A time as Python's `:g` writes it: six significant digits, no trailing zeros. */
+  function shortNumber(value) {
+    return String(Number(value.toPrecision(6)));
   }
 
   /* "flow", "mechanical", or null, for the stage on screen: what the run's deck says
@@ -280,7 +346,11 @@ App.Results = (function () {
       App.Stages.hiddenKeys(project, shown.stage, 'staged')
         .forEach(function (key) { hidden[key] = true; });
     }
-    return App.SurfaceWater.waters(project, hidden).map(function (record) {
+    // The stage's own phreatic line (`Stage.phreatic_line`) and the values it gives the
+    // lines, as Staged construction draws them: every other water line on is a head line.
+    var water = App.Stages && App.Stages.waterView
+      ? App.Stages.waterView(project, shown.stage) : project;
+    return App.SurfaceWater.waters(water, hidden).map(function (record) {
       return record.x_coordinates.map(function (x, k) {
         return [x, record.y_coordinates[k]];
       });
@@ -496,6 +566,7 @@ App.Results = (function () {
     '                        `results plot members` lists them, `plot csv`/`svg` saves',
     'results convergence     how the solver converged, iteration by iteration;',
     '                        `convergence csv`/`svg`/`png`/`pdf` saves it',
+    'results log [save]      what Kratos wrote while it ran; `log save` saves it',
     'results files / get <file> / zip     the run directory itself'
   ];
 
@@ -557,6 +628,11 @@ App.Results = (function () {
       if (!quiet) report(run);
       else log('ok', run.id + ' is open — ' + plural(run.stages.length, 'stage')
                      + '. Results mode shows it; `results fields` lists what it has.');
+      // Where the run ended, in red, also after a stop: what is on screen is not the
+      // whole sequence, and the user has to see that.
+      if (quiet && run.failed_at) {
+        log('err', endedIn(run.failed_at, run.stopped, run.stages));
+      }
       changed();
       // Straight to the end of the construction sequence, which is what someone
       // opening a run is nearly always after. Quietly -- `report` has just said what
@@ -571,14 +647,13 @@ App.Results = (function () {
               + plural(run.stages.length, 'stage') + ', ' + plural(run.files.length, 'file')
               + ', ' + size(run.bytes) + '.');
     run.stages.forEach(function (stage) {
+      var series = stage.results && !stage.partial ? stage.json.length : 0;
       log('note', '  ' + pad(stage.index, 4) + pad(stage.stage, 30)
-                  + (stage.results ? 'results' : 'no results')
-                  + (stage.json.length ? '  +' + plural(stage.json.length, 'series', 'series') : ''));
+                  + (stageState(stage) || (stage.results ? 'results' : 'no results'))
+                  + (series ? '  +' + plural(series, 'series', 'series') : ''));
     });
     if (run.failed_at) {
-      log('err', 'The run stopped in stage ' + run.failed_at.index + ' of '
-                 + run.failed_at.of + ' ("' + tidy(run.failed_at.name)
-                 + '"). The stages before it are complete and can be read.');
+      log('err', endedIn(run.failed_at, run.stopped, run.stages));
     } else if (!run.complete) {
       log('note', 'Not every stage wrote results, and the log does not say why — '
                   + (run.log ? 'see ' + run.log + ' in the run directory.'
@@ -749,6 +824,8 @@ App.Results = (function () {
       view.field = null;
       if (!quiet) log('ok', 'Stage ' + index + ' — ' + stageName(index) + ': '
                             + plural(both[0].sections.length, 'part') + ' drawn.');
+      var shown = shownStage();
+      if (!quiet && shown && shown.partial) log('err', 'Warning: ' + partialWarning(shown));
       changed();
       if (wanted && offered(wanted)) return useField(wanted, view.location, true);
       if (wanted) log('note', '"' + wanted + '" is not available in this stage.');
@@ -809,8 +886,14 @@ App.Results = (function () {
       return Promise.resolve();
     }
     if (!found.results) {
-      log('err', 'Stage ' + found.index + ' ("' + found.stage
-                 + '") wrote no results — the run stopped before it.');
+      log('err', 'Stage ' + found.index + ' ("' + found.stage + '") '
+                 + (found.status === 'failed'
+                    ? 'failed before it wrote any result.'
+                    : found.status === 'stopped'
+                    ? 'was stopped before it wrote any result.'
+                    : found.status === 'not_run'
+                    ? 'did not run: the calculation ended in an earlier stage.'
+                    : 'wrote no results — the run stopped before it.'));
       return Promise.resolve();
     }
     return useStage(found.index);
@@ -819,7 +902,7 @@ App.Results = (function () {
   function listStages() {
     stagesOf().forEach(function (s) {
       log('note', '  ' + pad(s.index, 4) + pad(s.stage, 30)
-                  + (s.results ? '' : 'no results')
+                  + (s.results ? '' : stageState(s) || 'no results')
                   + (s.index === view.stage ? '   ← shown' : ''));
     });
   }
@@ -1262,6 +1345,10 @@ App.Results = (function () {
     if (verb === 'convergence' && App.ConvergencePlot) {
       return App.ConvergencePlot.command(rest);
     }
+    // Kratos' output while it ran: frontend/js/calculation-log.js.
+    if (verb === 'log' && App.CalculationLog) {
+      return App.CalculationLog.command(rest);
+    }
     if (verb === 'bands' || verb === 'smooth' || verb === 'map'
         || verb === 'deform' || verb === 'range' || verb === 'mesh' || verb === 'loads'
         || verb === 'zeroline' || verb === 'reverse' || verb === 'reversed') {
@@ -1284,6 +1371,7 @@ App.Results = (function () {
     options: function () { return options; },
     limitsCommand: limitsCommand, projectStage: projectStage,
     zeroLineShown: zeroLineShown,
-    size: size, when: when, runLine: runLine
+    size: size, when: when, runLine: runLine,
+    stageState: stageState, endedIn: endedIn, partialWarning: partialWarning
   };
 })();

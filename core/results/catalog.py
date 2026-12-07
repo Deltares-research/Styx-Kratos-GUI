@@ -62,6 +62,33 @@ STAGE_NUMBER = re.compile(r"^(\d+)_")
 ordered by it in the fallback path, because the filenames themselves sort lexically and
 that puts a ten-stage deck's stage 10 between 1 and 2."""
 
+NOT_CONVERGED = ("without convergence", "did not converge", "not converged")
+"""What Kratos says when a stage gives up because its solver did not converge, in
+lower case. The GeoMechanics application raises "The maximum number of cycles is
+reached without convergence!"; the other two are kept for older and other solvers."""
+
+FAILED = "failed"
+STOPPED = "stopped"
+NOT_RUN = "not_run"
+DONE = "done"
+NO_RESULTS = "none"
+"""A stage row's `status` (`stage_list`). The stage a run failed or was stopped in is
+`failed` or `stopped`, and every stage after it `not_run`. The stages before it are
+`done`. `none` is a stage without results for no reason the log gives: a run still
+going, or a directory with files missing.
+
+Kratos opens a stage's `.post.res` before it solves and writes a step to it each time
+a step converges, so a `failed` or `stopped` stage has the steps it got through and no
+more: a header only when its first step failed. With at least one step it is readable
+(`results` True, `partial` True) and the GUI shows it under a warning that it is not
+the stage's final result; with none, or for a `not_run` stage, `results` is False."""
+
+ENDED = (FAILED, STOPPED)
+"""The statuses of the stage a run ended in."""
+
+_RESULT_TIME = re.compile(rb'^Result\s+"[^"]*"\s+"[^"]*"\s+(\S+)', re.MULTILINE)
+"""A `Result` block's header in a GiD `.post.res`: its third word is the step's time."""
+
 Run = str | Path
 """A run id, or a run directory: see the module docstring."""
 
@@ -202,18 +229,22 @@ def describe(run: Run) -> dict:
     """One run in full: its stages, its files, and whether it finished."""
     directory = directory_of(run)
     match = RUN_NAME.match(directory.name)
-    stages = stage_list(directory)
     failed = failed_at(directory)
+    stages = stage_list(directory, failed)
     running = calculation.is_current(directory)
     return {
         **_summary(directory, match),
+        # The listing counts result files, which is cheap; here the log is read anyway,
+        # so a stage whose file holds no step is not counted as one with results.
+        "results": sum(1 for stage in stages if stage["results"]),
         "stages": stages,
         "files": _files(directory),
         # "Every stage wrote its results" rather than "the log looks happy": a log
         # says what Kratos said, and the files say what is there to look at. The
         # second is the question a postprocessor is actually asking.
         "complete": not running and bool(stages)
-                    and all(stage["results"] for stage in stages),
+                    and all(stage["results"] and not stage.get("partial")
+                            for stage in stages),
         "unit_system": run_unit_system(run),
         "failed_at": failed,
         # The user stopped it (`calculation.stop`): `failed_at` is where, not why.
@@ -223,7 +254,11 @@ def describe(run: Run) -> dict:
 
 
 def failed_at(directory: Path) -> dict | None:
-    """The stage this run died in, read off the log it left.
+    """The stage this run died in, read off the log it left, and why.
+
+    `{"index", "of", "name", "reason"}`, with `reason` one of "stopped" (the user
+    stopped it), "not_converged" (Kratos said the solver did not converge) or "error"
+    (anything else: Kratos' own message is in the log).
 
     `calculation.failed_stage` is imported rather than reimplemented: it already knows
     how to read the markers `core.analysis.kratos_main` prints, including that they arrive
@@ -237,11 +272,22 @@ def failed_at(directory: Path) -> dict | None:
     log = directory / calculation.LOG_NAME
     if not log.is_file() or calculation.is_current(directory):
         return None
-    stage = calculation.failed_stage(log.read_text(encoding="utf-8", errors="replace"))
+    text = log.read_text(encoding="utf-8", errors="replace")
+    stage = calculation.failed_stage(text)
     if stage is None:
         return None
     index, total, name = stage
-    return {"index": index, "of": total, "name": name}
+    return {"index": index, "of": total, "name": name, "reason": _reason(text)}
+
+
+def _reason(log_text: str) -> str:
+    """Why a run ended inside a stage: "stopped", "not_converged" or "error"."""
+    if calculation.was_stopped(log_text[-400:]):
+        return STOPPED
+    lower = log_text.lower()
+    if any(words in lower for words in NOT_CONVERGED):
+        return "not_converged"
+    return "error"
 
 
 def stopped(directory: Path) -> bool:
@@ -261,17 +307,91 @@ def stopped(directory: Path) -> bool:
     return calculation.was_stopped(tail)
 
 
-def stage_list(directory: Path) -> list[dict]:
+_UNREAD = object()
+
+
+def stage_list(directory: Path, failed: Any = _UNREAD) -> list[dict]:
     """The run's stages, in run order, each with the output files it wrote.
 
     The deck is asked first: its `execution_list` is already ordered, and its
     `problem_name` per stage is the exact base name the GiD writer was handed. A deck
     that cannot be read falls back to the output files themselves.
+
+    `failed` is `failed_at(directory)`, for a caller that has read it already; without
+    it the log is read here. The stage the run failed in, and every stage after it,
+    are not readable whatever files they left (`status`).
     """
+    if failed is _UNREAD:
+        failed = failed_at(directory)
     stages = _stages_from_deck(directory) or _stages_from_files(directory)
     calculations = _calculations_from_deck(directory)
-    return [_stage(directory, index, name, base, calculations.get(name))
+    rows = [_stage(directory, index, name, base, calculations.get(name))
             for index, (name, base) in enumerate(stages, start=1)]
+    times = _stage_times(directory)
+    for row in rows:
+        row["status"] = _status(row, failed)
+        if row["status"] == NOT_RUN:
+            row["results"] = False
+        elif row["status"] in ENDED:
+            # Where Kratos got to: the last step it wrote, and when the stage would have
+            # ended, for the GUI's warning (results.js `partialWarning`).
+            row["reason"] = failed["reason"]
+            row["last_time"] = _last_written_time(directory, row["results_file"])
+            row["start_time"], row["end_time"] = times.get(row["name"], (None, None))
+            row["results"] = row["last_time"] is not None
+            row["partial"] = row["results"]
+    return rows
+
+
+def _last_written_time(directory: Path, results_file: str | None) -> float | None:
+    """The time of the last step a stage's `.post.res` holds, or None for a file with
+    no step (Kratos gave up on the first one) or no file. Read only for the stage a run
+    ended in, so one file per run."""
+    if not results_file:
+        return None
+    try:
+        data = (directory / results_file).read_bytes()
+    except OSError:
+        return None
+    # Only blocks a later "End Values" closed: the last one may have been cut off
+    # (`gid_reader.read_results` drops it too).
+    closed = data.rfind(b"End Values")
+    times = []
+    for match in _RESULT_TIME.finditer(data, 0, max(closed, 0)):
+        try:
+            times.append(float(match[1]))
+        except ValueError:
+            continue
+    return max(times) if times else None
+
+
+def _stage_times(directory: Path) -> dict[str, tuple[float | None, float | None]]:
+    """Each stage's `(start_time, end_time)` from the deck's `problem_data`, by name."""
+    deck = _read_deck(directory)
+    stages = deck.get("stages") if deck else None
+    if not isinstance(stages, dict):
+        return {}
+    out = {}
+    for name, stage in stages.items():
+        try:
+            data = stage["stage_settings"]["problem_data"]
+        except (KeyError, TypeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        start, end = data.get("start_time"), data.get("end_time")
+        out[name] = (float(start) if isinstance(start, (int, float)) else None,
+                     float(end) if isinstance(end, (int, float)) else None)
+    return out
+
+
+def _status(row: dict, failed: dict | None) -> str:
+    """One stage's `status`, from where the run failed (`failed_at`). See `FAILED`."""
+    if failed and row["index"] > failed["index"]:
+        return NOT_RUN
+    if failed and row["index"] == failed["index"]:
+        return STOPPED if failed.get("reason") == STOPPED else FAILED
+    return DONE if row["results"] else NO_RESULTS
 
 
 def _read_deck(directory: Path) -> dict | None:
@@ -512,12 +632,27 @@ def stage_results(run: Run, index: int):
     from core.results import gid_reader
 
     stage = stage_record(run, index)
+    if stage["status"] == NOT_RUN or (stage["status"] in ENDED and not stage["results"]):
+        raise UnknownRun(_unreadable(run, stage))
     if not stage["results_file"]:
         raise UnknownRun(
             f"Stage {index} of {_named(run)} wrote no results. "
             "The run stopped before reaching it, or is still going.")
     return _parsed(directory_of(run) / stage["results_file"],
                    gid_reader.read_results)
+
+
+def _unreadable(run: Run, stage: dict) -> str:
+    """Why a stage of a failed or stopped run cannot be read."""
+    index = stage["index"]
+    if stage["status"] == NOT_RUN:
+        return (f"Stage {index} of {_named(run)} did not run: the calculation ended in "
+                "an earlier stage.")
+    if stage["status"] == STOPPED:
+        return (f"Stage {index} of {_named(run)} was stopped by the user before it "
+                "wrote any result.")
+    return (f"Stage {index} of {_named(run)} failed before it wrote any result. "
+            "The stages before it can be read.")
 
 
 def stage_geometry(run: Run, index: int) -> dict:
@@ -618,6 +753,10 @@ def _member_files(run: Run) -> dict[str, list[tuple[dict, Path]]]:
     directory = directory_of(run)
     found: dict[str, list[tuple[dict, Path]]] = {}
     for stage in stage_list(directory):
+        # The plot along a member has no room for a warning, and the curves of the
+        # stage a run ended in stop where Kratos gave up: they are left out.
+        if stage["status"] in ENDED or stage["status"] == NOT_RUN:
+            continue
         for filename in stage["json"]:
             member = members.member_name(filename, stage["name"])
             if member:

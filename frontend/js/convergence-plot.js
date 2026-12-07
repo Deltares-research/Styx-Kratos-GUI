@@ -14,7 +14,9 @@
    fraction of unbalance (only its load stepping scheme does), a red line shows it on a
    second axis, 0 to 1, on the right of both panels. It adds a red mark where a step
    reached the iteration limit or was cut back, and a tooltip on every dot. A dot is
-   drawn for every iteration, because many stages have only one.
+   drawn for every iteration, because many stages have only one. A value that is not a
+   number has a purple X near the top edge instead, an infinite one a purple arrow to
+   the edge it is off; each has a legend entry when the figure has one.
 
    A stage chooses its own convergence criterion, and Kratos prints which one it checks:
    the residual, the displacement change or the water pressure change. Each has its own
@@ -74,6 +76,7 @@ App.ConvergencePlot = (function () {
   var TARGET = '#222';
   var MET = '#2ca02c';
   var EVENT = '#d62728';
+  var OFF = '#9467bd';       // a value off the scale: nan, inf or -inf (matplotlib's purple)
   var STEP = '#9a9a9a';
   var BANDS = ['#ececec', '#dcdcdc'];
   var GRID = '#e4e4e4';
@@ -133,6 +136,24 @@ App.ConvergencePlot = (function () {
   /* A value of the data: a number, or "nan", "inf" or "-inf" (JSON has none of them). */
   function finite(value) {
     return typeof value === 'number' && isFinite(value);
+  }
+
+  /* What a value that is not finite is: 'nan', 'inf' or '-inf'; null for a number. */
+  function offScale(value) {
+    if (finite(value)) return null;
+    return value === 'inf' || value === '-inf' ? value : 'nan';
+  }
+
+  /* The kinds of `offScale` value among these iterations' residuals, in both panels. */
+  function offScaleIn(iterations) {
+    var seen = {};
+    (iterations || []).forEach(function (it) {
+      ['relative', 'absolute'].forEach(function (key) {
+        var kind = offScale(it[key]);
+        if (kind) seen[kind] = true;
+      });
+    });
+    return seen;
   }
 
   function format(value) {
@@ -298,6 +319,22 @@ App.ConvergencePlot = (function () {
            + fixed(2 * half);
   }
 
+  /* A value off the scale, at x: a purple X for nan; an arrow to the top edge for inf,
+     to the bottom edge for -inf. They sit below the red event mark on the top edge
+     (`top` to `top + 7`), so the two never cover each other. */
+  var OFF_MARK = { nanY: 13, half: 3.2, head: 8, shaft: 11 };
+
+  function offMark(kind, x, top, bottom) {
+    var m = OFF_MARK;
+    if (kind === 'nan') return cross(x, top + m.nanY, m.half);
+    var up = kind === 'inf';
+    var tip = up ? top + m.head : bottom - 2;
+    var dir = up ? 1 : -1;
+    return 'M' + fixed(x) + ',' + fixed(tip) + 'v' + fixed(dir * m.shaft)
+           + 'M' + fixed(x - 3) + ',' + fixed(tip + dir * 4) + 'L' + fixed(x) + ','
+           + fixed(tip) + 'L' + fixed(x + 3) + ',' + fixed(tip + dir * 4);
+  }
+
   /* The part of `data` that is stage `index`, with every `at` counted from the stage's
      first iteration, and `offset`, the number of iterations before it: what the figure
      draws when it shows that stage alone. All of `data` when there is no such stage.
@@ -373,6 +410,7 @@ App.ConvergencePlot = (function () {
     var range = decades(iterations.map(function (it) { return it[key]; })
       .concat(iterations.map(function (it) { return it[key + '_target']; })));
     function sy(v) {
+      if (v === '-inf') return bottom;                 // -inf: on the bottom edge
       if (!finite(v)) return top;                      // nan and inf: on the top edge
       if (v <= 0) return bottom;                       // zero: on the bottom edge
       var t = (Math.log10(v) - range.lo) / (range.hi - range.lo);
@@ -460,16 +498,17 @@ App.ConvergencePlot = (function () {
     });
 
     // A dot for every iteration, with its tooltip; a green X over it where the criterion
-    // was met; a red cross on the top edge for a value that is not a number.
+    // was met; a purple mark for a value off the scale (`offMark`).
     var r = iterations.length > 400 ? 1.4 : iterations.length > 100 ? 2 : 2.6;
     iterations.forEach(function (it, i) {
       var x = fixed(sx(i + 1)), cy = fixed(sy(it[key]));
       var tip = '<title>' + esc(tooltip(data, it, i + 1, fig.alone ? i + 1 + offset : null))
                 + '</title>';
-      if (!finite(it[key])) {
-        out.push('<path class="cp-nan" d="M' + fixed(sx(i + 1) - 3) + ',' + fixed(top + 1)
-                 + 'l6,6m0,-6l-6,6" stroke="' + EVENT + '" stroke-width="1.6" fill="none">'
-                 + tip + '</path>');
+      var off = offScale(it[key]);
+      if (off) {
+        out.push('<path class="' + (off === 'nan' ? 'cp-nan' : 'cp-inf') + '" d="'
+                 + offMark(off, sx(i + 1), top, bottom) + '" stroke="' + OFF
+                 + '" stroke-width="1.6" fill="none">' + tip + '</path>');
         return;
       }
       out.push('<circle class="cp-dot" cx="' + x + '" cy="' + cy + '" r="' + r + '" fill="'
@@ -576,8 +615,9 @@ App.ConvergencePlot = (function () {
   }
 
   /* The legend's entries, each `width` wide with its `draw(x)`: a line per criterion the
-     figure shows, then the target, the met criterion, the events, the stages and, when
-     Kratos printed it, the fraction of unbalance. */
+     figure shows, then the target, the met criterion, the events, the values off the
+     scale the figure has, the stages and, when Kratos printed it, the fraction of
+     unbalance. */
   function legendItems(data) {
     function entry(text, icon, colour) {
       return { width: 20 + text.length * CHAR + 12, draw: function (x) {
@@ -605,6 +645,18 @@ App.ConvergencePlot = (function () {
     items.push(entry('iteration limit or cut-back', function (x) {
       return '<path d="M' + fixed(x + 4) + ',-4h8l-4,7z" fill="' + EVENT + '"/>';
     }));
+    var off = offScaleIn(data.iterations);
+    [['nan', 'not a number (nan)'], ['inf', 'infinite (inf)'],
+     ['-inf', 'minus infinite (-inf)']].forEach(function (pair) {
+      if (!off[pair[0]]) return;
+      items.push(entry(pair[1], function (x) {
+        // The mark as the panel draws it, centred on the legend's row.
+        var half = OFF_MARK.shaft / 2;
+        var top = pair[0] === 'nan' ? -OFF_MARK.nanY : -OFF_MARK.head - half;
+        return '<path d="' + offMark(pair[0], x + 8, top, 2 + half) + '" stroke="' + OFF
+               + '" stroke-width="1.6" fill="none"/>';
+      }));
+    });
     items.push(entry('stage', function (x) {
       return '<rect x="' + fixed(x + 1) + '" y="-5" width="14" height="10" fill="' + BANDS[1]
              + '"/>';
@@ -774,7 +826,9 @@ App.ConvergencePlot = (function () {
     log('ok', data.run + ': ' + plural(iterations.length, 'iteration') + ' in '
               + plural(stages || 1, 'stage')
               + (data.running ? ' (still running)'
-                 : data.failed_at ? '; stopped in stage ' + data.failed_at.index + ' of '
+                 : data.failed_at ? (data.stopped ? '; stopped by the user in stage '
+                                                  : '; failed in stage ')
+                                    + data.failed_at.index + ' of '
                                     + data.failed_at.of : '') + '.');
     log('note', '`results convergence csv` saves the numbers, `results convergence svg`, '
                 + '`png` or `pdf` the figure; `results convergence stage N` shows one stage.');
@@ -891,6 +945,7 @@ App.ConvergencePlot = (function () {
 
   return {
     command: command, state: state, forget: forget, onChange: onChange, load: load,
+    whichRun: whichRun,
     show: show, setStage: setStage, svg: svg, csv: csv, stageText: stageText,
     lastText: lastText, criterion: criterion,
     eventText: eventText, decades: decades, iterationTicks: iterationTicks,

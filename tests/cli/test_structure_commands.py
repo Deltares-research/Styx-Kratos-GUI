@@ -300,8 +300,16 @@ def test_a_line_load_and_a_point_load_in_the_section(cli, site):
 
     line, kick = session.load(site).loads[-2:]
     assert (line.kind, line.x0, line.x1, line.components) == ("line", 2.0, 8.0,
-                                                              (0.0, -20000.0))
+                                                              (0.0, 0.0))
     assert (kick.kind, kick.x, kick.components) == ("point", 5.0, (1000.0, -5000.0))
+
+
+def test_a_line_load_on_a_slope_keeps_each_end_s_level(cli, site):
+    assert cli("load", site, "add", "line", "slope", "--x", "8", "2",
+               "--y", "-3", "--y1", "-1").code == 0
+    line = session.load(site).loads[-1]
+    assert (line.x0, line.y, line.x1, line.end_y) == (2.0, -1.0, 8.0, -3.0)
+    assert not line.level
 
 
 def test_a_new_load_is_reported_with_its_id_and_its_name_apart(cli, pit):

@@ -676,6 +676,149 @@
     });
   });
 
+  /* A run that ended in stage 3 (core/results/catalog.py `stage_list`): with
+     `partial`, Kratos wrote some steps of stage 3 before it gave up, and stage 3 is
+     shown under a warning; without, it wrote none and stage 3 is greyed out. Stage 4
+     did not run either way. */
+  function failedRun(reason, partial) {
+    var run = JSON.parse(JSON.stringify(DETAIL));
+    run.complete = false;
+    run.stopped = reason === 'stopped';
+    run.failed_at = { index: 3, of: 4, name: '3_Strut', reason: reason };
+    run.stages[0].status = 'done';
+    run.stages[1].status = 'done';
+    run.stages.push({ index: 3, name: '3_Strut', stage: 'Strut', results: !!partial,
+                      partial: !!partial, reason: reason,
+                      status: reason === 'stopped' ? 'stopped' : 'failed',
+                      last_time: partial ? 2.25 : null, start_time: 2, end_time: 3,
+                      mesh_file: 'm', results_file: 'r', json: ['3_Strut__output_wall.json'] });
+    run.stages.push({ index: 4, name: '4_Dig', stage: 'Dig', results: false,
+                      status: 'not_run', mesh_file: null, results_file: null, json: [] });
+    return run;
+  }
+
+  function openFailed(reason, partial) {
+    setup();
+    viewing();
+    var run = failedRun(reason, partial);
+    var base = App.Api.get;
+    App.Api.get = function (path) {
+      if (path === '/api/results/runs/' + DETAIL.id) {
+        api.calls.push(path);
+        return Promise.resolve(run);
+      }
+      return base(path);
+    };
+    return App.Results.handleCommand('results open ' + DETAIL.id);
+  }
+
+  var NOT_FINAL = 'Stage 3 (Strut) did not converge. These are the last results Kratos '
+                + 'wrote (time 2.25; the stage ends at 3), not the final results of this '
+                + 'stage.';
+
+  test('a stage that did not converge is shown, with a warning over it', function () {
+    return openFailed('not_converged', true).then(function () {
+      T.eq(App.Results.stage(), 3, 'it opens on what Kratos got to');
+      T.ok(said('Strut                         not converged, not final'),
+           'got: ' + lines().join(' | '));
+      T.ok(said('Dig                           not run'));
+      T.ok(!said('not final  +'), 'its wall curves are left out');
+      T.ok(lines('err').indexOf('The calculation failed in stage 3 of 4 (Strut): it did '
+                                + 'not converge. Stages 1 and 2 are complete. Stage 3 shows '
+                                + 'the last results Kratos wrote, which are not final.') >= 0,
+           'got: ' + lines('err').join(' | '));
+      T.eq(App.Results.state().warning, NOT_FINAL);
+      log = [];
+      return App.Results.handleCommand('results stage 2');
+    }).then(function () {
+      T.eq(App.Results.stage(), 2);
+      T.eq(App.Results.state().warning, null, 'a complete stage has no warning');
+      return App.Results.handleCommand('results stage +');
+    }).then(function () {
+      T.eq(App.Results.stage(), 3);
+      T.ok(lines('err').indexOf('Warning: ' + NOT_FINAL) >= 0, 'got: ' + lines().join(' | '));
+      log = [];
+      return App.Results.handleCommand('results stage 4');
+    }).then(function () {
+      T.eq(App.Results.stage(), 3, 'a stage that did not run cannot be chosen');
+      T.ok(said('did not run: the calculation ended in an earlier stage'));
+    });
+  });
+
+  test('a stage that failed before its first step is greyed out', function () {
+    return openFailed('not_converged', false).then(function () {
+      T.eq(App.Results.stage(), 2, 'stage 2 is the last one with results');
+      T.ok(said('Strut                         not converged, no results'),
+           'got: ' + lines().join(' | '));
+      T.ok(said('Stage 3 wrote no results: Kratos saves results only after a step converges.'));
+      T.eq(App.Results.state().warning, null);
+      log = [];
+      return App.Results.handleCommand('results stage 3');
+    }).then(function () {
+      T.eq(App.Results.stage(), 2);
+      T.ok(said('failed before it wrote any result'), 'got: ' + lines().join(' | '));
+      log = [];
+      return App.Results.handleCommand('results stage');
+    }).then(function () {
+      T.ok(said('no results') && said('not run'), 'got: ' + lines().join(' | '));
+    });
+  });
+
+  test('a run stopped by the user says so, in red as a failure does', function () {
+    return openFailed('stopped', true).then(function () {
+      T.ok(lines('err').some(function (line) {
+        return line.indexOf('The calculation was stopped by the user in stage 3 of 4 '
+                            + '(Strut). Stages 1 and 2 are complete.') === 0;
+      }), 'got: ' + lines().join(' | '));
+      T.eq(App.Results.stageState(App.Results.state().stages[2]), 'stopped, not final');
+      T.eq(App.Results.state().warning.indexOf('Stage 3 (Strut) was stopped by the user.'),
+           0);
+    });
+  });
+
+  test('a stopped stage with no steps says so when it is chosen', function () {
+    return openFailed('stopped', false).then(function () {
+      log = [];
+      return App.Results.handleCommand('results stage 3');
+    }).then(function () {
+      T.ok(said('was stopped before it wrote any result'), 'got: ' + lines().join(' | '));
+    });
+  });
+
+  test('where a run ended is said for each reason and each number of stages', function () {
+    var ended = App.Results.endedIn;
+    T.eq(ended({ index: 1, of: 3, name: '1_Initial_stage', reason: 'error' }),
+         'The calculation failed in stage 1 of 3 (Initial stage). Stage 1 wrote no results: '
+         + 'Kratos saves results only after a step converges.');
+    T.eq(ended({ index: 2, of: 3, name: '2_Dig', reason: 'error' }, false,
+               [{ index: 2, results: true }]),
+         'The calculation failed in stage 2 of 3 (Dig). Stage 1 is complete. Stage 2 shows '
+         + 'the last results Kratos wrote, which are not final.');
+    T.eq(ended({ index: 5, of: 7, name: '5_Dig', reason: 'not_converged' }),
+         'The calculation failed in stage 5 of 7 (Dig): it did not converge. Stages 1 to 4 '
+         + 'are complete. Stage 5 wrote no results: '
+         + 'Kratos saves results only after a step converges.');
+    T.eq(ended({ index: 2, of: 3, name: '2_Dig' }, true),
+         'The calculation was stopped by the user in stage 2 of 3 (Dig). Stage 1 is '
+         + 'complete. Stage 2 wrote no results: '
+         + 'Kratos saves results only after a step converges.');
+    T.eq(App.Results.stageState({ status: 'done' }), '');
+    T.eq(App.Results.stageState({ status: 'failed', reason: 'error', results: true }),
+         'failed, not final');
+    T.eq(App.Results.stageState(null), '');
+    T.eq(App.Results.partialWarning({ index: 2, stage: 'Dig', reason: 'error',
+                                      last_time: null, end_time: 3 }),
+         'Stage 2 (Dig) failed. These are the last results Kratos wrote, not the final '
+         + 'results of this stage.');
+  });
+
+  test('a finished run has nothing to say about where it ended', function () {
+    return showing().then(function () {
+      T.eq(App.Results.state().ended, null);
+      T.eq(App.Results.state().warning, null);
+    });
+  });
+
   test('stepping skips a stage that wrote no results', function () {
     /* A run that died partway leaves gaps. Stepping has to land on something
        readable rather than on a stage that cannot be drawn. */
@@ -1236,6 +1379,44 @@
       T.eq(last.pressure, null, 'no line');
       T.eq(last.field.field, 'uy', 'the contour is still drawn');
       T.eq(lines('err'), [], 'and nothing is reported as failed');
+    });
+  });
+
+  test("the zero line carries the stage's own phreatic line, not the one first drawn",
+       function () {
+    var saved = { project: App.PROJECT, stages: App.Stages, water: App.SurfaceWater };
+    var viewed = { boundary_conditions: [] };
+    var asked = [];
+    App.PROJECT = { name: 'Staged excavation', dimension: 2,
+                    stages: [{ id: 's1', name: 'Initial stage' },
+                             { id: 's2', name: 'First excavation' }] };
+    App.Stages = {
+      order: function (project) { return project.stages; },
+      hiddenKeys: function () { return []; },
+      waterView: function (project, stage) {
+        asked.push(stage);
+        return viewed;
+      }
+    };
+    App.SurfaceWater = {
+      waters: function (project) {
+        return project === viewed
+          ? [{ x_coordinates: [0, 20], y_coordinates: [-6, -6] }]
+          : [{ x_coordinates: [0, 20], y_coordinates: [-1, -1] }];
+      }
+    };
+    function restore() {
+      App.PROJECT = saved.project;
+      App.Stages = saved.stages;
+      App.SurfaceWater = saved.water;
+    }
+    return showingWater('flow').then(function () {
+      T.eq(asked, ['s2'], 'the water of the stage on screen');
+      T.eq(drawn[drawn.length - 1].phreatic, [[[0, -6], [20, -6]]]);
+      restore();
+    }, function (error) {
+      restore();
+      throw error;
     });
   });
 

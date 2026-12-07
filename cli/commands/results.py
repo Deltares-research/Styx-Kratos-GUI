@@ -87,6 +87,10 @@ def register(commands, common: argparse.ArgumentParser) -> None:
     converged.add_argument("--stage", metavar="STAGE",
                            help="its number, or words of its stage: every iteration of "
                                 "that stage (default: one row per stage)")
+    shown = action("log", show_log, "what Kratos wrote while the run went on: its log")
+    shown.add_argument("--tail", type=int, default=40, metavar="N",
+                       help="the last N lines (default: 40; 0 for all of it). `results get "
+                            "RUN kratos.log` copies the whole file")
     get = action("get", get_file, "copy one file of a run")
     get.add_argument("file", help="as `results files` lists it")
     _out(get, "the file's own name, here")
@@ -127,10 +131,7 @@ def show_run(args: argparse.Namespace) -> Answer:
              f"{_size(sum(entry['bytes'] for entry in run['files']))}"]
     lines += _stage_lines(run["stages"])
     if run["failed_at"]:
-        failed = run["failed_at"]
-        lines.append(f"  stopped{' by the user' if run.get('stopped') else ''} in stage "
-                     f"{failed['index']} of {failed['of']} "
-                     f"({_tidy(failed['name'])}); the stages before it can be read")
+        lines.append("  " + ended_in(run["failed_at"], run.get("stopped"), run["stages"]))
     elif not run["complete"]:
         lines.append("  not every stage wrote results, and the log does not say why"
                      + (f": see {run['log']} in the run directory" if run["log"] else ""))
@@ -169,7 +170,7 @@ def list_fields(args: argparse.Namespace) -> Answer:
         lines += [f"    {entry['name']:<10}{entry['label']:<32}{entry['unit']:<8}"
                   + "/".join(entry["locations"]) for entry in group["fields"]]
     lines.append("`kratos-cli results field <run> <name>` reads one.")
-    return Answer(data=menu, lines=lines)
+    return Answer(data=menu, lines=_warned(stage, lines))
 
 
 def show_field(args: argparse.Namespace) -> Answer:
@@ -196,7 +197,7 @@ def show_field(args: argparse.Namespace) -> Answer:
         if "totals" in field:
             lines.append(_totals(field))
         lines.append("`--csv` writes every value.")
-    return Answer(data=field, lines=lines,
+    return Answer(data=field, lines=_warned(stage, lines),
                   csv=tables.field_csv(field, label, stage["stage"]))
 
 
@@ -227,7 +228,7 @@ def show_at_node(args: argparse.Namespace) -> Answer:
             lines.append(f"  {group}")
         value = "—" if row["value"] is None else tables.shown(row["value"])
         lines.append(f"    {row['label']:<32}{value:<12}{row['unit']}")
-    return Answer(data=answer, lines=lines)
+    return Answer(data=answer, lines=_warned(stage, lines))
 
 
 # ── Members ─────────────────────────────────────────────────────────────────
@@ -307,6 +308,23 @@ def _quantity(member: dict, wanted: str | None) -> str:
 
 # ── Files ───────────────────────────────────────────────────────────────────
 
+def show_log(args: argparse.Namespace) -> Answer:
+    """The run's `kratos.log`, as the GUI's Calculation log window shows it: the last
+    `--tail` lines, newest last."""
+    with environment(args):
+        run = _run(args.run)
+        try:
+            path = catalog.file_path(run, calculation.LOG_NAME)
+        except catalog.ResultsError:
+            raise CommandError(f"{_label(run)} has no calculation log.") from None
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    tail = lines[-args.tail:] if args.tail > 0 else lines
+    head = (f"{_label(run)}: {calculation.LOG_NAME}, {len(lines)} lines"
+            + (f", the last {len(tail)}" if len(tail) < len(lines) else ""))
+    return Answer(data={"run": _label(run), "lines": len(lines), "tail": tail},
+                  lines=[head, *tail])
+
+
 def get_file(args: argparse.Namespace) -> Answer:
     with environment(args):
         source = catalog.file_path(_run(args.run), args.file)
@@ -368,7 +386,7 @@ def show_convergence(args: argparse.Namespace) -> Answer:
     rows = convergence.stage_rows(data)
     count = len(data["iterations"])
     state = (" (still running)" if data["running"] else
-             f"; stopped{' by the user' if data.get('stopped') else ''} in stage "
+             f"; {'stopped by the user' if data.get('stopped') else 'failed'} in stage "
              f"{data['failed_at']['index']} of {data['failed_at']['of']}"
              if data["failed_at"] else "")
     lines = [f"{name}: {count} iteration{'s' if count != 1 else ''} in {len(rows)} "
@@ -509,12 +527,76 @@ def _first_location(run: catalog.Run, index: int, name: str) -> str:
     return "nodes"  # Not on the menu: `stage_field` says why.
 
 
+WHY = {catalog.STOPPED: "stopped", "not_converged": "not converged"}
+"""A word for why a run ended in a stage (`catalog.failed_at`'s `reason`); "failed" for
+any other reason."""
+
+
+def stage_state(stage: dict) -> str:
+    """What a stage list says of the stage a run ended in and of the stages after it
+    (`catalog.stage_list`'s `status`), or "" for any other stage. The GUI's Stage list
+    says the same (results.js `stageState`): GUI-CLI parity."""
+    status = stage.get("status")
+    if status == catalog.NOT_RUN:
+        return "not run"
+    if status not in catalog.ENDED:
+        return ""
+    why = WHY.get(stage.get("reason") or "", "failed")
+    return f"{why}, {'not final' if stage['results'] else 'no results'}"
+
+
+def ended_in(failed: dict, stopped: bool | None = None,
+             stages: list[dict] | None = None) -> str:
+    """Where and why a run ended inside a stage (`catalog.failed_at`), and what of it
+    can be read. Said the same way by `results.js` `endedIn`: GUI-CLI parity."""
+    index = failed["index"]
+    where = f"stage {index} of {failed['of']} ({_tidy(failed['name'])})"
+    if stopped or failed.get("reason") == catalog.STOPPED:
+        why = f"was stopped by the user in {where}"
+    elif failed.get("reason") == "not_converged":
+        why = f"failed in {where}: it did not converge"
+    else:
+        why = f"failed in {where}"
+    first = index - 1
+    done = ("" if first < 1 else " Stage 1 is complete." if first == 1 else
+            " Stages 1 and 2 are complete." if first == 2 else
+            f" Stages 1 to {first} are complete.")
+    row = next((stage for stage in stages or [] if stage["index"] == index), None)
+    own = (f" Stage {index} shows the last results Kratos wrote, which are not final."
+           if row and row["results"] else
+           f" Stage {index} wrote no results: Kratos saves results only after a step "
+           "converges.")
+    return f"The calculation {why}.{done}{own}"
+
+
+def partial_warning(stage: dict) -> str:
+    """The warning over a stage a run ended in, while its results are shown: they are
+    the last step Kratos wrote, not the stage's final result. Said the same way by
+    `results.js` `partialWarning`, which the GUI shows over the model."""
+    name = f"Stage {stage['index']} ({stage['stage']})"
+    reason = stage.get("reason")
+    what = ("was stopped by the user" if reason == catalog.STOPPED else
+            "did not converge" if reason == "not_converged" else "failed")
+    last, end = stage.get("last_time"), stage.get("end_time")
+    when = (f" (time {last:g}; the stage ends at {end:g})"
+            if last is not None and end is not None else "")
+    return (f"{name} {what}. These are the last results Kratos wrote{when}, not the "
+            "final results of this stage.")
+
+
+def _warned(stage: dict, lines: list[str]) -> list[str]:
+    """`lines` with the warning in front when `stage` is the partial stage of a run
+    that ended in it (`partial_warning`)."""
+    return ([f"Warning: {partial_warning(stage)}", *lines] if stage.get("partial")
+            else lines)
+
+
 def _stage_lines(stages: list[dict]) -> list[str]:
     lines = []
     for stage in stages:
-        series = len(stage["json"])
-        lines.append(f"  {stage['index']:>3}  {stage['stage']:<30}"
-                     + ("results" if stage["results"] else "no results")
+        series = len(stage["json"]) if stage["results"] and not stage.get("partial") else 0
+        state = stage_state(stage) or ("results" if stage["results"] else "no results")
+        lines.append(f"  {stage['index']:>3}  {stage['stage']:<30}" + state
                      + (f"  +{series} series" if series else ""))
     return lines
 

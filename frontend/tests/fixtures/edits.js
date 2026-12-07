@@ -191,6 +191,7 @@ window.EDITS_FIXTURE =
           "x0": 6.0,
           "x1": 60.0,
           "y": 0.0,
+          "y1": null,
           "thickness": 0.15,
           "components": [
             0.0,
@@ -377,10 +378,10 @@ window.EDITS_FIXTURE =
       "water": {
         "y": -1.0,
         "margin": 3.0,
-        "thickness": 0.06,
-        "specific_weight": null
+        "thickness": 0.06
       },
       "fluid": {
+        "specific_weight": null,
         "bulk_modulus": null,
         "dynamic_viscosity": null
       },
@@ -753,6 +754,7 @@ window.EDITS_FIXTURE =
           "x0": 6.0,
           "x1": 60.0,
           "y": 0.0,
+          "y1": null,
           "thickness": 0.15,
           "components": [
             0.0,
@@ -939,10 +941,10 @@ window.EDITS_FIXTURE =
       "water": {
         "y": -1.0,
         "margin": 3.0,
-        "thickness": 0.06,
-        "specific_weight": null
+        "thickness": 0.06
       },
       "fluid": {
+        "specific_weight": null,
         "bulk_modulus": null,
         "dynamic_viscosity": null
       },
@@ -1371,6 +1373,7 @@ window.EDITS_FIXTURE =
           "x0": 6.0,
           "x1": 60.0,
           "y": 0.0,
+          "y1": null,
           "thickness": 0.15,
           "components": [
             0.0,
@@ -1557,10 +1560,10 @@ window.EDITS_FIXTURE =
       "water": {
         "y": -1.0,
         "margin": 3.0,
-        "thickness": 0.06,
-        "specific_weight": null
+        "thickness": 0.06
       },
       "fluid": {
+        "specific_weight": null,
         "bulk_modulus": null,
         "dynamic_viscosity": null
       },
@@ -1933,6 +1936,7 @@ window.EDITS_FIXTURE =
           "x0": 6.0,
           "x1": 60.0,
           "y": 0.0,
+          "y1": null,
           "thickness": 0.15,
           "components": [
             0.0,
@@ -2088,10 +2092,10 @@ window.EDITS_FIXTURE =
       "water": {
         "y": -1.0,
         "margin": 3.0,
-        "thickness": 0.06,
-        "specific_weight": null
+        "thickness": 0.06
       },
       "fluid": {
+        "specific_weight": null,
         "bulk_modulus": null,
         "dynamic_viscosity": null
       },
@@ -2460,6 +2464,7 @@ window.EDITS_FIXTURE =
           "x0": 6.0,
           "x1": 60.0,
           "y": 0.0,
+          "y1": null,
           "thickness": 0.15,
           "components": [
             0.0,
@@ -2646,10 +2651,10 @@ window.EDITS_FIXTURE =
       "water": {
         "y": -1.0,
         "margin": 3.0,
-        "thickness": 0.06,
-        "specific_weight": null
+        "thickness": 0.06
       },
       "fluid": {
+        "specific_weight": null,
         "bulk_modulus": null,
         "dynamic_viscosity": null
       },
@@ -2803,6 +2808,9 @@ window.EDITS_FIXTURE =
             "water_2",
             "water_3"
           ],
+          "phreatic_line": null,
+          "soil_water": {},
+          "condition_values": {},
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 15,
@@ -2823,6 +2831,9 @@ window.EDITS_FIXTURE =
           "loading": "Staged construction",
           "activate": [],
           "deactivate": [],
+          "phreatic_line": null,
+          "soil_water": {},
+          "condition_values": {},
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 150,
@@ -2847,6 +2858,9 @@ window.EDITS_FIXTURE =
             "surcharge"
           ],
           "deactivate": [],
+          "phreatic_line": null,
+          "soil_water": {},
+          "condition_values": {},
           "reset_displacements": true,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 150,
@@ -2871,6 +2885,9 @@ window.EDITS_FIXTURE =
           "deactivate": [
             "soil_L_top__lift1"
           ],
+          "phreatic_line": null,
+          "soil_water": {},
+          "condition_values": {},
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 150,
@@ -2893,6 +2910,9 @@ window.EDITS_FIXTURE =
             "strut"
           ],
           "deactivate": [],
+          "phreatic_line": null,
+          "soil_water": {},
+          "condition_values": {},
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 150,
@@ -2918,6 +2938,9 @@ window.EDITS_FIXTURE =
             "soil_L_top__lift2",
             "water_1"
           ],
+          "phreatic_line": null,
+          "soil_water": {},
+          "condition_values": {},
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 150,
@@ -2943,6 +2966,9 @@ window.EDITS_FIXTURE =
             "soil_L_top__lift3",
             "water_2"
           ],
+          "phreatic_line": null,
+          "soil_water": {},
+          "condition_values": {},
           "reset_displacements": false,
           "convergence_criterion": "residual_criterion",
           "max_iterations": 150,
@@ -3024,6 +3050,7 @@ window.EDITS_FIXTURE =
             "x0": 6.0,
             "x1": 60.0,
             "y": 0.0,
+            "y1": null,
             "thickness": 0.15,
             "components": [
               0.0,
@@ -3069,6 +3096,7 @@ window.EDITS_FIXTURE =
             "x0": 6.0,
             "x1": 60.0,
             "y": 0.0,
+            "y1": null,
             "thickness": 0.15,
             "components": [
               0.0,
@@ -3111,6 +3139,7 @@ window.EDITS_FIXTURE =
             "x0": 6.0,
             "x1": 60.0,
             "y": 0.0,
+            "y1": null,
             "thickness": 0.15,
             "components": [
               0.0,
@@ -3194,6 +3223,7 @@ window.EDITS_FIXTURE =
             "x0": 6.0,
             "x1": 60.0,
             "y": 0.0,
+            "y1": null,
             "thickness": 0.15,
             "components": [
               0.0,
@@ -3453,8 +3483,7 @@ window.EDITS_FIXTURE =
         "water": {
           "y": -1.0,
           "margin": 3.0,
-          "thickness": 0.06,
-          "specific_weight": null
+          "thickness": 0.06
         },
         "custom_parts": []
       }
@@ -3486,6 +3515,9 @@ window.EDITS_FIXTURE =
               "water_2",
               "water_3"
             ],
+            "phreatic_line": null,
+            "soil_water": {},
+            "condition_values": {},
             "reset_displacements": false,
             "convergence_criterion": "residual_criterion",
             "max_iterations": 15,
@@ -3506,6 +3538,9 @@ window.EDITS_FIXTURE =
             "loading": "Staged construction",
             "activate": [],
             "deactivate": [],
+            "phreatic_line": null,
+            "soil_water": {},
+            "condition_values": {},
             "reset_displacements": false,
             "convergence_criterion": "residual_criterion",
             "max_iterations": 150,
@@ -3530,6 +3565,9 @@ window.EDITS_FIXTURE =
               "surcharge"
             ],
             "deactivate": [],
+            "phreatic_line": null,
+            "soil_water": {},
+            "condition_values": {},
             "reset_displacements": true,
             "convergence_criterion": "residual_criterion",
             "max_iterations": 150,
@@ -3554,6 +3592,9 @@ window.EDITS_FIXTURE =
             "deactivate": [
               "soil_L_top__lift1"
             ],
+            "phreatic_line": null,
+            "soil_water": {},
+            "condition_values": {},
             "reset_displacements": false,
             "convergence_criterion": "residual_criterion",
             "max_iterations": 150,
@@ -3576,6 +3617,9 @@ window.EDITS_FIXTURE =
               "strut"
             ],
             "deactivate": [],
+            "phreatic_line": null,
+            "soil_water": {},
+            "condition_values": {},
             "reset_displacements": false,
             "convergence_criterion": "residual_criterion",
             "max_iterations": 150,
@@ -3601,6 +3645,9 @@ window.EDITS_FIXTURE =
               "soil_L_top__lift3",
               "water_2"
             ],
+            "phreatic_line": null,
+            "soil_water": {},
+            "condition_values": {},
             "reset_displacements": false,
             "convergence_criterion": "residual_criterion",
             "max_iterations": 150,
@@ -3671,6 +3718,7 @@ window.EDITS_FIXTURE =
           }
         ],
         "fluid": {
+          "specific_weight": null,
           "bulk_modulus": null,
           "dynamic_viscosity": null
         }
@@ -3728,6 +3776,7 @@ window.EDITS_FIXTURE =
             "x0": 6.0,
             "x1": 60.0,
             "y": 0.0,
+            "y1": null,
             "thickness": 0.15,
             "components": [
               0.0,
@@ -3774,6 +3823,7 @@ window.EDITS_FIXTURE =
             "x0": 6.0,
             "x1": 60.0,
             "y": 0.0,
+            "y1": null,
             "thickness": 0.15,
             "components": [
               0.0,

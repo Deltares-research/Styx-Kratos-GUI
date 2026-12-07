@@ -350,6 +350,24 @@
     });
   });
 
+  test('a new soil volume starts as an embankment drawn in x-y and extruded along z', function () {
+    // Workshop feedback S1: y points up in Styx, and z is the out-of-plane axis, so the
+    // example cross-section stands in the x-y plane and the 30 m length runs along z.
+    return withEnvironment(project(3), function (ctx) {
+      App.SoilVolumeDialog.open();
+      var dialog = document.getElementById('soil-volume-dialog');
+      var ext = Array.prototype.map.call(dialog.querySelectorAll('.soil-volume-extrusion input'),
+                                         function (input) { return Number(input.value); });
+      T.eq(ext, [0, 0, 30]);
+      T.ok(/volume 810.0/.test(dialog.querySelector('.soil-volume-summary').textContent));
+      realButton(dialog, 'Create').click();
+      return drain().then(function () {
+        T.eq(ctx.requests[0].body.vertices, [[0, 0, 0], [3, 3, 0], [9, 3, 0], [12, 0, 0]]);
+        T.eq(ctx.requests[0].body.extrusion, [0, 0, 30]);
+      });
+    });
+  });
+
   test('soil volume form shows a failed save and can retry the same shape', function () {
     return withEnvironment(project(3), function (ctx) {
       ctx.failure = new Error('Geometry could not be built');
@@ -429,6 +447,89 @@
       : [{ id: 'pile', kind: 'beam', points: [[12, 0], [12, -20]], active: true }];
     return initial;
   }
+
+  /* Drawn in the section: the clicks, then the window on what was drawn. */
+  function drawing(ctx) {
+    App.DrawInput = { start: function (mode, options) {
+      ctx.drawn = { mode: mode, options: options };
+    } };
+  }
+
+  test('sheet pile draw: the clicked points open the window, saved only on Save', function () {
+    return withEnvironment(project(2), function (ctx) {
+      drawing(ctx);
+      App.Beams.draw();
+      T.eq(ctx.drawn.mode, 'line');
+      // A double click on the last point is one point.
+      ctx.drawn.options.onComplete([[10, 2, 0], [10, -12, 0], [10, -12, 0]]);
+      var dialog = latest(ctx);
+      T.eq(dialog.options.title, 'Create sheet pile');
+      T.eq([field(dialog, 'x1').value, field(dialog, 'y1').value,
+            field(dialog, 'x2').value, field(dialog, 'y2').value], ['10', '2', '10', '-12']);
+      T.ok(!/x3/.test(dialog.form.textContent), 'the repeated point is dropped');
+      T.eq(ctx.requests, []);
+      button(dialog, 'Save');
+      return drain().then(function () {
+        T.eq(ctx.requests[0].body.beams[0].points, [[10, 2], [10, -12]]);
+      });
+    });
+  });
+
+  test('sheet pile draw: a pile wholly above the ground is refused in the log', function () {
+    return withEnvironment(project(2), function (ctx) {
+      drawing(ctx);
+      App.Beams.draw();
+      var before = ctx.dialogs.length;
+      ctx.drawn.options.onComplete([[10, 2, 0], [12, 4, 0]]);
+      T.eq(ctx.dialogs.length, before, 'no window');
+      T.ok(ctx.logs.some(function (l) { return l[0] === 'err' && /in the soil/.test(l[1]); }));
+    });
+  });
+
+  test('sheet pile draw: in the solid model the tool says why not', function () {
+    return withEnvironment(project(3), function (ctx) {
+      drawing(ctx);
+      App.Beams.draw();
+      T.ok(!ctx.drawn);
+      T.ok(ctx.logs.some(function (l) { return l[0] === 'note' && /2D/.test(l[1]); }));
+    });
+  });
+
+  test('anchor draw: head then tail, the head landing on the pile within 1 m', function () {
+    return withEnvironment(anchoredProject(2), function (ctx) {
+      drawing(ctx);
+      App.Anchors.draw();
+      T.eq(ctx.drawn.mode, 'load');
+      T.eq([ctx.drawn.options.count, ctx.drawn.options.atPointer], [2, true]);
+      ctx.drawn.options.onComplete([[12.4, -3, 0], [20, -8, 0]]);
+      var dialog = latest(ctx);
+      T.eq(dialog.options.title, 'Create anchor');
+      T.eq([field(dialog, 'Head x').value, field(dialog, 'Head y').value,
+            field(dialog, 'Tail x').value, field(dialog, 'Tail y').value],
+           ['12', '-3', '20', '-8']);
+      T.eq(ctx.requests, []);
+    });
+  });
+
+  test('anchor draw: a drawing of no length is refused in the log', function () {
+    return withEnvironment(anchoredProject(2), function (ctx) {
+      drawing(ctx);
+      App.Anchors.draw();
+      var before = ctx.dialogs.length;
+      ctx.drawn.options.onComplete([[20, -8, 0], [20, -8, 0]]);
+      T.eq(ctx.dialogs.length, before);
+      T.ok(ctx.logs.some(function (l) { return l[0] === 'err' && /length/.test(l[1]); }));
+    });
+  });
+
+  test('anchor draw: in the solid model the window opens, with nothing to click on', function () {
+    return withEnvironment(anchoredProject(3), function (ctx) {
+      drawing(ctx);
+      App.Anchors.draw();
+      T.ok(!ctx.drawn);
+      T.eq(latest(ctx).options.title, 'Create anchor');
+    });
+  });
 
   test('anchor start opens the anchor window and saves nothing until Save', function () {
     return withEnvironment(anchoredProject(2), function (ctx) {
@@ -563,15 +664,20 @@
 
   test('load editor picks a new point and deletion preserves the other loads', function () {
     return withEnvironment(project(), function (ctx) {
+      App.Viewport.builtSections = layerSections;
       App.Loads.start('point');
       button(latest(ctx), 'Pick on model\u2026');
+      T.ok(ctx.dialogs[0].closed, 'the window closes while the point is drawn');
       T.eq(ctx.drawn.mode, 'load');
       T.eq(ctx.drawn.options.count, 1);
       T.ok(ctx.drawn.options.pointLoad);
-      ctx.drawn.options.onComplete([[8, -3, 0]]);
+      ctx.drawn.options.onComplete([[8, -10, 0]]);
       var dialog = latest(ctx);
       T.eq(field(dialog, 'x').value, '8');
-      T.eq(field(dialog, 'y').value, '-3');
+      T.eq(field(dialog, 'y').value, '-10');
+      T.eq([field(dialog, 'qx').value, field(dialog, 'qy').value], ['0', '0'],
+           'no force until one is given');
+      change(field(dialog, 'qy'), '-20');
       button(dialog, 'Save');
       return drain().then(function () {
         T.ok(dialog.closed);
@@ -605,16 +711,18 @@
 
   test('normal-load picker draws a polyline of any length and reopens the editor', function () {
     return withEnvironment(project(), function (ctx) {
+      App.Viewport.builtSections = layerSections;
       App.NormalLoads.start();
       button(latest(ctx), 'Pick on model…');
       T.eq(ctx.drawn.mode, 'line');
-      ctx.drawn.options.onComplete([[0, -2, 0], [5, -2, 0], [5, -1.5, 0]]);
+      // Down the left side, then along the line between the two layers.
+      ctx.drawn.options.onComplete([[0, 0, 0], [0, -10, 0], [20, -10, 0]]);
       var dialog = latest(ctx);
-      T.eq(pointRows(dialog), [['0', '-2'], ['5', '-2'], ['5', '-1.5']]);
+      T.eq(pointRows(dialog), [['0', '0'], ['0', '-10'], ['20', '-10']]);
       field(dialog, 'Pressure').value = '120';
       return button(dialog, 'Save').then(function () {
         T.ok(dialog.closed);
-        T.eq(ctx.requests[0].body.normal_loads[0].points, [[0, -2], [5, -2], [5, -1.5]]);
+        T.eq(ctx.requests[0].body.normal_loads[0].points, [[0, 0], [0, -10], [20, -10]]);
       });
     });
   });
@@ -656,11 +764,13 @@
     });
   });
 
-  test('a uniform normal load still asks for its pressure', function () {
+  test('a uniform normal load starts at nought and still asks for a pressure cleared by hand', function () {
     return withEnvironment(project(), function (ctx) {
       App.NormalLoads.start();
       var dialog = latest(ctx);
       T.eq(field(dialog, 'Pressure').disabled, false);
+      T.eq(field(dialog, 'Pressure').value, '0');
+      field(dialog, 'Pressure').value = '';
       T.eq(button(dialog, 'Save'), null);
       T.ok(/pressure/.test(dialog.form.textContent));
       T.eq(ctx.requests.length, 0);
@@ -669,6 +779,7 @@
 
   test('boundary editor saves supports, picks section lines and deletes only the selected condition', function () {
     return withEnvironment(project(), function (ctx) {
+      App.Viewport.builtSections = layerSections;
       App.BoundaryConditions.openRecord();
       var dialog = latest(ctx);
       field(dialog, 'Name').value = 'Bottom support';
@@ -727,15 +838,16 @@
 
   test('boundary drawing opens a water condition at the picked point', function () {
     return withEnvironment(project(), function (ctx) {
+      App.Viewport.builtSections = layerSections;
       App.BoundaryConditions.draw('water_pressure', 'point');
       T.eq(ctx.drawn.mode, 'load');
       T.ok(ctx.drawn.options.atPointer);
-      ctx.drawn.options.onComplete([[8, -4, 0]]);
+      ctx.drawn.options.onComplete([[8, -10, 0]]);
       var dialog = latest(ctx);
-      T.eq(field(dialog, 'Points').value, '8 -4');
+      T.eq(field(dialog, 'Points').value, '8 -10');
       T.eq(field(dialog, 'Type').value, 'Uniform');
       return button(dialog, 'Save').then(function () {
-        T.eq(ctx.requests[0].body.boundary_conditions[0].points, [[8, -4]]);
+        T.eq(ctx.requests[0].body.boundary_conditions[0].points, [[8, -10]]);
       });
     });
   });
@@ -781,6 +893,7 @@
             : owner === 'NormalLoads' ? App.NormalLoads.draft(initial)
             : App.Loads.draftPoint(initial, [5, 0]);
           if (owner === 'NormalLoads') record.pressure = 120;
+          if (owner === 'Loads') record.components = [0, -20];
           var library = owner === 'Beams' ? App.Beams.sectionsFor(initial, record)
             : owner === 'Anchors' ? App.Anchors.sectionsFor(initial, record) : undefined;
           ctx.failure = new Error('Original structure refusal');
@@ -814,6 +927,7 @@
       App.Loads.open(App.Loads.draftPoint(App.PROJECT, [5, 0]));
       var dialog = latest(ctx);
       change(field(dialog, 'Name'), 'Crane point load');
+      change(field(dialog, 'qy'), '-20');
       ctx.failure = new Error('Load save refused');
       button(dialog, 'Save');
       return drain().then(function () {
@@ -908,7 +1022,7 @@
       realButton(dialog, 'Add corner').click();
       var rows = dialog.querySelectorAll('.soil-volume-row');
       change(rows[1].querySelectorAll('input')[0], '4');
-      change(rows[2].querySelectorAll('input')[2], '3');
+      change(rows[2].querySelectorAll('input')[1], '3');   // in x-y, across the z extrusion
       T.ok(!realButton(dialog, 'Create').disabled, 'a repaired polygon can be submitted');
       T.ok(/volume/.test(dialog.querySelector('.soil-volume-summary').textContent));
       T.eq(ctx.requests, [], 'validation never writes geometry');
@@ -973,7 +1087,11 @@
   });
 
   test('a phreatic line on a drawn line takes its points until one is typed', function () {
-    return withEnvironment(project(), function (ctx) {
+    // The lines the condition is drawn on: no soil is built here.
+    var drawn = project();
+    drawn.lines = [{ id: 'line_1', name: 'Line 1', points: [[50, -4], [25, -3], [0, -2]] },
+                   { id: 'line_2', name: 'Line 2', points: [[0, -6], [50, -7]] }];
+    return withEnvironment(drawn, function (ctx) {
       App.BoundaryConditions.draw('water_pressure', 'line');
       ctx.drawn.options.onComplete([[50, -4, 0], [25, -3, 0], [0, -2, 0]]);
       var dialog = latest(ctx);
@@ -1021,7 +1139,7 @@
       T.eq(selects[0].getAttribute('aria-label'), 'Water of Upper');
       T.eq([selects[0].value, selects[1].value], ['', 'head']);
       T.eq(Array.prototype.map.call(selects[0].options, function (o) { return o.value; }),
-           ['', 'head', 'interpolate']);
+           ['', 'head', 'interpolate', 'dry']);
       change(selects[0], 'interpolate');
       return button(dialog, 'Save').then(function () {
         var body = ctx.requests[0].body;
@@ -1062,7 +1180,9 @@
   });
 
   test('a head line drawn on a line takes its points, as a phreatic line does', function () {
-    return withEnvironment(project(), function (ctx) {
+    var drawn = project();
+    drawn.lines = [{ id: 'line_1', name: 'Line 1', points: [[0, 0], [50, 2]] }];
+    return withEnvironment(drawn, function (ctx) {
       App.BoundaryConditions.draw('water_pressure', 'line');
       ctx.drawn.options.onComplete([[50, 2, 0], [0, 0, 0]]);
       var dialog = latest(ctx);
@@ -1287,7 +1407,8 @@
         var sent = ctx.requests[ctx.requests.length - 1].body.boundary_conditions;
         T.eq(sent.map(function (r) { return r.id; }), [before[0].id, before[2].id, before[3].id]);
         button(latest(ctx), 'Add condition…');
-        T.eq(values(field(latest(ctx), 'Condition')), ['water_pressure', 'seepage']);
+        T.eq(values(field(latest(ctx), 'Condition')),
+             ['water_pressure', 'seepage', 'flux', 'impermeable']);
       });
     });
   });
@@ -1325,12 +1446,12 @@
     });
   });
 
-  test('a new flow condition offers water pressure and seepage face, on the whole soil', function () {
+  test('a new flow condition offers each flow kind, on the whole soil', function () {
     return withEnvironment(project(), function (ctx) {
       App.BoundaryConditions.openRecord(null, 'flow');
       var dialog = latest(ctx);
       var condition = field(dialog, 'Condition');
-      T.eq(values(condition), ['water_pressure', 'seepage']);
+      T.eq(values(condition), ['water_pressure', 'seepage', 'flux', 'impermeable']);
       T.eq(condition.disabled, false);
       T.eq(field(dialog, 'Where').value, 'domain');
       T.eq(field(dialog, 'Name').value, 'Water pressure 1');
@@ -1341,8 +1462,433 @@
         T.eq([saved.kind, saved.on, saved.fluid_pressure_type, saved.reference_coordinate],
              ['water_pressure', 'domain', 'Hydrostatic', -1.5]);
         App.BoundaryConditions.edit(saved.id);
-        T.eq(values(field(latest(ctx), 'Condition')), ['water_pressure', 'seepage'],
+        T.eq(values(field(latest(ctx), 'Condition')),
+             ['water_pressure', 'seepage', 'flux', 'impermeable'],
              'a water condition is edited among the flow kinds');
+      });
+    });
+  });
+
+  /* ── The Flow conditions rail's tools, and the water of a stage ───────── */
+
+  test('the first water line drawn is the phreatic line, the next a head line', function () {
+    return withEnvironment(project(), function (ctx) {
+      App.BoundaryConditions.drawWaterLine();
+      T.eq(ctx.drawn.mode, 'line');
+      return ctx.drawn.options.onComplete([[50, -2, 0], [0, -1, 0]]).then(function () {
+        var first = ctx.requests[0].body.boundary_conditions[0];
+        T.eq([first.fluid_pressure_type, first.on, first.x_coordinates],
+             ['Phreatic_Multi_Line', 'domain', [0, 50]]);
+        App.BoundaryConditions.drawWaterLine();
+        return ctx.drawn.options.onComplete([[0, 1, 0], [50, 3, 0]]);
+      }).then(function () {
+        var lines = ctx.requests[1].body.boundary_conditions;
+        T.eq(lines.map(function (c) { return c.fluid_pressure_type; }),
+             ['Phreatic_Multi_Line', 'Head_Line']);
+      });
+    });
+  });
+
+  test('a flow boundary line becomes the condition chosen for it', function () {
+    return withEnvironment(project(), function (ctx) {
+      App.BoundaryConditions.openFlowBoundary('line', [[50, 0], [50, -10]]);
+      var dialog = latest(ctx);
+      var condition = field(dialog, 'Condition');
+      T.eq(values(condition), ['seepage', 'flux', 'impermeable', 'Hydrostatic', 'Uniform']);
+      change(condition, 'flux');
+      field(dialog, 'Flux').value = '0.000002';
+      return button(dialog, 'Save').then(function () {
+        var saved = ctx.requests[0].body.boundary_conditions[0];
+        T.eq([saved.kind, saved.on, saved.points, saved.value],
+             ['flux', 'line', [[50, 0], [50, -10]], 2e-6]);
+      });
+    });
+  });
+
+  test('a flow boundary point is a water pressure there', function () {
+    return withEnvironment(project(), function (ctx) {
+      App.BoundaryConditions.openFlowBoundary('point', [[50, -4]]);
+      var dialog = latest(ctx);
+      T.eq(values(field(dialog, 'Condition')), ['Hydrostatic', 'Uniform']);
+      field(dialog, 'Level').value = '-3';
+      return button(dialog, 'Save').then(function () {
+        var saved = ctx.requests[0].body.boundary_conditions[0];
+        T.eq([saved.on, saved.fluid_pressure_type, saved.reference_coordinate],
+             ['point', 'Hydrostatic', -3]);
+      });
+    });
+  });
+
+  test('any water line is made the phreatic line, the others head lines', function () {
+    return withEnvironment(aquiferProject(), function (ctx) {
+      return App.BoundaryConditions.makePhreatic('head').then(function () {
+        T.eq(ctx.requests[0].body.boundary_conditions.map(function (c) {
+          return [c.id, c.fluid_pressure_type];
+        }), [['pl', 'Head_Line'], ['head', 'Phreatic_Multi_Line']]);
+      });
+    });
+  });
+
+  /* The two layers of `project()` as the build sends their sections. */
+  function layerSections() {
+    function rect(key, y0, y1) {
+      return { key: key, positions: [0, y0, 0, 50, y0, 0, 50, y1, 0, 0, y1, 0],
+               indices: [0, 1, 2, 0, 2, 3] };
+    }
+    return [rect('soil_L1', -10, 0), rect('soil_L2', -25, -10)];
+  }
+
+  test('a flow boundary is drawn with each point moved onto the soil\'s boundary', function () {
+    return withEnvironment(project(), function (ctx) {
+      App.Viewport.builtSections = layerSections;
+      App.BoundaryConditions.drawFlowBoundary();
+      T.eq(ctx.drawn.mode, 'line');
+      T.eq(ctx.drawn.options.minPoints, 1, 'one point is enough');
+      var snap = ctx.drawn.options.snapPoint;
+      T.eq(snap([49.5, -4]), [50, -4], 'near the right side: onto it');
+      T.eq(snap([25, -4]), [25, 0], 'in the middle of the soil: onto the nearest line');
+      T.eq(snap([25, -8]), [25, -10], 'or onto the line between the two layers');
+      T.eq(snap([49.5, -4.3], 1), [50, -4], 'with snapping on: on to the grid along it');
+      T.eq(snap([49, -9.6], 3), [50, -10], 'or to where the two layers meet on it');
+      ctx.drawn.options.onComplete([[50, 0, 0], [50, -6, 0]]);
+      T.eq(values(field(latest(ctx), 'Condition'))[0], 'seepage', 'two points: a line');
+      App.BoundaryConditions.drawFlowBoundary();
+      ctx.drawn.options.onComplete([[50, -3, 0]]);
+      T.eq(values(field(latest(ctx), 'Condition')), ['Hydrostatic', 'Uniform'],
+           'one point: a condition at that point');
+      App.BoundaryConditions.drawFlowBoundary();
+      ctx.drawn.options.onComplete([[50, -3, 0], [50, -3, 0]]);
+      T.eq(values(field(latest(ctx), 'Condition')), ['Hydrostatic', 'Uniform'],
+           'two clicks on one spot: still a point');
+    });
+  });
+
+  /* ── Loads and supports drawn on the lines of the model ─────────────── */
+
+  test('a point load is drawn on a line of the model, a sheet pile among them', function () {
+    var withPile = project();
+    withPile.beams = [{ id: 'pile_1', name: 'Pile 1', kind: 'beam',
+                        points: [[20, 3], [20, -15]] }];
+    return withEnvironment(withPile, function (ctx) {
+      App.Viewport.builtSections = layerSections;
+      T.eq(App.Loads.draw('point'), true);
+      T.eq(ctx.drawn.mode, 'load');
+      T.ok(ctx.drawn.options.pointLoad);
+      var snap = ctx.drawn.options.snapPoint;
+      T.eq(snap([30, -3]), [30, 0], 'primary: onto the nearest line, the ground');
+      T.eq(snap([30, -8]), [30, -10], 'or the line between the two layers');
+      T.eq(snap([20.4, 2]), [20, 2], 'or the sheet pile standing above the ground');
+      T.eq(snap([30.3, -3], 1), [30, 0], 'secondary: on along the line to the grid');
+      T.eq(snap([49.4, -0.3], 3), [50, 0], 'or to a corner within the snapping distance');
+      T.eq(snap([48.7, -0.3], 2), [48, 0], 'whichever of them is nearest');
+      ctx.drawn.options.onComplete([[20, 2, 0]]);
+      var dialog = latest(ctx);
+      T.eq(dialog.options.title, 'Create point load');
+      T.eq([field(dialog, 'x').value, field(dialog, 'y').value], ['20', '2']);
+    });
+  });
+
+  test('a line load is drawn on a straight line, its second end on along the line of its first', function () {
+    return withEnvironment(project(), function (ctx) {
+      App.Viewport.builtSections = layerSections;
+      App.Loads.draw('line');
+      T.eq(ctx.drawn.mode, 'load');
+      T.eq(ctx.drawn.options.count, 2);
+      var snap = ctx.drawn.options.snapPoint;
+      T.eq(snap([10, -3]), [10, 0], 'the first end: onto the nearest line');
+      T.eq(snap([30, -8]), [30, -10], 'with nothing placed, the layer boundary is nearest');
+      T.eq(snap([30, -8], null, [[10, 0, 0]]), [30, 0],
+           'but the second end stays on the line the first is on');
+      T.eq(snap([49.6, -8], null, [[10, 0, 0]]), [49.6, 0],
+           'not on the side of the model, which turns away from it');
+      ctx.drawn.options.onComplete([[30, -10, 0], [10, -10, 0]]);
+      var dialog = latest(ctx);
+      T.eq(dialog.options.title, 'Create line load');
+      T.eq([field(dialog, 'x min').value, field(dialog, 'x max').value, field(dialog, 'y').value,
+            field(dialog, 'y at x max').value],
+           ['10', '30', '-10', '-10'], 'on the layer boundary, at its height');
+      return button(dialog, 'Save').then(function () {
+        var saved = ctx.requests[0].body.loads[0];
+        T.eq([saved.kind, saved.x0, saved.x1, saved.y, saved.y1],
+             ['line', 10, 30, -10, null], 'level: no y1');
+      });
+    });
+  });
+
+  test('a line load is drawn up a sloping line, from its left end to its right', function () {
+    var sloped = project();
+    sloped.lines = [{ id: 'slope', name: 'Slope', points: [[10, -2], [30, -6]] }];
+    return withEnvironment(sloped, function (ctx) {
+      App.Viewport.builtSections = layerSections;
+      App.Loads.draw('line');
+      var snap = ctx.drawn.options.snapPoint;
+      T.eq(snap([28, -1]), [28, 0], 'the first end: the ground is nearest');
+      T.eq(snap([28, -1], null, [[15, -3, 0]]), [27.115385, -5.423077],
+           'the second: on along the slope the first is on');
+      ctx.drawn.options.onComplete([[25, -5, 0], [15, -3, 0]]);
+      var dialog = latest(ctx);
+      T.eq([field(dialog, 'x min').value, field(dialog, 'x max').value, field(dialog, 'y').value,
+            field(dialog, 'y at x max').value], ['15', '25', '-3', '-5'],
+           'drawn right to left: each end keeps its height');
+      return button(dialog, 'Save').then(function () {
+        var saved = ctx.requests[0].body.loads[0];
+        T.eq([saved.x0, saved.y, saved.x1, saved.y1], [15, -3, 25, -5]);
+      });
+    });
+  });
+
+  test('a line load typed right to left in its window keeps the height of each end', function () {
+    return withEnvironment(project(), function (ctx) {
+      App.Loads.start('line');
+      var dialog = latest(ctx);
+      change(field(dialog, 'x min'), '30');
+      change(field(dialog, 'x max'), '10');
+      change(field(dialog, 'y'), '-1');
+      change(field(dialog, 'y at x max'), '-4');
+      return button(dialog, 'Save').then(function () {
+        var saved = ctx.requests[0].body.loads[0];
+        T.eq([saved.x0, saved.y, saved.x1, saved.y1], [10, -4, 30, -1]);
+      });
+    });
+  });
+
+  test('a line load down a vertical line, or off its line, is refused in the log', function () {
+    var gapped = project();
+    gapped.lines = [{ id: 'line_1', name: 'Line 1', points: [[0, -5], [10, -5]] },
+                    { id: 'line_2', name: 'Line 2', points: [[20, -5], [30, -5]] }];
+    return withEnvironment(gapped, function (ctx) {
+      App.Viewport.builtSections = layerSections;
+      App.Loads.draw('line');
+      var dialogs = ctx.dialogs.length;
+      ctx.drawn.options.onComplete([[0, -2, 0], [0, -6, 0]]);
+      T.ok(/vertical/.test(ctx.logs[ctx.logs.length - 1][1]), 'the side of the model');
+      ctx.drawn.options.onComplete([[10, 0, 0], [0, -5, 0]]);
+      T.ok(/there is none/.test(ctx.logs[ctx.logs.length - 1][1]), 'across the soil');
+      ctx.drawn.options.onComplete([[5, -5, 0], [25, -5, 0]]);
+      T.ok(/there is none/.test(ctx.logs[ctx.logs.length - 1][1]),
+           'no line between the two lines it was drawn on');
+      T.eq(ctx.dialogs.length, dialogs, 'no window for either');
+      ctx.drawn.options.onComplete([[2, -5, 0], [8, -5, 0]]);
+      T.eq([field(latest(ctx), 'x min').value, field(latest(ctx), 'x max').value,
+            field(latest(ctx), 'y').value], ['2', '8', '-5'], 'along a drawn line');
+    });
+  });
+
+  test('a load is not drawn on a model with no line, and its window stays open', function () {
+    return withEnvironment(project(), function (ctx) {
+      App.Viewport.builtSections = function () { return null; };
+      T.eq(App.Loads.draw('line'), false);
+      T.eq(ctx.drawn, null);
+      T.ok(/no line to draw a load on/.test(ctx.logs[ctx.logs.length - 1][1]));
+      App.Loads.start('line');
+      button(latest(ctx), 'Pick on model…');
+      T.eq(latest(ctx).closed, false, 'nothing to draw on: the window is still there');
+      App.NormalLoads.start();
+      button(latest(ctx), 'Pick on model…');
+      T.eq(latest(ctx).closed, false);
+      T.ok(/no line to draw a normal load on/.test(ctx.logs[ctx.logs.length - 1][1]));
+    });
+  });
+
+  test('picking a load again keeps its name and its force', function () {
+    var loaded = project();
+    loaded.loads = [{ id: 'load_7', name: 'Surcharge', kind: 'line', x0: 5, x1: 10, y: 0,
+                      thickness: 0.15, components: [1, -5], distribution: 'Uniform',
+                      active: true }];
+    return withEnvironment(loaded, function (ctx) {
+      App.Viewport.builtSections = layerSections;
+      App.Loads.edit('load_7');
+      button(latest(ctx), 'Pick on model…');
+      ctx.drawn.options.onComplete([[20, 0, 0], [40, 0, 0]]);
+      var dialog = latest(ctx);
+      T.eq(dialog.options.title, 'Edit line load');
+      T.eq([field(dialog, 'Name').value, field(dialog, 'qx').value, field(dialog, 'qy').value,
+            field(dialog, 'x min').value, field(dialog, 'x max').value],
+           ['Surcharge', '1', '-5', '20', '40']);
+    });
+  });
+
+  test('a normal load is drawn along the lines of the model, never across the soil', function () {
+    return withEnvironment(project(), function (ctx) {
+      App.Viewport.builtSections = layerSections;
+      T.eq(App.NormalLoads.draw(), true);
+      T.eq(ctx.drawn.mode, 'line');
+      var snap = ctx.drawn.options.snapPoint;
+      T.eq(snap([0.4, -6]), [0, -6], 'onto the side of the model');
+      T.eq(snap([0.4, -6.4], 1), [0, -6], 'and on along it to the grid');
+      ctx.drawn.options.onComplete([[25, 0, 0], [25, -10, 0]]);
+      T.ok(/cuts across the soil/.test(ctx.logs[ctx.logs.length - 1][1]));
+      ctx.drawn.options.onComplete([[50, 0, 0], [50, -10, 0], [30, -10, 0], [30, -10, 0]]);
+      var dialog = latest(ctx);
+      T.eq(dialog.options.title, 'Create normal load');
+      T.eq(pointRows(dialog), [['50', '0'], ['50', '-10'], ['30', '-10']],
+           'down the right side and along the layer boundary; a double click is one point');
+    });
+  });
+
+  test('a support is drawn on the lines of the model and on a sheet pile', function () {
+    var withPile = project();
+    withPile.beams = [{ id: 'pile_1', name: 'Pile 1', kind: 'beam',
+                        points: [[20, 0], [20, -15]] }];
+    return withEnvironment(withPile, function (ctx) {
+      App.Viewport.builtSections = layerSections;
+      App.BoundaryConditions.draw('displacement', 'point');
+      T.eq(ctx.drawn.options.snapPoint([20.4, -3]), [20, -3], 'a support holds a pile');
+      App.BoundaryConditions.draw('water_pressure', 'point');
+      T.eq(ctx.drawn.options.snapPoint([20.4, -3]), [20.4, 0],
+           'a water pressure is on the soil\'s lines, not on a pile');
+      App.BoundaryConditions.draw('displacement', 'line');
+      var dialogs = ctx.dialogs.length;
+      ctx.drawn.options.onComplete([[10, 0, 0], [10, -10, 0]]);
+      T.eq(ctx.dialogs.length, dialogs);
+      T.ok(/cuts across the soil/.test(ctx.logs[ctx.logs.length - 1][1]));
+      ctx.drawn.options.onComplete([[0, -25, 0], [50, -25, 0]]);
+      T.eq(field(latest(ctx), 'Points').value, '0 -25, 50 -25');
+    });
+  });
+
+  test('a support is not drawn on a model with no line, and its window stays open', function () {
+    return withEnvironment(project(), function (ctx) {
+      App.Viewport.builtSections = function () { return null; };
+      App.BoundaryConditions.draw('displacement', 'line');
+      T.eq(ctx.drawn, null);
+      T.ok(/no line to draw a boundary condition on/.test(ctx.logs[ctx.logs.length - 1][1]));
+      App.BoundaryConditions.openRecord();
+      var dialog = latest(ctx);
+      change(field(dialog, 'Where'), 'line');
+      button(dialog, 'Pick on model…');
+      T.eq(dialog.closed, false);
+      T.eq(ctx.drawn, null);
+      T.ok(/no line to draw/.test(dialog.form.textContent));
+    });
+  });
+
+  test('a flow boundary is not drawn on a model with no soil built', function () {
+    return withEnvironment(project(), function (ctx) {
+      App.Viewport.builtSections = function () { return null; };
+      App.BoundaryConditions.drawFlowBoundary();
+      T.eq(ctx.drawn, null);
+      T.ok(ctx.logs.some(function (log) {
+        return log[0] === 'err' && /no soil to draw/.test(log[1]);
+      }));
+    });
+  });
+
+  test('a flow boundary line inside the soil is a flux, a screen or a pressure', function () {
+    return withEnvironment(project(), function (ctx) {
+      App.Viewport.builtSections = layerSections;
+      var inner = ['flux', 'impermeable', 'Hydrostatic', 'Uniform'];
+      App.BoundaryConditions.openFlowBoundary('line', [[0, -10], [50, -10]]);
+      T.eq(values(field(latest(ctx), 'Condition')), inner,
+           'the line between the two layers: no seepage face there');
+      App.BoundaryConditions.openFlowBoundary('line', [[10, -4], [40, -4]]);
+      T.eq(values(field(latest(ctx), 'Condition')), inner,
+           'a line straight across a soil: the same');
+      App.BoundaryConditions.openFlowBoundary('line', [[50, 0], [50, -25]]);
+      T.eq(values(field(latest(ctx), 'Condition')),
+           ['seepage', 'flux', 'impermeable', 'Hydrostatic', 'Uniform'],
+           'the right side: any of them');
+    });
+  });
+
+  test('a flow boundary line saved as impermeable is an impermeable line', function () {
+    return withEnvironment(project(), function (ctx) {
+      App.Viewport.builtSections = layerSections;
+      App.BoundaryConditions.openFlowBoundary('line', [[25, 0], [25, -15]]);
+      var dialog = latest(ctx);
+      change(field(dialog, 'Condition'), 'impermeable');
+      return button(dialog, 'Save').then(function () {
+        var saved = ctx.requests[0].body.boundary_conditions.filter(function (c) {
+          return c.kind === 'impermeable';
+        });
+        T.eq(saved.length, 1);
+        T.eq([saved[0].on, saved[0].points], ['line', [[25, 0], [25, -15]]]);
+      });
+    });
+  });
+
+  test('a flow boundary and a water line are drawn in the 2D section only', function () {
+    return withEnvironment(project(3), function (ctx) {
+      App.BoundaryConditions.drawFlowBoundary();
+      App.BoundaryConditions.drawWaterLine();
+      App.BoundaryConditions.pickSoilPressure();
+      T.eq(ctx.drawn, null);
+      T.ok(ctx.logs.some(function (log) { return /switch to 2D/.test(log[1]); }));
+    });
+  });
+
+  test('a soil picked on the model gets a uniform pressure of its own', function () {
+    return withEnvironment(project(), function (ctx) {
+      App.Viewport.builtSections = layerSections;
+      App.BoundaryConditions.pickSoilPressure();
+      ctx.drawn.options.onComplete([[25, -40, 0]]);
+      T.ok(ctx.logs.some(function (log) { return log[0] === 'err'; }), 'no soil there');
+      ctx.drawn.options.onComplete([[25, -15, 0]]);
+      var dialog = latest(ctx);
+      T.eq(field(dialog, 'Part').value, 'soil_L2');
+      T.eq(field(dialog, 'Type').value, 'Uniform');
+      // The soil and the type are known: only the name, value, Initial only and Active.
+      var shown = Array.prototype.filter.call(
+        dialog.form.querySelectorAll('label.mesh-setting-label'),
+        function (label) { return label.style.display !== 'none' && label.textContent; }
+      ).map(function (label) { return label.textContent; });
+      T.eq(shown, ['Name', 'Value', 'Initial only', 'Active']);
+      T.ok(!dialog.options.buttons.some(function (item) {
+        return item.label === 'Pick on model…';
+      }), 'the soil is already picked');
+      field(dialog, 'Value').value = '-20000';
+      return button(dialog, 'Save').then(function () {
+        var saved = ctx.requests[0].body.boundary_conditions[0];
+        T.eq([saved.on, saved.part, saved.fluid_pressure_type, saved.value],
+             ['part', 'soil_L2', 'Uniform', -20000]);
+        App.BoundaryConditions.openSoilPressure('soil_L2');
+        T.eq(field(latest(ctx), 'Name').value, saved.name, 'the soil\'s own pressure again');
+      });
+    });
+  });
+
+  test('a stage names its phreatic line, and gives a soil its water', function () {
+    var p = aquiferProject();
+    p.stageable_parts = ['soil_L1', 'soil_L2', 'pl', 'head'];
+    p.stages = [{ id: 's1', name: 'First', parent: null },
+                { id: 's2', name: 'Second', parent: 's1' }];
+    return withEnvironment(p, function (ctx) {
+      return App.BoundaryConditions.setStagePhreatic('s2', 'head').then(function () {
+        T.eq(ctx.requests[0].body.stages[1].phreatic_line, 'head');
+        return App.BoundaryConditions.setStageSoilWater('s2', 'soil_L1', 'dry');
+      }).then(function () {
+        T.eq(ctx.requests[1].body.stages[1].soil_water, { soil_L1: 'dry' });
+        return App.BoundaryConditions.setStageSoilWater('s2', 'soil_L1', null);
+      }).then(function () {
+        T.eq(ctx.requests[2].body.stages[1].soil_water, {});
+        return App.BoundaryConditions.setStagePhreatic('s2', null);
+      }).then(function () {
+        T.eq(ctx.requests[3].body.stages[1].phreatic_line, null);
+        return App.BoundaryConditions.setSoilWater('soil_L1', 'dry');
+      }).then(function () {
+        T.eq(ctx.requests[4].body.soil_water, { soil_L2: 'head', soil_L1: 'dry' });
+      });
+    });
+  });
+
+  test('a condition\'s values in a stage are the stage\'s own', function () {
+    var p = project();
+    p.boundary_conditions = [App.BoundaryConditions.draftWaterPressure(p, 'part', {
+      id: 'clay', name: 'Clay', part: 'soil_L2', fluid_pressure_type: 'Uniform', value: -10 })];
+    p.stageable_parts = ['soil_L1', 'soil_L2', 'clay'];
+    p.stages = [{ id: 's1', name: 'First', parent: null },
+                { id: 's2', name: 'Second', parent: 's1' }];
+    return withEnvironment(p, function (ctx) {
+      App.BoundaryConditions.openRecord(App.PROJECT.boundary_conditions[0], 'flow', 's2');
+      var dialog = latest(ctx);
+      T.eq(dialog.options.title, 'Clay in Second');
+      T.eq(field(dialog, 'Where').disabled, true, 'a stage changes values, not where');
+      field(dialog, 'Value').value = '-25';
+      return button(dialog, 'Save').then(function () {
+        var sent = ctx.requests[0];
+        T.eq(sent.path, '/api/project/stages');
+        T.eq(sent.body.stages[1].condition_values, { clay: { value: -25 } });
+        T.eq(sent.body.stages[0].condition_values || {}, {});
       });
     });
   });
