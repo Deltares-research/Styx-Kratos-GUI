@@ -188,6 +188,12 @@
       layer.querySelector('[data-action="delete"]').click();
       press(layer, '.dlg-foot .btn', 'OK');
     },
+    /* The Structural materials window: the tendon picked, Delete, then OK. */
+    'StructureMaterials.open': function (c, layer) {
+      App.StructureMaterials.open('anchor', c.target);
+      layer.querySelector('[data-action="delete"]').click();
+      press(layer, '.dlg-foot .btn', 'OK');
+    },
     /* The model tree's Delete on a custom volume (patches.js `deleteObject`). */
     'LivePatches.deleteCustomPart': function (c) {
       return App.LivePatches.deleteCustomPart(c.target);

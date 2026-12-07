@@ -77,13 +77,34 @@ REGISTER = [
      "status": "open", "evidence": "the condition names and their nodal NORMAL_FLUID_FLUX "
      "read are Kratos master's source; test_live_flux (written, not yet run) holds the "
      "process and that a positive user flux puts water in"},
+    {"id": "R18", "where": "kratos/writer._stage_materials / parameters material_import_settings",
+     "what": "a stage made of other soils (Stage.soil_material) reads a materials file of its "
+     "own, which Kratos reads when the stage starts: the new law and numbers in that stage, "
+     "the stresses carried from the stage before",
+     "status": "closed", "evidence": "test_live_soil_material: a section made dense sand "
+     "in its loaded stage settles as one built of dense sand; test_live_stage_materials: "
+     "a stage's file numbers its property sets apart, so a variable its material leaves "
+     "out (a Biot coefficient) is not kept from the material before"},
+    {"id": "R19", "where": "kratos/writer._stage_materials / _measured_with / carried_stress",
+     "what": "a stage that makes a structure of another material (Stage.structure_section) "
+     "or gives an anchor another prestress (Stage.anchor_prestress) reads a materials file "
+     "of its own: the structure's new numbers, its carried stress measured with the "
+     "stiffness of the stage before, and the anchor locked off at its new "
+     "TRUSS_PRESTRESS_PK2 (not carried into that stage, writer._Deck.tensioned)",
+     "status": "fixed", "evidence": "test_live_stage_materials: null stages that make the "
+     "wall, the strut, the contact or the soil twice as stiff moved 0.36, 0.10, 5.6 and "
+     "4.9 mm measured with the new stiffness, and 1e-13 m with the stiffness before. The "
+     "canary test_kratos_still_measures_the_carried_stress_with_the_new_material fails "
+     "once Kratos stores the stress it carries. test_live_prestress: a stage that "
+     "re-tensions the strut to the stress it carries moves 1.9e-10 m, and 0.47 mm with "
+     "the strut carried into it as before"},
     {"id": "K1", "where": "solver settings newmark_*", "what": "Kratos defaults used",
      "status": "closed", "evidence": "wall curves validated outside this repository "
      "against Kratos' own reference results, without them"},
     {"id": "K2", "where": "gid_output output_interval", "what": "GiD writes every sub-step",
      "status": "closed", "evidence": "core.results.gid_reader takes the last step (finding F6, "
      "test_results_round_trip)"},
-    {"id": "K3", "where": "kratos/prestress_workaround.py",
+    {"id": "K3", "where": "kratos/carried_stress.py (the prestress part)",
      "what": "TEMPORARY: a prestressed anchor's stress carried without its prestress",
      "status": "fixed", "evidence": "test_live_prestress: null stages after a prestressed "
      "strut moved 0.28 mm each without it and do not move with it. The canary "

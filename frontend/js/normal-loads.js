@@ -246,14 +246,48 @@ App.NormalLoads = (function () {
   /* The same form a line load gets (frontend/js/loads.js): where it is, how big it is,
      and whether it counts -- asked once when the load is made, and reachable again
      from the explorer. Everything on it is editable in the properties panel too, so
-     nothing here is the only way to set a field. */
-  function open(source) {
+     nothing here is the only way to set a field.
+
+     With `stageId`, the load in that stage (`Stage.condition_values`): only its pressure,
+     or the reference level of a hydrostatic one, can be edited, and Save gives the stage
+     that value over the one the stage before gives it; "As the stage before" takes it
+     back. */
+  function open(source, stageId) {
     if (!App.Dialogs || !App.Dialogs.open) return;
-    var record = copy(source);
+    var S = App.Stages;
+    var staged = stageId != null && !!S && !!source && !!S.valuedRecord(App.PROJECT, source.id);
+    var record = copy(staged ? S.valuesIn(App.PROJECT, stageId, source) : source);
     var el = App.UI.el, controls = {};
     var shell, message;
 
+    /* The pressure of a uniform load, or the level of a hydrostatic one, from the stage
+       on: the type is the load's own. */
+    function submitInStage() {
+      var fields = {};
+      if (record.fluid_pressure_type === 'Uniform') {
+        var pressure = controls.pressure.value.trim();
+        if (pressure === '' || !Number.isFinite(Number(pressure))) {
+          message.textContent = 'Give the load a pressure in ' + App.Units.label('stress')
+            + '.';
+          return null;
+        }
+        fields.pressure = Number(pressure);
+      } else {
+        var level = controls.level.value.trim();
+        if (level === '' || !Number.isFinite(Number(level))) {
+          message.textContent = 'The reference level must be a number.';
+          return null;
+        }
+        fields.reference_coordinate = Number(level);
+      }
+      return App.Loads.saveInStage(source, stageId, fields)
+        .then(function () { shell.close(); }, function (error) {
+          message.textContent = error.message;
+        });
+    }
+
     function submit() {
+      if (staged) return submitInStage();
       record.name = controls.name.value.trim();
       record.points = controls.points.read();
       record.fluid_pressure_type = controls.type.value;
@@ -296,10 +330,20 @@ App.NormalLoads = (function () {
     }
 
     var known = collection().some(function (item) { return item.id === source.id; });
+    var stageName = staged ? ((App.PROJECT.stages || []).filter(function (stage) {
+      return stage.id === stageId;
+    })[0] || {}).name || stageId : '';
     shell = App.Dialogs.open({
-      title: (known ? 'Edit' : 'Create') + ' normal load',
+      title: staged ? source.name + ' in ' + stageName
+        : (known ? 'Edit' : 'Create') + ' normal load',
       width: 590, height: 580,
-      buttons: [
+      buttons: staged ? [
+        { label: 'As the stage before', onClick: function () {
+          return App.Loads.saveInStage(source, stageId, null);
+        } },
+        { label: 'Save', primary: true, keepOpen: true, onClick: submit },
+        { label: 'Cancel' }
+      ] : [
         // Open until the drawing starts: with no line to draw on, the window stays.
         { label: 'Pick on model…', keepOpen: true, onClick: function () {
           if (pick(record)) shell.close();
@@ -367,8 +411,26 @@ App.NormalLoads = (function () {
 
         message = el('div.mesh-settings-message');
         row('', message, '');
+        if (staged) {
+          // A stage changes the pressure, never what the load is or where it acts.
+          [controls.name, controls.type, controls.active].forEach(function (control) {
+            control.disabled = true;
+          });
+          Array.prototype.forEach.call(
+            controls.points.element.querySelectorAll('input, button, select, textarea'),
+            function (control) { control.disabled = true; });
+          message.textContent = 'The ' + (record.fluid_pressure_type === 'Uniform'
+            ? 'pressure' : 'reference level') + ' from ' + stageName
+            + ' on; the stages after it keep theirs.';
+        }
       }
     });
+  }
+
+  /* The window on normal load `id` in stage `stageId`. */
+  function editInStage(id, stageId) {
+    var record = storedNormalLoads().filter(function (item) { return item.id === id; })[0];
+    if (record) return open(record, stageId);
   }
 
   function length(record) {
@@ -416,7 +478,7 @@ App.NormalLoads = (function () {
     available: available, unavailableMessage: unavailableMessage,
     draft: draft, length: length,
     validate: validate,
-    save: save, remove: remove, start: start, edit: edit,
+    save: save, remove: remove, start: start, edit: edit, editInStage: editInStage,
     draw: draw, pick: pick, open: open, drawEdges: drawEdges, fromDrawing: fromDrawing,
     isNormalLoadKey: isNormalLoadKey
   };

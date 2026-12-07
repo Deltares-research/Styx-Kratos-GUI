@@ -125,9 +125,18 @@ def test_a_stage_changes_values_not_what_a_condition_is():
                condition_values={"level": {"fluid_pressure_type": "Uniform"}})
 
 
-def test_a_support_has_no_value_a_stage_can_change():
+def test_a_support_s_value_is_what_it_holds_not_where():
+    held = staged((PHREATIC,), None, condition_values={"fixed_bottom": {"fixed": [1, 1, 0]}})
+    assert stages.water_in(held, "s1").conditions["fixed_bottom"].fixed == (True, True,
+                                                                            False)
+    with pytest.raises(ValueError, match="cannot change; it can change fixed"):
+        staged((PHREATIC,), None, condition_values={"fixed_bottom": {"face": "top"}})
+
+
+def test_a_seepage_face_has_no_value_a_stage_can_change():
+    face = {"id": "exit", "name": "Exit", "kind": "seepage", "on": "face", "face": "right"}
     with pytest.raises(ValueError, match="switch it on or off instead"):
-        staged((PHREATIC,), None, condition_values={"fixed_bottom": {"fixed": [1, 1, 1]}})
+        staged((PHREATIC, face), None, condition_values={"exit": {"face": "left"}})
 
 
 def test_a_value_that_breaks_its_condition_is_refused_in_its_stage():
@@ -235,6 +244,23 @@ def test_an_interpolated_soil_is_interpolated_in_its_stages_only(gmsh_session):
     assert ("PorousDomain.Clay", "Interpolate_Line") in parts_and_types(export, "1_First")
     assert ("PorousDomain.Clay", "Interpolate_Line") not in parts_and_types(export,
                                                                             "2_Stage_2")
+
+
+def test_a_coupled_stage_that_moves_the_start_values_is_warned_about(gmsh_session):
+    """The deck writes a water line's start values again in a stage that gives it other
+    values. In a coupled soil that sets back what the stages before made of the pressure
+    (`parameters.start_values_written`, `condition_checks.start_values_again`); a stage
+    that keeps the line carries on, and is not named."""
+    start = dict(PHREATIC, is_fixed=False)
+    lowered = {"condition_values": {"phreatic": {"y_coordinates": [-4.0, -4.0]}}}
+    payload = staged((start,), None, lowered, {}).model_dump()
+    for material in payload["materials"]:
+        material["variables"]["GEO_DRAINAGE_TYPE"] = "FULLY_COUPLED"
+    export = writer.export_project(Project.model_validate(payload), MESH)
+    again = [w for w in export["warnings"] if "gives start values" in w]
+    assert len(again) == 1, again
+    assert "'Phreatic line' gives start values, which the deck writes again in stage " \
+        "'Stage 2':" in again[0]
 
 
 # ── A prescribed flux ────────────────────────────────────────────────────────

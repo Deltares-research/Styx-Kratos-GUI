@@ -179,14 +179,14 @@ def test_a_dug_out_lifts_interface_stops_carrying_stress(doc):
     assert [name for name in fourth if name.endswith("lift_2")]
 
 
-# -- The temporary prestress workaround ----------------------------------------
+# -- What a prestressed anchor's carried stress is measured with ---------------
 #
 # Kratos carries a truss's stress into the next stage *with* its prestress, and the truss
-# adds the prestress again. A prestressed anchor therefore gets a process of the deck's
-# own directly before the carry-over, until Kratos is fixed
-# (core/kratos/prestress_workaround.py).
+# adds the prestress again. A prestressed anchor's stress is therefore measured with a
+# prestress of zero, by a process of the deck's own directly before the carry-over, until
+# Kratos is fixed (core/kratos/carried_stress.py).
 
-WORKAROUND = deck_files.PRESTRESS_WORKAROUND_MODULE
+WORKAROUND = deck_files.CARRIED_STRESS_MODULE
 CARRY = "apply_final_stresses_of_previous_stage_to_initial_state"
 
 
@@ -212,6 +212,10 @@ def test_a_prestressed_anchor_is_carried_through_the_workaround(prestressed_doc)
         assert carrying(prestressed_doc, stage, "auxiliary_process_list",
                         WORKAROUND) == ["Strut"]
         assert "Strut" in carrying(prestressed_doc, stage, "auxiliary_process_list", CARRY)
+        measured = next(p for p in processes(prestressed_doc, stage, "auxiliary_process_list")
+                        if p["python_module"] == WORKAROUND)
+        assert measured["Parameters"]["values"] == {
+            "PorousDomain.Strut": {"TRUSS_PRESTRESS_PK2": 0.0}}
 
 
 def test_the_workaround_waits_until_the_anchor_has_a_stress_to_carry(prestressed_doc):
@@ -226,14 +230,15 @@ def test_the_workaround_is_a_process_of_the_deck_s_own(prestressed, prestressed_
                    if p["python_module"] == WORKAROUND)
     assert "kratos_module" not in process
     assert prestressed["process_files"] == {
-        deck_files.PRESTRESS_WORKAROUND_NAME:
-            deck_files.PRESTRESS_WORKAROUND_SOURCE.read_text(encoding="utf-8")}
+        deck_files.CARRIED_STRESS_NAME:
+            deck_files.CARRIED_STRESS_SOURCE.read_text(encoding="utf-8")}
 
 
-def test_the_workaround_file_says_it_is_temporary():
-    source = deck_files.PRESTRESS_WORKAROUND_SOURCE.read_text(encoding="utf-8")
-    assert source.startswith('"""TEMPORARY WORKAROUND')
+def test_the_process_file_says_which_part_is_temporary_and_when_each_goes():
+    source = deck_files.CARRIED_STRESS_SOURCE.read_text(encoding="utf-8")
+    assert "TEMPORARY" in source.split("\n\n")[0]
     assert "test_kratos_still_counts_the_prestress_twice" in source
+    assert "test_kratos_still_measures_the_carried_stress_with_the_new_material" in source
 
 
 def test_an_anchor_without_prestress_needs_no_workaround(result, doc):

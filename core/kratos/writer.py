@@ -27,21 +27,26 @@ would clear it.
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import math
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 import gmsh
 
-from core.model import polylines, stages
+from core.model import polylines, soil_models, stages
 from core.geometry import solid_model, meshing
 from core.kratos import condition_checks
 from core.kratos import deck_files, interfaces
 from core.kratos import materials, parameters
 from core.kratos.materials import material_parameters
 from core.model.schemas import (DRY, INTERPOLATE, STAGED_CONDITIONS, TARGET_ORDER, Beam,
+                                BeamSection,
                                 DisplacementCondition, FluxCondition, ImpermeableCondition,
+                                InterfaceSection, Material,
                                 LineLoad, Member,
                                 MeshRequest, Panel, PanelSection, PointLoad, Project,
                                 SeepageCondition, Stage, SurfaceLoad, WaterPressureCondition)
@@ -422,38 +427,65 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
         ties[key] = (master_name, slave_name)
 
     condition_keys = {key for key, _, rows in conditions if rows}
-    active_loads = [(names[load.id], *_load_variable(load, dim))
-                    for load in project.loads if load.id in condition_keys]
+    # Each load with the force each stage gives it (`Stage.condition_values`): one
+    # process per force it has, switched by its key, or the one process under no key --
+    # in every stage its part is in -- when every stage gives it the same.
+    states = _states(project)
+    loads_by_stage = {index: stages.loads_in(project, stage) for index, stage in states}
+    load_variants = _variants_by_stage(
+        states, [load.id for load in project.loads if load.id in condition_keys]
+        + [load.id for load in project.active_normal_loads if load.id in condition_keys],
+        lambda index, id: loads_by_stage[index].get(id), stage_keys)
+    active_loads = [(names[load.id], *_load_variable(record, dim), key)
+                    for load in project.loads if load.id in condition_keys
+                    for key, record in _keyed(load_variants[load.id])]
     # A hydrostatic load cannot exist without a water level of its own or the project's
     # (`Project` rejects it), so the level read here is only ever missing for a uniform
     # load, which ignores it.
     normal_load_processes = [
-        (names[load.id], load.fluid_pressure_type, load.pressure,
-         load.reference_coordinate if load.reference_coordinate is not None
+        (names[load.id], record.fluid_pressure_type, record.pressure,
+         record.reference_coordinate if record.reference_coordinate is not None
          else project.water.y if project.water is not None else project.domain.y_bottom,
-         project.water_specific_weight)
+         project.water_specific_weight, None, key)
         for load in project.active_normal_loads if load.id in condition_keys
+        for key, record in _keyed(load_variants[load.id])
     ] + surface_water.processes
     fluxes = _flux_processes(project, names, condition_keys, stage_keys)
+    supports_fixed = [] if flow else _displacements(project, dim, boundaries, resolved,
+                                                    stage_keys)
     warnings.extend(condition_checks.warnings(project))
-    beam_properties = [(names[key], project.beam_section(_beam_of(project, key).section),
-                        dim)
-                       for key, _, _ in beam_blocks]
-    panel_properties = [(names[key], _shell_section_of(project, key))
-                        for key, _, _ in panel_blocks]
-    anchor_properties = [(names[key], project.anchor_section(_anchor_of(project, key).section),
-                          _anchor_of(project, key).prestress, dim)
-                         for key, _, _ in anchor_blocks]
+    # The structures' property sets, of the sections `section_of` gives them: the model
+    # as built's (`stages.structures_in(project, None)`), or a stage's, which may make a
+    # structure of another material (`Stage.structure_section`) and an anchor of
+    # another prestress (`Stage.anchor_prestress`, `_stage_materials`): a state, the
+    # section of each structure and the prestress of each anchor.
+    built = (stages.structures_in(project, None), stages.prestress_in(project, None))
+    built_sections = built[0]
+
+    def structures_of(state: tuple[dict[str, Any], dict[str, float]]):
+        section_of, prestress_of = state
+        return (
+            [(names[key], section_of[key], dim) for key, _, _ in beam_blocks],
+            [(names[key], _shell_section_of(project, key, section_of.get(key)))
+             for key, _, _ in panel_blocks],
+            [(names[key], section_of[key], prestress_of[key], dim)
+             for key, _, _ in anchor_blocks])
+
+    beam_properties, panel_properties, anchor_properties = structures_of(built)
+
     # Third entry: the material of the soil body this stretch of contact runs against,
     # which is what its stiffness and strength are derived from unless the section names
     # one of its own. The body is in the block's own key -- `<interface>__<body>` -- and
     # `part_materials` has already worked out what every body is made of, so this is a
     # lookup rather than a second copy of that rule.
-    material_by_part = dict(part_materials)
-    interface_properties = [
-        (names[key], project.interface_section(_interface_of(project, key).section),
-         _adjacent_material(project, key, names, material_by_part))
-        for key, _, _ in interface_blocks]
+    def contacts_against(soils: list[tuple[str, str]], section_of: dict[str, Any]
+                         ) -> list[tuple[str, InterfaceSection, Material | None]]:
+        material_by_part = dict(soils)
+        return [(names[key], section_of[_interface_of(project, key).id],
+                 _adjacent_material(project, key, names, material_by_part))
+                for key, _, _ in interface_blocks]
+
+    interface_properties = contacts_against(part_materials, built_sections)
     # What the export worked out for the user rather than warns them about: the numbers
     # an interface took from its soil.
     notes: list[str] = list(surface_water.notes)
@@ -536,6 +568,18 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
     owners.update({name: () for name, *_ in face_parts})
 
     interface_parts = tuple(names[key] for key, _, _ in interface_blocks)
+    stage_materials = _stage_materials(project, names, blocks, part_materials)
+    # A sheet pile in a solid model is a wall as wide as its section's spacing
+    # (`solid_model`), and one mesh serves every stage: a stage's material of another
+    # spacing gives the wall its numbers, not its width. Said rather than left to find.
+    piles = {beam.id for beam in project.sheet_piles}
+    for key in sorted({key for *_, (sections, _) in stage_materials
+                       for key, _, _ in panel_blocks
+                       if key in piles
+                       and sections[key].spacing != built_sections[key].spacing}):
+        warnings.append(
+            f"a stage makes sheet pile {key} of a material of another spacing; the wall "
+            "keeps the width it was built with, and takes the stage's numbers alone")
     deck = _Deck(
         name=deck_name(project),
         owners=owners,
@@ -551,11 +595,17 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
         faces=face_outputs,
         seepage=tuple(names[key] for key, _, rows in conditions
                       if flow and rows and key in seepage_keys),
-        prestressed=tuple(name for name, section, prestress, _ in anchor_properties
-                          if materials.anchor_prestress(section, prestress)),
+        # Prestressed in any stage: a stage may give an anchor a prestress, or make it of
+        # a tendon that carries one (`Stage.anchor_prestress`, `structure_section`).
+        prestressed=tuple(dict.fromkeys(
+            name for state in [built] + [s for *_, s in stage_materials]
+            for name, section, prestress, _ in structures_of(state)[2]
+            if materials.anchor_prestress(section, prestress))),
+        tensioned=_tensioned([structures_of(state)[2] for *_, state in stage_materials]),
         scheduled=tuple(surface_water.scheduled.items()),
         flow_elements=(tuple((names[key], element) for key, element, rows in soil_blocks
                              if rows) if flow else ()),
+        material_files=tuple(files for files, *_ in stage_materials),
     )
     kratos_stages = _stages(project, deck, wall_parts, staged_ties, stage_keys)
     if dim == 3:
@@ -564,18 +614,65 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
             panels=[names[key] for key, _, _ in panel_blocks],
             members=[(names[key], len(rows[0]) == 3) for key, _, rows in beam_blocks
                      if rows]))
-    # The initial stage reads a materials file of its own. Rendered only when a stage
-    # actually names it, so an unstaged deck is not shipped a file nothing opens.
+    # What a stage cannot carry over from the one before, said rather than left to find
+    # (docs/developer/STAGE_TRANSITIONS_REVIEW.md).
+    anchor_names = {names[anchor.id]: anchor.name for anchor in project.anchors
+                    if anchor.id in names}
+    warnings.extend(_carried_anchor_areas(
+        [stage for _, stage in _states(project)], kratos_stages,
+        [structures_of(state)[2] for *_, state in stage_materials], anchor_names))
+    warnings.extend(condition_checks.start_values_again(
+        project, [[pressure.name for pressure in written] for written in
+                  parameters.start_values_written(water_pressures, kratos_stages)]))
+    warnings.extend(_hardening_across_stages(project))
+    # The initial stage reads a materials file of its own, and so does a stage whose
+    # soils or structures are made of other materials or sections than the model as
+    # built's (`_stage_materials`). Each is rendered only when a stage actually names
+    # it, so a deck is not shipped a file nothing opens.
     initial_materials = None
-    if include_materials and any(
-            stage.materials_filename == deck_files.INITIAL_MATERIALS_NAME
-            for stage in kratos_stages):
-        initial_materials, _ = material_parameters(
-            project, part_materials, dim, beam_properties, anchor_properties,
-            panel_properties, interface_properties, k0=True)
+    other_materials: dict[str, str] = {}
+    soils_of = {deck_files.INITIAL_MATERIALS_NAME: (part_materials, built, True)}
+    soils_of.update({name: (soils, state, k0) for files, soils, state in stage_materials
+                     for name, k0 in zip(files, (False, True))})
+    read = dict.fromkeys(stage.materials_filename for stage in kratos_stages)
+    first_ids = _first_ids(stage_materials, len(part_materials) + len(beam_properties)
+                           + len(panel_properties) + len(anchor_properties)
+                           + len(interface_properties))
+    for name in read if include_materials else ():
+        if name == deck_files.MATERIALS_NAME or name not in soils_of:
+            continue
+        soils, state, k0 = soils_of[name]
+        beams_in, panels_in, anchors_in = structures_of(state)
+        try:
+            text, more = material_parameters(
+                project, soils, dim, beams_in, anchors_in, panels_in,
+                contacts_against(soils, state[0]), k0=k0, flow=False if k0 else flow,
+                first_id=first_ids.get(name, 1))
+        except materials.MaterialError as failure:
+            raise ExportError(str(failure)) from None
+        if name == deck_files.INITIAL_MATERIALS_NAME:
+            initial_materials = text
+        else:
+            other_materials[name] = text
+            # A material only a stage uses has its say too. A K0 file's own are left
+            # out, as the initial one's always were: its stage repeats every material
+            # the next stage has, with the elastic law in place of the others.
+            if not k0:
+                warnings.extend(w for w in more if w not in warnings)
+    # A structure a stage makes of another material carries the stress it ended the
+    # stage before with only if Kratos measures it with the stiffness of then. Read off
+    # the files themselves, so an interface that takes its stiffness from a soil the
+    # stage changes is measured as it should be too. A deck without its materials is
+    # not run, and needs none.
+    if include_materials:
+        kratos_stages = _measured_with(kratos_stages, {
+            deck_files.MATERIALS_NAME: material_file,
+            deck_files.INITIAL_MATERIALS_NAME: initial_materials,
+            **other_materials})
     processes = parameters.project_parameters(
-        [] if flow else _displacements(dim, boundaries, resolved) + anchor_fixities,
-        [(name, variable, load_mask, value) for name, variable, value in active_loads],
+        [] if flow else supports_fixed + anchor_fixities,
+        [(name, variable, load_mask, value, key)
+         for name, variable, value, key in active_loads],
         kratos_stages,
         normal_load_processes,
         water_pressures=water_pressures,
@@ -614,20 +711,31 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
         "elements": _element_labels(coordinates, node_id, numbered),
         "materials": material_file,
         "initial_materials": initial_materials,
+        # The materials files of the stages whose soils are made of other materials than
+        # the model as built's, by the name the stage's parameters read them under
+        # (`deck_files.stage_materials_names`). Empty unless a stage gives a soil a
+        # material (`Stage.soil_material`).
+        "stage_materials": other_materials,
         "project_parameters": processes,
         # Python processes the deck runs that are not Kratos' own, by the file name they
-        # go under beside the deck. There are two. The prestress workaround is TEMPORARY,
-        # for a deck that carries a prestressed anchor into a later stage
-        # (`parameters._exclude_prestress`). The flow element switch is for a flow deck
-        # with a stage whose time integration needs other elements than the .mdpa holds
-        # (`parameters._switch_flow_elements`).
+        # go under beside the deck. There are three. What a carried stress is measured
+        # with is for a deck that carries the stress of a structure a stage makes of
+        # another material, or of a prestressed anchor (`parameters._measure_carried_stress`).
+        # The flow element switch is for a flow deck with a stage whose time integration
+        # needs other elements than the .mdpa holds (`parameters._switch_flow_elements`).
+        # The free variable is for a deck with a stage that frees the nodes of an
+        # interpolated soil the stage before had (`parameters._free_water_pressure`).
         "process_files": {
-            **({deck_files.PRESTRESS_WORKAROUND_NAME:
-                deck_files.PRESTRESS_WORKAROUND_SOURCE.read_text(encoding="utf-8")}
-               if any(stage.prestressed for stage in kratos_stages) else {}),
+            **({deck_files.CARRIED_STRESS_NAME:
+                deck_files.CARRIED_STRESS_SOURCE.read_text(encoding="utf-8")}
+               if any(stage.prestressed or stage.measured_with
+                      for stage in kratos_stages) else {}),
             **({deck_files.FLOW_ELEMENTS_NAME:
                 deck_files.FLOW_ELEMENTS_SOURCE.read_text(encoding="utf-8")}
                if any(stage.flow_elements for stage in kratos_stages) else {}),
+            **({deck_files.FREE_VARIABLE_NAME:
+                deck_files.FREE_VARIABLE_SOURCE.read_text(encoding="utf-8")}
+               if any(parameters.freed_soils(water_pressures, kratos_stages)) else {}),
         },
         "stats": mesh.stats.to_dict(),
         "meshed_keys": mesh.meshed_keys,
@@ -697,8 +805,14 @@ class _Deck:
     of each it has on. Each goes with its face's condition (`owners`)."""
     prestressed: tuple[str, ...] = ()
     """The anchors written with a prestress (`materials.anchor_prestress`). A stage that
-    carries one's stress also runs the temporary prestress workaround for it
-    (`parameters.Stage.prestressed`)."""
+    carries one's stress measures it with a prestress of zero, until Kratos counts the
+    prestress once (`parameters.Stage.prestressed`, TEMPORARY)."""
+    tensioned: tuple[frozenset[str], ...] = ()
+    """By stage index in execution order, the anchors whose prestress the stage changes
+    from the stage before's (`_tensioned`). Such an anchor is tensioned, re-tensioned or
+    released there and locked off at its new prestress, so the stage does not carry the
+    stress it ended the stage before with. Empty for a deck whose stages change no
+    prestress."""
     scheduled: tuple[tuple[str, frozenset[int]], ...] = ()
     """Parts alive in the stages listed, by index in execution order, and in no other,
     whatever `owners` says: the water on the ground (`_water_surface_loads`), whose
@@ -708,6 +822,10 @@ class _Deck:
     """(soil part, its class in the .mdpa) for each soil part of a groundwater flow deck,
     which is a `FLOW_ELEMENTS` class: what a dynamic stage switches to the transient
     class (`_flow_element_switch`)."""
+    material_files: tuple[tuple[str, str], ...] = ()
+    """The materials files each stage reads, by index in execution order: the one it
+    reads, and the one it reads if it runs the K0 procedure (`_stage_materials`). A stage
+    with none reads `MaterialParameters.json` (or `initial_materials.json`)."""
 
 
 def _deck_active(deck: _Deck, keys: set[str]) -> frozenset[str]:
@@ -770,11 +888,11 @@ def _sequenced_stages(project: Project, deck: _Deck,
                       ) -> list[parameters.Stage]:
     """One Kratos stage per Styx stage. Raises `stages.StageError` if the tree does not linearise.
 
-    `stage_keys` is, by stage index, the keys of the water pressures and fluxes on in it
-    (`_water_by_stage`, `_flux_processes`): their processes are switched by these rather
-    than by their conditions' ids, as a stage may give one a value of its own or a water
-    line another role. Every other condition a stage switches -- a support, a seepage
-    face -- goes by its id."""
+    `stage_keys` is, by stage index, the keys of the water pressures, fluxes, supports
+    and loads on in it (`_water_by_stage`, `_flux_processes`, `_displacements`,
+    `_variants_by_stage`): their processes are switched by these rather than by their
+    ids, as a stage may give one a value of its own or a water line another role. A
+    seepage face, which has no value, goes by its id."""
     stage_keys = stage_keys or {}
     steps = stages.transitions(project)
 
@@ -789,7 +907,8 @@ def _sequenced_stages(project: Project, deck: _Deck,
     # does a load.
     switched = {c.id for c in project.boundary_conditions if c.kind in STAGED_CONDITIONS}
     keyed = {c.id for c in project.boundary_conditions
-             if isinstance(c, (WaterPressureCondition, FluxCondition))}
+             if isinstance(c, (WaterPressureCondition, FluxCondition,
+                               DisplacementCondition))}
     scheduled = dict(deck.scheduled)
     # The .mdpa holds the steady water pressure elements; each flow stage switches the
     # soil to the class it needs, when that is not the one the stage before left.
@@ -824,8 +943,14 @@ def _sequenced_stages(project: Project, deck: _Deck,
         # reference leaves the anchor out of stage 5. Kratos' own `building_pit` deck
         # also leaves it out of stages 6 and 7. Running the staged excavation showed that
         # this loses the strut's force at each stage start, so here it is carried.
+        # Except an anchor the stage gives another prestress: it is locked off at that,
+        # and starts the stage at it as one installed in the stage does. Carried, Kratos
+        # would add the new prestress to the stress the anchor ended with
+        # (docs/developer/STAGE_TRANSITIONS_REVIEW.md, section 8).
+        tensioned = deck.tensioned[index] if index < len(deck.tensioned) else frozenset()
         carried = () if first else tuple(name for name in deck.interfaces + deck.structures
-                                         if name in live and name in was)
+                                         if name in live and name in was
+                                         and name not in tensioned)
         beams = tuple(name for name in deck.beams if name in live)
         contacts = tuple(name for name in deck.interfaces if name in live)
 
@@ -878,8 +1003,7 @@ def _sequenced_stages(project: Project, deck: _Deck,
             max_iterations=stage.max_iterations,
             tolerated_error=stage.tolerated_error,
             absolute_tolerance=stage.absolute_tolerance,
-            materials_filename=(deck_files.INITIAL_MATERIALS_NAME if k0
-                                else deck_files.MATERIALS_NAME),
+            materials_filename=_materials_file(deck, index, k0),
             conditions=(frozenset(key for key in keys if key in switched and key not in keyed)
                         | stage_keys.get(index, frozenset())),
             # The model's, not the deck's, so that the stage panel shows the default
@@ -892,6 +1016,154 @@ def _sequenced_stages(project: Project, deck: _Deck,
             flow_elements=flow_elements,
         ))
         start_time += stage.duration
+    return out
+
+
+MEASURED_WITH = ("YOUNG_MODULUS", "POISSON_RATIO", "SHEAR_MODULUS", "CROSS_AREA", "I33",
+                 "I22", "IT", "TORSIONAL_INERTIA", "AREA_EFFECTIVE_Y", "AREA_EFFECTIVE_Z",
+                 "INTERFACE_NORMAL_STIFFNESS", "INTERFACE_SHEAR_STIFFNESS")
+"""The variables a carried stress is measured with: what the laws of a beam
+(`TimoshenkoBeamElasticConstitutiveLaw` and its 3D twin), an anchor
+(`TrussConstitutiveLaw`) and an interface (`GeoIncrementalLinearElasticInterfaceLaw`,
+`InterfaceCoulombLaw`) read when Kratos evaluates the stress it carries into the next
+stage (`_measured_with`). No retention variable: the solver clones an interface's
+retention law while these hold the values of the stage before. No strength: the Coulomb
+law that measures the stress keeps the copy it made at the start of the stage before."""
+
+
+def _measured_with(kratos_stages: list[parameters.Stage], texts: dict[str, str | None]
+                   ) -> list[parameters.Stage]:
+    """`kratos_stages`, each with what its carried parts' stresses are measured with
+    (`parameters.Stage.measured_with`): for a part whose `MEASURED_WITH` values the stage's
+    materials file changes from the file of the stage before, the values of the stage
+    before. `texts` is each materials file by name.
+
+    `ApplyFinalStressesOfPreviousStageToInitialState` does not read back the stress a
+    structure ended the stage with: it evaluates it again, from the displacement of the
+    stage before, with the properties the new stage has just read. A beam and an anchor
+    carry a total stress, and so in effect does an interface (its element never finalises
+    its law), so a stage that made one stiffer would carry a larger force than it ended
+    with, and move. In the staged excavation of `tests/models/excavation.py`, a wall made
+    twice as stiff moved the model 0.36 mm in a stage that changed nothing else, and an
+    interface twice as stiff 5.6 mm. Measured with the stiffness of the stage before, the
+    stage moves by round-off only (`tests/kratos/test_live_stage_materials.py`). The soil
+    needs none of this: its element keeps its own stress.
+
+    Only a value both files have is given, and only where they differ: a stage that
+    changes nothing a carried stress is measured with is written as it was."""
+    read = {name: {entry["model_part_name"].removeprefix("PorousDomain."):
+                   entry["Material"]["Variables"]
+                   for entry in json.loads(text)["properties"]}
+            for name, text in texts.items() if text}
+
+    def number(value: Any) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+    out = kratos_stages[:1]
+    for before, stage in zip(kratos_stages, kratos_stages[1:]):
+        was_read = read.get(before.materials_filename, {})
+        now_read = read.get(stage.materials_filename, {})
+        measured = []
+        for part in stage.final_stresses:
+            was, now = was_read.get(part, {}), now_read.get(part, {})
+            changed = tuple((variable, float(was[variable])) for variable in MEASURED_WITH
+                            if number(was.get(variable)) and number(now.get(variable))
+                            and was[variable] != now[variable])
+            if changed:
+                measured.append((part, changed))
+        out.append(dataclasses.replace(stage, measured_with=tuple(measured))
+                   if measured else stage)
+    return out
+
+
+def _tensioned(anchors_by_stage: list[list[tuple[str, Any, float, int]]]
+               ) -> tuple[frozenset[str], ...]:
+    """By stage index, the anchors whose prestress -- the `TRUSS_PRESTRESS_PK2` they are
+    written with (`materials.anchor_prestress`) -- differs from the stage before's: the
+    stage's own `Stage.anchor_prestress`, or a tendon of another prestress
+    (`Stage.structure_section`). `anchors_by_stage` is each stage's anchor property
+    sets, (part name, section, prestress, dimension), in execution order
+    (`_stage_materials`); empty for a deck whose stages change no material, which
+    tensions none. The first stage has no stage before."""
+    written = [{name: materials.anchor_prestress(section, prestress)
+                for name, section, prestress, _ in anchors} for anchors in anchors_by_stage]
+    return tuple(frozenset(name for name, value in now.items()
+                           if name in before and before[name] != value)
+                 for before, now in zip([{}] + written, written))
+
+
+def _materials_file(deck: _Deck, index: int, k0: bool) -> str:
+    """The materials file the stage of `index` reads (`_Deck.material_files`)."""
+    files = (deck.material_files[index] if index < len(deck.material_files)
+             else (deck_files.MATERIALS_NAME, deck_files.INITIAL_MATERIALS_NAME))
+    return files[1] if k0 else files[0]
+
+
+def _stage_materials(project: Project, names: dict[str, str],
+                     blocks: list[tuple[str, str, list[list[int]]]],
+                     part_materials: list[tuple[str, str]]
+                     ) -> list[tuple[tuple[str, str], list[tuple[str, str]],
+                                     tuple[dict[str, Any], dict[str, float]]]]:
+    """For each stage, in execution order: the materials files it reads (the one, and
+    the one with the K0 variables, `deck_files.stage_materials_names`), with the soils
+    of those files -- (sub-model part name, material id), as `_part_materials` -- and
+    their structures: the section each is made of (`stages.structures_in`) and the
+    prestress of each anchor (`stages.prestress_in`).
+
+    A stage may make a soil of a material of its own (`Stage.soil_material`), a
+    structure (`Stage.structure_section`), or give an anchor a prestress of its own
+    (`Stage.anchor_prestress`), and Kratos reads the materials again at the start of
+    every stage, so a stage whose soils or structures differ from the model as built
+    reads a file of its own, shared with every later stage that is the same; one that is
+    the model's reads `MaterialParameters.json`, as every stage did before. Empty for a
+    project with no stage that changes any: its deck is the one it always was."""
+    states = _states(project)
+    if not any(stage is not None and (stage.soil_material or stage.structure_section
+                                      or stage.anchor_prestress)
+               for _, stage in states):
+        return []
+
+    def same(soils: list[tuple[str, str]],
+             state: tuple[dict[str, Any], dict[str, float]]) -> tuple:
+        sections, prestress = state
+        return (tuple(soils),
+                tuple(sorted((key, section.model_dump_json())
+                             for key, section in sections.items())),
+                tuple(sorted(prestress.items())))
+
+    built = (stages.structures_in(project, None), stages.prestress_in(project, None))
+    files: dict[tuple, tuple[str, str]] = {
+        same(part_materials, built): (deck_files.MATERIALS_NAME,
+                                      deck_files.INITIAL_MATERIALS_NAME)}
+    out = []
+    for position, (_, stage) in enumerate(states, start=1):
+        soils = _part_materials(project, names, blocks, stages.materials_in(project, stage))
+        state = (stages.structures_in(project, stage), stages.prestress_in(project, stage))
+        found = files.setdefault(same(soils, state),
+                                 deck_files.stage_materials_names(position))
+        out.append((found, soils, state))
+    return out
+
+
+def _first_ids(stage_materials: list[tuple[tuple[str, str], Any, Any]],
+               count: int) -> dict[str, int]:
+    """The `properties_id` each stage's own materials file starts at, by file name
+    (`_stage_materials`): `count` -- the property sets of one file -- times the place of
+    its pair among the stage files, plus one. A file absent here starts at 1, as
+    `MaterialParameters.json` and `initial_materials.json` always have.
+
+    Kratos writes a materials file into the `Properties` of each id, and never clears
+    one: a variable the stage's material leaves out would keep the value of the
+    material before -- a retention law, an explicit Biot coefficient, a tension
+    cut-off. Numbered apart, each file's property sets are new to Kratos, and hold what
+    the file says and nothing else. The two files of a pair (`deck_files.
+    stage_materials_names`) share their ids, as the model's own two do: the second only
+    leaves out the K0 variables, which nothing but the K0 procedure reads."""
+    out: dict[str, int] = {}
+    pairs = [files for files in dict.fromkeys(files for files, *_ in stage_materials)
+             if files[0] != deck_files.MATERIALS_NAME]
+    for place, files in enumerate(pairs, start=1):
+        out.update(dict.fromkeys(files, place * count + 1))
     return out
 
 
@@ -918,6 +1190,90 @@ def _kept_across_a_stage(kratos_stages: list[parameters.Stage],
     return [name for name in names
             if any(within(before, name) and within(after, name)
                    for before, after in zip(kratos_stages, kratos_stages[1:]))]
+
+
+def _carried_anchor_areas(order: list[Stage | None], kratos_stages: list[parameters.Stage],
+                          anchors_by_stage: list[list[tuple[str, Any, float, int]]],
+                          anchor_names: dict[str, str]) -> list[str]:
+    """An anchor a stage carries while giving it another area of steel per metre of wall
+    -- a tendon of another `CROSS_AREA`, or in 2D of another spacing.
+
+    A truss carries a stress, not a force: Kratos gives the anchor the stress it ended
+    the stage before with (`ApplyFinalStressesOfPreviousStageToInitialState`), and the
+    same stress on another area is another force. The force jumps by the ratio of the
+    areas as the stage starts, and the model moves for no load of its own. The deck
+    cannot scale the stress it carries, so it says so. An anchor the stage gives another
+    prestress is not carried (`_Deck.tensioned`), and starts at its new prestress on its
+    new area. `order` is the model's stages in execution order, and `anchors_by_stage`
+    each one's anchor property sets (`_stage_materials`); empty when no stage changes
+    a material."""
+    def area(section: Any, dim: int) -> float | None:
+        value = section.variables.get("CROSS_AREA")
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            return None
+        return value / section.spacing if dim == 2 else value
+
+    areas = [{name: area(section, dim) for name, section, _, dim in anchors}
+             for anchors in anchors_by_stage]
+    out = []
+    for index in range(1, min(len(areas), len(kratos_stages), len(order))):
+        stage = order[index]
+        for part in kratos_stages[index].final_stresses:
+            was, now = areas[index - 1].get(part), areas[index].get(part)
+            if stage is None or not was or not now or was == now:
+                continue
+            out.append(
+                f"stage {stage.name!r} gives anchor {anchor_names.get(part, part)!r} "
+                f"{now / was:.3g} times the steel it had in the stage before (a tendon "
+                "of another area, or in 2D of another spacing): Kratos carries an "
+                "anchor's stress into "
+                "a stage, not its force, so the anchor's force jumps by that factor as "
+                "the stage starts, and the model moves. Keep the anchor's area, or "
+                "re-tension it in that stage, which starts it at its new prestress.")
+    return out
+
+
+def _hardening_across_stages(project: Project) -> list[str]:
+    """The soils that harden (Mohr-Coulomb, `GEO_COULOMB_HARDENING_TYPE` Linear, a slope
+    above 0) in a project of more than one stage.
+
+    Kratos keeps a soil's hardening -- its equivalent plastic strain, `mKappa` of
+    `CoulombYieldSurface` -- in the constitutive law, which the soil's element makes anew
+    at the start of every stage (`UPwBaseElement::Initialize` clones it from the
+    properties, and gives back only the state variables of a law that has them, which
+    this one does not). So each stage starts from the strengths the soil had before it
+    hardened. Read off Kratos' source; null stages on the staged excavation with
+    hardening soils did not show it plainly (docs/developer/STAGE_TRANSITIONS_REVIEW.md,
+    section 9). The deck cannot carry the hardening, so it says so."""
+    try:
+        order = stages.linearise(project) if project.stages else []
+    except stages.StageError:
+        return []
+    if len(order) < 2:
+        return []
+    used = {material for stage in order
+            for material in stages.materials_in(project, stage).values()}
+
+    def slope(value: Any) -> float:
+        if isinstance(value, list) and value:
+            value = value[0]
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) \
+            else 0.0
+
+    hardening = [m.name for m in project.materials
+                 if m.id in used
+                 and soil_models.model_of(m.constitutive_law) == soil_models.MOHR_COULOMB
+                 and str(m.variables.get("GEO_COULOMB_HARDENING_TYPE", "None")).lower()
+                 == "linear"
+                 and any(slope(m.variables.get(name)) > 0 for name in soil_models.VECTORS)]
+    if not hardening:
+        return []
+    verb = "hardens" if len(hardening) == 1 else "harden"
+    return [f"{', '.join(repr(name) for name in hardening)} {verb} (linear Coulomb "
+            "hardening), and Kratos keeps a soil's hardening inside its constitutive law, "
+            "which it makes anew at the start of every stage: each stage starts from the "
+            "strengths the soil had before it hardened, and what it hardened in the "
+            "stages before is lost."]
 
 
 def _untransferred_warnings(kratos_stages: list[parameters.Stage], panels: list[str],
@@ -1552,10 +1908,6 @@ def _node_at(point: tuple[float, ...], project: Project,
     return None
 
 
-def _anchor_of(project: Project, key: str):
-    return next(anchor for anchor in project.anchors if anchor.id == key)
-
-
 def _beam_of(project: Project, key: str) -> Beam | Member:
     """The line structure `key`: a sheet pile, or a member in space."""
     return next(beam for beam in project.beams
@@ -1566,8 +1918,11 @@ def _panel_of(project: Project, key: str):
     return next(panel for panel in project.panels if panel.id == key)
 
 
-def _shell_section_of(project: Project, key: str) -> PanelSection:
-    """The shell property set behind a surface structure, whichever kind drew it.
+def _shell_section_of(project: Project, key: str,
+                      section: BeamSection | PanelSection | None = None) -> PanelSection:
+    """The shell property set behind a surface structure, whichever kind drew it: of
+    its own section, or of `section`, its section with the parameters a stage gives it
+    (`Stage.structure_section`).
 
     A panel carries a thickness already. A sheet pile carries `area` in m2 per metre
     run -- which *is* a thickness in metres, the plane-strain reduction `PanelSection`
@@ -1578,8 +1933,10 @@ def _shell_section_of(project: Project, key: str) -> PanelSection:
     """
     panel = next((p for p in project.panels if p.id == key), None)
     if panel is not None:
-        return project.panel_section(panel.section)
-    beam = project.beam_section(_beam_of(project, key).section)
+        return (section if isinstance(section, PanelSection)
+                else project.panel_section(panel.section))
+    beam = (section if isinstance(section, BeamSection)
+            else project.beam_section(_beam_of(project, key).section))
     return PanelSection.from_beam_section(beam, beam.id, beam.name)
 
 
@@ -2869,10 +3226,16 @@ def _condition_targets(project: Project, dim: int,
     return parts, resolved
 
 
-def _displacements(dim: int, boundaries: list[tuple[str, int, list[int]]],
-                   resolved: list[Resolved]) -> list[tuple[str, list[bool], str]]:
-    """(part name, DISPLACEMENT is_fixed per axis, condition id) for every displacement
-    condition. The id is what a stage switches the support by (`Stage.conditions`).
+def _displacements(project: Project, dim: int,
+                   boundaries: list[tuple[str, int, list[int]]],
+                   resolved: list[Resolved],
+                   stage_keys: dict[int, frozenset[str]]
+                   ) -> list[tuple[str, list[bool], str]]:
+    """(part name, DISPLACEMENT is_fixed per axis, key) for every displacement condition,
+    once for each set of components the stages hold with it (`Stage.condition_values`).
+    The key is what a stage switches the support by (`parameters.Stage.conditions`): its
+    id, or `<id>#<n>` for the components a stage gives it (`_Variants`), added to
+    `stage_keys` for each stage that has it on.
 
     The faces in the order of `BOUNDARIES` -- each one's lift segments, then what is
     left of it -- which is the order the deck has always had its supports in, then the
@@ -2885,11 +3248,52 @@ def _displacements(dim: int, boundaries: list[tuple[str, int, list[int]]],
 
     held = [(condition, targets) for condition, targets, _ in resolved
             if isinstance(condition, DisplacementCondition)]
-    out = [(name, mask(condition), condition.id) for name, _, _ in boundaries
-           for condition, targets in held if condition.on == "face" and name in targets]
-    out += [(target, mask(condition), condition.id) for condition, targets in held
-            if condition.on != "face" for target in targets if target is not None]
+    states = _states(project)
+    on = {index: stages.water_in(project, stage).conditions for index, stage in states}
+
+    def record_in(index: int | None, id: str) -> DisplacementCondition | None:
+        record = on[index].get(id)
+        return record if isinstance(record, DisplacementCondition) else None
+
+    variants = _variants_by_stage(states, [condition.id for condition, _ in held],
+                                  record_in, stage_keys)
+    out = [(name, mask(record), key) for name, _, _ in boundaries
+           for condition, targets in held if condition.on == "face" and name in targets
+           for key, record in variants[condition.id]]
+    out += [(target, mask(record), key) for condition, targets in held
+            if condition.on != "face" for key, record in variants[condition.id]
+            for target in targets if target is not None]
     return out
+
+
+def _variants_by_stage(states: list[tuple[int | None, Stage | None]], ids: list[str],
+                       record_in, stage_keys: dict[int, frozenset[str]]
+                       ) -> dict[str, list[tuple[str, Any]]]:
+    """Each of `ids` as the records it is in its stages: (key, record) once for every
+    record it is in one or more of them (`_Variants`), in the order the stages run.
+    `record_in(index, id)` is the record in the stage of that index, or None where the
+    stage does not have it; the key of each stage's record is added to `stage_keys`."""
+    variants = _Variants()
+    out: dict[str, list[tuple[str, Any]]] = {}
+    for id in ids:
+        found: dict[str, Any] = {}
+        for index, _ in states:
+            record = record_in(index, id)
+            if record is None:
+                continue
+            key = variants.key(record)
+            found.setdefault(key, record)
+            if index is not None:
+                stage_keys[index] = stage_keys.get(index, frozenset()) | {key}
+        out[id] = list(found.items())
+    return out
+
+
+def _keyed(variants: list[tuple[str, Any]]) -> list[tuple[str, Any]]:
+    """A load's variants (`_variants_by_stage`) as the deck switches them: by their keys
+    when the stages give it more than one, and under no key when they give it the one --
+    then it is on wherever its part is, as a load always was."""
+    return variants if len(variants) > 1 else [("", record) for _, record in variants]
 
 
 class _Variants:
@@ -3085,7 +3489,8 @@ def _water_pressures(project: Project, entries: Sequence[Entry],
         pressure_tension_cut_off=condition.pressure_tension_cut_off,
         specific_weight=project.water_specific_weight,
         condition=key,
-        initial=condition.id in lines and not condition.is_fixed)
+        initial=condition.id in lines and not condition.is_fixed,
+        name=condition.name)
         for condition, targets, _, key, _ in ordered for target in targets]
     specific = [condition.is_fixed and condition.on != "domain"
                 for condition, targets, *_ in ordered for _ in targets]
@@ -3162,14 +3567,18 @@ def _overlapping_water_pressures(
 
 
 def _part_materials(project: Project, names: dict[str, str],
-                    blocks: list[tuple[str, str, list[list[int]]]]) -> list[tuple[str, str]]:
-    """(sub-model part name, material id) for every exported body that has a material."""
-    # Keyed by body, not by layer: a lift is still the layer it was dug out of, so
-    # `soil_L1__lift1` has to find `soil_L1`'s material or the deck exports a body with
-    # no material at all.
-    material_of = {f"soil_{layer.id}": layer.mat for layer in project.layers}
-    material_of.update(project.soil_body_materials)
-    material_of.update({p.key: p.mat for p in project.custom_parts if p.mat})
+                    blocks: list[tuple[str, str, list[list[int]]]],
+                    material_of: dict[str, str] | None = None) -> list[tuple[str, str]]:
+    """(sub-model part name, material id) for every exported body that has a material:
+    the model as built's, or, given `material_of` (`stages.materials_in`), the material
+    of each soil in a stage."""
+    if material_of is None:
+        # Keyed by body, not by layer: a lift is still the layer it was dug out of, so
+        # `soil_L1__lift1` has to find `soil_L1`'s material or the deck exports a body
+        # with no material at all.
+        material_of = {f"soil_{layer.id}": layer.mat for layer in project.layers}
+        material_of.update(project.soil_body_materials)
+        material_of.update({p.key: p.mat for p in project.custom_parts if p.mat})
     seen: list[tuple[str, str]] = []
     for key, _, _ in blocks:
         material = material_of.get(key)

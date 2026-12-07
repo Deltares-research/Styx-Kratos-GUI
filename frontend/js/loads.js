@@ -374,15 +374,38 @@ App.Loads = (function () {
     return raw === '' ? null : Number(raw);
   }
 
-  function open(source, authoringKind) {
+  /* The load window. With `stageId`, the load's force in that stage
+     (`Stage.condition_values`): only its components can be edited, and Save gives the
+     stage that force over the one the stage before gives it, as `kratos-cli stages
+     value` does; "As the stage before" takes it back. */
+  function open(source, authoringKind, stageId) {
     if (!App.Dialogs || !App.Dialogs.open) return;
-    var load = copy(source);
+    var S = App.Stages;
+    var staged = stageId != null && !!S && !!source
+      && !!S.valuedRecord(App.PROJECT, source.id) && !!(S.STAGE_VALUES || {})[source.kind];
+    var load = copy(staged ? S.valuesIn(App.PROJECT, stageId, source) : source);
     var displayKind = authoringKind || (load.kind === 'point' ? 'point'
       : (App.PROJECT.dimension === 2 ? 'line' : 'surface'));
     var el = App.UI.el, controls = {};
     var shell;
 
+    function submitInStage() {
+      var components = load.components.map(function (_, axis) {
+        return read(controls['q' + axis]);
+      });
+      var problem = validate(Object.assign({}, source, { components: components }));
+      if (problem) {
+        message.textContent = problem;
+        return null;
+      }
+      return saveInStage(source, stageId, { components: components })
+        .then(function () { shell.close(); }, function (error) {
+          message.textContent = error.message;
+        });
+    }
+
     function submit() {
+      if (staged) return submitInStage();
       load.name = controls.name.value.trim();
       ['x0', 'x1', 'z0', 'z1', 'thickness'].forEach(function (key) {
         if (controls[key]) load[key] = Number(controls[key].value);
@@ -422,11 +445,18 @@ App.Loads = (function () {
     }
 
     shell = App.Dialogs.open({
-      title: (source.id && collection().some(function (item) { return item.id === source.id; }))
+      title: staged ? source.name + ' in ' + stageName(App.PROJECT, stageId)
+        : (source.id && collection().some(function (item) { return item.id === source.id; }))
         ? 'Edit ' + displayKind + ' load'
         : 'Create ' + displayKind + ' load',
       width: 590, height: App.PROJECT.dimension === 2 ? 600 : 720,
-      buttons: [
+      buttons: staged ? [
+        { label: 'As the stage before', onClick: function () {
+          return saveInStage(source, stageId, null);
+        } },
+        { label: 'Save', primary: true, keepOpen: true, onClick: submit },
+        { label: 'Cancel' }
+      ] : [
         // Open until the drawing starts: with no line to draw on, the window stays.
         { label: 'Pick on model…', keepOpen: true, onClick: function () {
           if (pick(load.kind, load)) shell.close();
@@ -488,14 +518,52 @@ App.Loads = (function () {
         row('Active', controls.active, 'Inactive loads remain in the project but are not exported.');
         message = el('div.mesh-settings-message');
         row('', message, '');
+        if (staged) {
+          // A stage changes the force, never what the load is or where it acts.
+          Object.keys(controls).forEach(function (key) {
+            if (!/^q\d$/.test(key)) controls[key].disabled = true;
+          });
+          message.textContent = 'The force from ' + stageName(App.PROJECT, stageId)
+            + ' on; the stages after it keep theirs.';
+        }
       }
     });
     var message;
   }
 
+  function stageName(project, stageId) {
+    return (((project && project.stages) || []).filter(function (stage) {
+      return stage.id === stageId;
+    })[0] || {}).name || stageId;
+  }
+
+  /* `record`'s values `fields` from stage `stageId` on, over what the stage before gives
+     it (`App.Stages.editedValues`); null `fields` takes the stage before's again. Sent
+     as every stage edit is (`App.saveStages`, patches.js). */
+  function saveInStage(record, stageId, fields) {
+    var project = App.PROJECT;
+    var list = fields == null ? App.Stages.setValues(project, stageId, record.id, null)
+      : App.Stages.editedValues(project, stageId, record, fields);
+    var note = record.name + (fields == null ? ' has the values of the stage before in '
+                                              : ' has its values in ')
+      + stageName(project, stageId) + '.';
+    if (App.saveStages) return App.saveStages(list, note);
+    return App.Api.patch('/api/project/stages', { stages: list }).then(function (response) {
+      App.Model.apply(response.project);
+      if (App.Command && App.Command.ok) App.Command.ok(note);
+      return App.Viewport && App.Viewport.refresh ? App.Viewport.refresh() : null;
+    });
+  }
+
   function edit(id) {
     var load = collection().filter(function (item) { return item.id === id; })[0];
     if (load) open(load);
+  }
+
+  /* The window on load `id`'s force in stage `stageId`. */
+  function editInStage(id, stageId) {
+    var load = storedCollection().filter(function (item) { return item.id === id; })[0];
+    if (load) open(load, undefined, stageId);
   }
 
   function isLoadKey(key) {
@@ -506,6 +574,7 @@ App.Loads = (function () {
     draftFromPoints: draftFromPoints, draftPoint: draftPoint, draftSurface: draftSurface,
     validate: validate, available: available, compatible: compatible, endY: endY,
     start: start, draw: draw, pick: pick, open: open, edit: edit, save: save,
+    editInStage: editInStage, saveInStage: saveInStage,
     remove: remove, drawEdges: drawEdges, draftOnLine: draftOnLine,
     isLoadKey: isLoadKey
   };

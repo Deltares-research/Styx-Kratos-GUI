@@ -1302,10 +1302,26 @@ STAGE_VALUES = {
     "water_pressure": ("value", "reference_coordinate", "x_coordinates", "y_coordinates",
                        "z_coordinates", "pressure_tension_cut_off"),
     "flux": ("value",),
+    "displacement": ("fixed",),
+    "point": ("components",),
+    "line": ("components",),
+    "surface": ("components",),
+    "normal": ("pressure", "reference_coordinate"),
 }
-"""The fields of a condition a stage may give a value of its own (`Stage.condition_values`),
-by kind: its numbers, never what it is or where it acts. A seepage face and a support have
-none."""
+"""The fields of a boundary condition or a load a stage may give a value of its own
+(`Stage.condition_values`), by kind: its numbers -- a water pressure's values, a flux, the
+components a support holds, a load's force or pressure -- never what it is or where it
+acts. A seepage face and an impermeable line have none: a stage switches them on or off."""
+
+
+LOAD_NOUNS = {"point": "point load", "line": "line load", "surface": "surface load",
+              "normal": "normal load"}
+
+
+def valued_noun(record: Any) -> str:
+    """What a record a stage gives values (`STAGE_VALUES`) is called in a message: "line
+    load", "water pressure condition"."""
+    return LOAD_NOUNS.get(record.kind) or f"{record.kind.replace('_', ' ')} condition"
 
 
 class WaterPressureCondition(Base):
@@ -1733,10 +1749,37 @@ class Stage(Base):
     what the stage before gave it: a water line's id, `INTERPOLATE`, `DRY`, or `PHREATIC`
     for the phreatic line again. A soil it does not name keeps the water of the stage
     before."""
+    soil_material: dict[str, Ident] = Field(default_factory=dict)
+    """The material a soil is made of from this stage on, over what the stage before
+    gave it: a soil part key (`Project.soil_part_keys`) to a material's id -- ground
+    improved, or replaced, in that stage. A soil it does not name keeps the material of
+    the stage before, and the first stage starts from the model as built's. A layer's or
+    a soil surface's entry is that of every piece of it with no entry of its own, as in
+    `soil_water`. Resolved by `core.model.stages.materials_in`; the deck gives each stage
+    whose soils differ a materials file of its own (`core.kratos.writer`)."""
+    structure_section: dict[Ident, Ident] = Field(default_factory=dict)
+    """The material a structure is made of from this stage on, over what the stage
+    before gave it: a sheet pile's, wall panel's, member's, anchor's or interface's id to
+    a section of its own kind's library (`Project.section_library`) -- a sheet pile or a
+    member a beam section, a wall panel a panel section, an anchor an anchor section, an
+    interface an interface section. As a soil's material (`soil_material`): a structure
+    it does not name keeps the material of the stage before, and the first stage starts
+    from the model as built's. Resolved by `core.model.stages.sections_in`; the deck
+    writes it into the materials file of the stage."""
+    anchor_prestress: dict[Ident, float] = Field(default_factory=dict)
+    """The prestress an anchor has from this stage on (`Anchor.prestress`, its
+    `TRUSS_PRESTRESS_PK2`), over what the stage before gave it: an anchor's id to a
+    stress -- an anchor tensioned, re-tensioned or released in that stage. An anchor it
+    does not name keeps the prestress of the stage before, and the first stage starts
+    from the anchor's own. Resolved by `core.model.stages.prestress_in`; the deck writes
+    it into the materials file of the stage, as it does `structure_section`. The anchor
+    is locked off at it: it starts the stage at that stress, whatever it carried before,
+    as an anchor installed in the stage does (`core.kratos.writer._Deck.tensioned`)."""
     condition_values: dict[Ident, dict[str, Any]] = Field(default_factory=dict)
-    """The values a condition has from this stage on, over the ones of the stage before:
-    a condition's id to some of its fields (`STAGE_VALUES`), so one water pressure can be
-    10 kPa in one stage and 25 kPa in a later one, or a phreatic line can drop."""
+    """The values a boundary condition or a load has from this stage on, over the ones of
+    the stage before: its id to some of its fields (`STAGE_VALUES`), so one water pressure
+    can be 10 kPa in one stage and 25 kPa in a later one, a phreatic line can drop, a
+    surcharge can grow, or a support can hold x alone from a stage on."""
 
     # The three the reference deck actually varies between its stages (see
     # plan sec 0.2). Their defaults are its initial stage's own values, so a stage that
@@ -2671,6 +2714,14 @@ class Project(Base):
                 raise ValueError(
                     f"custom part {part.key} references unknown material {part.mat!r}"
                 )
+        # A material a stage makes a soil of is in use as a layer's is: deleting it is
+        # refused, naming the stage, rather than the stage quietly losing its soil.
+        for each in self.stages:
+            for soil_key, material in each.soil_material.items():
+                if material not in known:
+                    raise ValueError(
+                        f"stage {each.id!r} makes soil {soil_key} of unknown material "
+                        f"{material!r}")
         # Structures are placed against the *extent*, not the domain: a load or a pile
         # standing on a drawn embankment above `y_top` is on model geometry, and the
         # domain is only the layer block. See `Project.extent`.
@@ -2773,6 +2824,7 @@ class Project(Base):
                         raise ValueError(
                             f"panel {panel.id!r} lies outside the domain at ({x}, {y}, {z})"
                         )
+        self._check_stage_sections()
         validate_layer_stack(self.layers)
 
         if self.dimension == 2:
@@ -2923,6 +2975,57 @@ class Project(Base):
 
     def interface_section(self, section_id: str) -> InterfaceSection:
         return next(s for s in self.interface_sections if s.id == section_id)
+
+    def sectioned_structures(self) -> dict[str, Beam | Panel | Member | Anchor
+                                           | SpaceAnchor | Interface]:
+        """Every structure that is made of a section, by id: the sheet piles, wall
+        panels and members, the anchors, and the interfaces -- what a stage may make of
+        another material (`Stage.structure_section`)."""
+        return {record.id: record
+                for record in [*self.beams, *self.anchors, *self.interfaces]}
+
+    def section_library(self, structure: Beam | Panel | Member | Anchor | SpaceAnchor
+                        | Interface) -> tuple[str, Sequence[BeamSection | PanelSection
+                                                          | AnchorSection
+                                                          | InterfaceSection]]:
+        """(its kind of section, as `section add` names it, the sections of that kind)
+        `structure` may be made of: a sheet pile and a member the beam sections, a wall
+        panel the panel sections, either kind of anchor the anchor sections, an interface
+        the interface sections. A structure takes a material of its own kind only."""
+        if isinstance(structure, Panel):
+            return "panel", list(self.panel_sections)
+        if isinstance(structure, (Beam, Member)):
+            return "beam", list(self.beam_sections)
+        if isinstance(structure, (Anchor, SpaceAnchor)):
+            return "anchor", list(self.anchor_sections)
+        return "interface", list(self.interface_sections)
+
+    def _check_stage_sections(self) -> None:
+        """The material each stage makes a structure of (`Stage.structure_section`) is a
+        section of that structure's own kind, and the prestress it gives an anchor
+        (`Stage.anchor_prestress`) a number. A structure that is gone takes its entries
+        with it, as a soil takes its material; a section a stage uses is in use as a
+        structure's is, so deleting it is refused, naming the stage."""
+        structures = self.sectioned_structures()
+        anchors = {anchor.id for anchor in self.anchors}
+        for stage in self.stages:
+            stage.structure_section = {key: section
+                                       for key, section in stage.structure_section.items()
+                                       if key in structures}
+            # An anchor that is gone takes its prestress with it, as it takes its material.
+            stage.anchor_prestress = {key: value
+                                      for key, value in stage.anchor_prestress.items()
+                                      if key in anchors}
+            for key, value in stage.anchor_prestress.items():
+                if not math.isfinite(value):
+                    raise ValueError(f"stage {stage.id!r} gives anchor {key} a prestress "
+                                     "that is not a number")
+            for key, section in stage.structure_section.items():
+                kind, library = self.section_library(structures[key])
+                if section not in {each.id for each in library}:
+                    raise ValueError(
+                        f"stage {stage.id!r} makes {key} of {section!r}, which is no "
+                        f"{kind} section")
 
     def interface_path(self, interface: Interface) -> list[tuple[float, float]]:
         """The polyline `interface` runs along: its own points, the whole of its pile,
@@ -3173,7 +3276,9 @@ class Project(Base):
     def _check_stage_water(self) -> None:
         """The water each stage gives (`Stage.phreatic_line`, `soil_water`,
         `condition_values`) names real lines, soils and conditions, and its values make
-        records that hold.
+        records that hold. So does the material it makes a soil of (`soil_material`),
+        whose soil is pruned here as the water's is; its material is checked with the
+        layers'.
 
         What a deleted line, soil or condition took with it goes, as it does from
         `Project.soil_water`: a stage's phreatic line that is no water line any more is
@@ -3186,13 +3291,17 @@ class Project(Base):
 
         lines = {line.id for line in self.water_lines()}
         soil = set(self.soil_part_keys())
-        conditions = {c.id: c for c in self.boundary_conditions}
+        conditions = self.valued_records()
         for stage in self.stages:
             if stage.phreatic_line is not None and stage.phreatic_line not in lines:
                 stage.phreatic_line = None
             stage.soil_water = {key: water for key, water in stage.soil_water.items()
                                 if key in soil and (water in SOIL_WATERS or water == PHREATIC
                                                     or water in lines)}
+            # A soil a line no longer cuts off, or a deleted surface, takes its material
+            # with it, as it takes its water.
+            stage.soil_material = {key: mat for key, mat in stage.soil_material.items()
+                                   if key in soil}
             kept: dict[str, dict[str, Any]] = {}
             for id, fields in stage.condition_values.items():
                 condition = conditions.get(id)
@@ -3202,9 +3311,8 @@ class Project(Base):
                 stray = sorted(set(fields) - set(allowed))
                 if stray:
                     raise ValueError(
-                        f"stage {stage.id!r} gives {condition.kind.replace('_', ' ')} "
-                        f"condition {id!r} a value of {', '.join(stray)}, which a stage "
-                        "cannot change"
+                        f"stage {stage.id!r} gives {valued_noun(condition)} {id!r} a "
+                        f"value of {', '.join(stray)}, which a stage cannot change"
                         + (f"; it can change {', '.join(allowed)}" if allowed
                            else "; switch it on or off instead"))
                 if fields:
@@ -3545,6 +3653,14 @@ class Project(Base):
                 seen.add(condition.id)
                 keys.append(condition.id)
         return keys
+
+    def valued_records(self) -> dict[str, Any]:
+        """Every record a stage may give values of its own (`Stage.condition_values`), by
+        id: the boundary conditions, the loads and the normal loads."""
+        records: dict[str, Any] = {c.id: c for c in self.boundary_conditions}
+        for load in [*self.loads, *self.normal_loads]:
+            records.setdefault(load.id, load)
+        return records
 
     def _staged_parts_and_loads(self) -> list[str]:
         """`stageable_keys` without the conditions: the parts, then every load id."""

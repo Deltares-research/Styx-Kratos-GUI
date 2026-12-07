@@ -20,6 +20,7 @@ To learn the GUI by building one model step by step, start with the
 | Menu bar | Top | All commands, in menus |
 | Toolbar | Below the menu bar | New, open, save, **Save picture** (the camera), the **2D** and **3D** buttons, undo, zoom, views, grid, rulers, snapping, **Calculate**, **Feedback** |
 | Mode tabs | Below the toolbar | One tab for each step of the work, from **Soil** to **Results** |
+| Stage list | Beside the mode tabs, under **Stage** | The construction stage that the tabs show. See [Stages and calculation settings](#stages-and-calculation-settings). |
 | Tool rail | Left | The tools of the mode that is open |
 | Viewport | Centre | The model. Click an object to select it. |
 | Model explorer | Right, top | A tree of all the objects in the model. A group, such as **Sheet piles**, shows when the model has one. Clear a check box to hide an object. |
@@ -28,8 +29,9 @@ To learn the GUI by building one model step by step, start with the
 | Status bar | Very bottom | The mode, the server status, the cursor coordinates, the unit system, snapping and its distance (a clicked point is rounded to a multiple of it, 1 m by default) and zoom |
 
 The explorers on the right go down to the status bar, next to the command panel.
-Staged construction mode adds a **Stages explorer**, and Results mode adds a **Results
-explorer**, below the Model explorer.
+In Calculation settings mode the **Stages explorer** takes the place of the Model explorer
+and the Selection explorer. Results mode adds a **Results explorer** below the Model
+explorer.
 
 The menus and the tool rail show only the items that work. Plates, beams, wells, drains and
 other tools that Styx does not have yet are not shown.
@@ -47,10 +49,16 @@ Do the modes from left to right:
 | Structures | Add sheet piles, anchors, interfaces, loads, and drawn or imported solids |
 | Flow conditions | Set the water level and the water pressure conditions |
 | Mesh | Set the mesh size and make the mesh. Make it after the water conditions: a condition is meshed into the model that Kratos reads. |
-| Staged construction | Make the construction stages, and select the active parts in each stage |
+| Calculation settings | Make the construction stages, and set how each one is calculated |
 | Results | Look at the results of a calculation |
 
-Click **Calculate** between Staged construction and Results.
+Click **Calculate** between Calculation settings and Results.
+
+The **Stage** list beside the tabs chooses the stage that **Soil**, **Structures**, **Flow
+conditions** and **Calculation settings** show. In the first three you switch parts and
+conditions on and off in that stage. In **Results** the list chooses the stage whose results
+are shown. In **Mesh** the list is grey: Kratos uses one mesh for all the stages, so every
+part is meshed, also a part that a stage switches off.
 
 ## Projects
 
@@ -239,8 +247,8 @@ command box to place a point.
 
 Where a line crosses a soil layer or a soil surface from one edge to another, it becomes
 separate soil parts. A sheet pile splits a layer in the same way. In the Model explorer each part has its
-own row, for example *Soil_Top · Part 1*. In **Staged construction** you can switch each
-part off in its own stage. Select a part to rename it or to give it another material. A
+own row, for example *Soil_Top · Part 1*. You can switch each part off in its own stage:
+choose the stage in the **Stage** list, and clear the part's check box. Select a part to rename it or to give it another material. A
 part starts with its layer's material. Change the layer's material, in the **Soil layers**
 window or in the Selection explorer, and every part of that layer takes the new material,
 also a part you gave a material of its own.
@@ -492,12 +500,11 @@ a soil, not water that stands on the ground, so it adds no load. This is so what
 phreatic line is on; a phreatic line on a soil part puts its water on that part only. This
 is done for each stage, with the soil that the stage has, and the water always pushes on the
 soil or the wall. You do not draw this load. Where you drew a normal load yourself, your load is used
-there instead. The export notes say where the water was added. In **Staged construction**,
-the water standing on the ground in the selected stage is filled in light blue up to the
-phreatic line. Small light blue arrows press into the soil (longer where the water is
+there instead. The export notes say where the water was added. In **Flow conditions** and
+**Calculation settings**, the water standing on the ground in the stage chosen in the
+**Stage** list is filled in light blue up to the phreatic line. Small light blue arrows press into the soil (longer where the water is
 deeper), and the pressure where the water is deepest is shown, for example "p = 10000 Pa"
-under 1 m of water. **Flow conditions** shows the same for the model
-as built. The other tabs do not show it. In the Model explorer, a phreatic line with water on the ground has a
+under 1 m of water. The other tabs do not show it. In the Model explorer, a phreatic line with water on the ground has a
 **Water on the ground** row under it, which says in which stages. A 3D model does not add
 this load, and the export warns when the phreatic line is above the ground.
 
@@ -519,12 +526,14 @@ water from one stage to the next, see
 In the Model explorer, the check box of a condition shows if the condition is active. Clear
 it to keep the condition in the project but leave it out of the calculation. The check box
 of **Mechanical boundary conditions** or **Water boundary conditions** switches all the
-conditions of that group. In Staged construction mode, the check box
-of a water pressure condition is for the selected stage.
+conditions of that group. In **Soil**, **Structures** and **Flow conditions**, the check box
+of a condition is for the stage chosen in the **Stage** list instead. To leave a condition
+out of the calculation, clear **Active** in the Selection explorer.
 
 Each tab shows the conditions that belong to it. **Soil**, **Structures** and **Mesh** show
 the supports. **Flow conditions** shows the water pressure conditions and the seepage faces,
-and not the supports. **Staged construction** shows both. Click a condition or the water level
+and not the supports. **Calculation settings** shows both. A condition that the chosen
+stage switches off is drawn faint. Click a condition or the water level
 to select it. A click a few pixels away from the line also selects it. To hide a condition,
 right-click its row in the Model explorer and select **Hide**. When you select a condition in
 the Model explorer, the viewport shows it in every tab until you select something else.
@@ -629,7 +638,7 @@ The phreatic line and the head lines are water pressures of the type **Phreatic 
 soil and type its points. Where it is drawn is only where it is: the phreatic line acts on
 every soil, and a head line on the soils that take it. A stage has one phreatic line on, and
 any number of head lines. To change the phreatic line in a later stage (a pit pumped dry),
-select that stage in **Staged construction** and then create the new phreatic line: it is
+choose that stage in the **Stage** list and then create the new phreatic line: it is
 switched off in the initial stage and on from the selected stage, and the phreatic line
 that was on there is switched off from that stage on. The status line names the stage.
 With the initial stage selected, a second phreatic line is refused. For a pressure on a line only, use a **Hydrostatic** condition on
@@ -647,9 +656,10 @@ about it.
 You can also right-click a soil in Flow conditions mode, in the viewport or in the Model
 explorer, and choose its water under **Water**. The tick shows the water it takes now.
 
-In Flow conditions mode each soil is filled with the colour of the water it takes, and a
-legend in the viewport says which colour is which. Staged construction mode does the same
-for the selected stage:
+In Flow conditions mode each soil is filled with the colour of the water it takes in the
+stage chosen in the Stage list beside the mode tabs. In Calculation settings mode the soils
+keep their material colours, as in Structures. In Flow conditions, a legend in the viewport
+says which colour is which:
 
 | Water | Colour | How the line is drawn |
 |---|---|---|
@@ -749,7 +759,7 @@ To see the numbers of the nodes or the elements, right-click in the viewport and
 Results. The other tabs do not show the mesh, so they do not show the numbers. To show a part of the mesh in its own colour, type `colour <part>`. To see
 the parts that contain a node, type `node <id>`.
 
-## Staged construction mode
+## Stages and calculation settings
 
 A construction stage is one step of the calculation. In each stage, parts of the model are
 on (active) or off. A stage starts from the result of the stage before it.
@@ -762,7 +772,8 @@ on (active) or off. A stage starts from the result of the stage before it.
 
 A new project has one stage, the **Initial stage**. It chooses the calculation type and
 the stress initialisation of the whole sequence, and it cannot be deleted, nor can a stage
-be inserted before it. Click **Add stage** at the top of the Stages explorer to add the
+be inserted before it. Click the **Calculation settings** tab, then click **Add stage** at
+the top of the Stages explorer to add the
 other stages, for example one to install the wall and one for each excavation lift. A
 project saved without stages gets its initial stage from the first **Add stage**.
 
@@ -782,47 +793,57 @@ stage is selected, so you can set it up next.
 
 ### Switch parts on and off
 
-1. Select a stage in the Stages explorer.
-2. In the Model explorer, select or clear the check box of a part. Or right-click the part
+1. Click the **Soil**, **Structures** or **Flow conditions** tab.
+2. In the **Stage** list beside the tabs, choose the stage.
+3. In the Model explorer, select or clear the check box of a part. Or right-click the part
    in the viewport and click **Activate in** *stage* or **Deactivate in** *stage*.
 
 A click on a part in the viewport only selects it. A part that is switched off in the
-selected stage is shown faint, so you can right-click it to switch it on again.
+chosen stage is shown faint, so you can still draw against it, edit it, and right-click it
+to switch it on again. A tick in grey is a state the stage has from the stage before it.
+
+A part that is switched off is still meshed: Kratos uses one mesh for all the stages. So
+the **Mesh** tab shows every part, whatever the stage.
 
 The change is made in the selected stage only. The other stages keep what they had. A
 stage that you add later starts with the parts of the stage before it.
 
 ### Switch water conditions on and off
 
-A water pressure condition is on in every stage until a stage switches it off. In
-Staged construction mode, each water pressure condition under **Model conditions** →
-**Water boundary conditions** has a check box for the selected stage, as a part has. For
+A water pressure condition is on in every stage until a stage switches it off. In the
+**Flow conditions** tab, each water pressure condition under **Model conditions** →
+**Water boundary conditions** has a check box for the stage chosen in the **Stage** list, as a
+part has. Choose another stage to see which conditions are on in it. For
 example, to lower the water from a level at -1 m to a level at -6 m in stage 3:
 
 1. Add a second hydrostatic condition with its **Reference level** at -6 m. It is on in
    every stage.
-2. Select each stage before stage 3, and clear the check box of the -6 m condition.
-3. Select stage 3 and each stage after it, and clear the check box of the -1 m condition.
+2. Choose each stage before stage 3 in the **Stage** list, and clear the check box of the
+   -6 m condition.
+3. Choose stage 3 and each stage after it, and clear the check box of the -1 m condition.
 
 As for a part, a check box changes the selected stage only. A stage that you add later
 starts with the check boxes of the stage before it.
 
-The viewport shows the water conditions that the selected stage has on. A stage with no
-water condition on keeps the water pressures that the stage before it ended with, for a
-**Hydrostatic** or **Phreatic line** condition. A **Uniform** condition does not keep its
-values: after its stage, the water pressure of a soil that couples it to the deformation is
-free, and the export warns about it. You cannot delete a condition that a stage switches;
-clear its check boxes first. The supports are on in every stage.
+The viewport shows the water conditions that the chosen stage has on, and the others faint. A
+condition that a stage switches off no longer holds the water pressure in that stage,
+whatever its type. The pressure starts from the values that the stage before it ended with.
+A drained soil keeps those values. In a soil that couples the water pressure to the
+deformation, the pressure is then free where no other condition holds it, and the export
+warns about it. A groundwater flow stage that nothing holds is refused. You cannot delete a
+condition that a stage switches; clear its check boxes first. The supports are on in every
+stage.
 
 ### The water of a stage
 
-A stage can change the water. Select the stage in Staged construction mode, then:
+A stage can change the water. Choose the stage in the Stage list beside the mode tabs, open
+Calculation settings mode, then:
 
 | To change | Do this |
 |---|---|
 | The phreatic line | Right-click a water line and choose **Phreatic line from** *stage*, or choose the line under **Phreatic line** in the stage settings. Every other water line is a head line in that stage. The line is switched on in the stage if it was off. **As the stage before** takes the change back. |
 | The water of a soil | Right-click the soil and choose its water under **Water from** *stage*: the phreatic line, a head line, interpolated or dry. **As the stage before** takes the change back. |
-| The value of a condition | Right-click a water pressure, a water line or a flux and choose **Values in** *stage*…. You can change the value, the level, the points of a line and the tension cut-off. **As the stage before** takes the values back. |
+| The value of a condition | Right-click a water pressure, a water line or a flux and choose **Values in** *stage*…. You can change the value, the level, the points of a line and the tension cut-off. **As the stage before** takes the values back. The same row is in Flow conditions mode. |
 
 As for a check box, each change applies to the selected stage only: the stages after it
 keep the water they had. A stage that you add later starts with the water of the stage
@@ -834,6 +855,108 @@ Or give the one phreatic line other points in stage 3 under **Values in** *stage
 The deck writes each value a condition has as a process of its own, in the stages that
 have that value. In `kratos-cli` the same changes are `stages water`, `stages soil-water`
 and `stages value` (see [CLI.md](CLI.md)).
+
+A water line that is **Initial only** gives start values in the stage it comes on, and
+again in a stage that gives it other points; any other condition that is not fixed gives
+them in every stage it is on in. In a soil that couples the water pressure to the
+deformation, or in a dynamic groundwater flow stage, start values set the water pressure
+back to their own and lose what the stages before made of it, so the export warns about
+each such stage after the first. To lower the water and let the soil follow it, fix the
+new level on the boundary instead.
+
+A soil that a stage takes off **interpolated** is no longer held at its interpolated
+pressure in that stage: it starts from that pressure and takes the water the stage gives
+it. If that is the phreatic line that was already on, or no water at all, its pressure is
+free there, as every other soil's is.
+
+### Loads and supports in a stage
+
+A stage can also change the force of a load and the directions a support holds. Choose the
+stage in the Stage list beside the mode tabs, then right-click the load or the support in
+the viewport or in the Model explorer, in Structures or Calculation settings mode, and
+choose **Values in** *stage*…:
+
+| Object | What a stage can change |
+|---|---|
+| Point, line or surface load | The components of the force (qx, qy, and qz in 3D) |
+| Normal load | The pressure of a uniform load, or the reference level of a hydrostatic one |
+| Support | Which displacements it holds: x, y and z |
+
+Where the load is and what kind it is stay the same in every stage. Save gives the stage
+the new values, and **As the stage before** takes them back. The row has a tick when the
+stage, or a stage before it, gives the object values of its own.
+
+As for the water, each change applies to the selected stage only: the stages after it keep
+the values they had. A stage that you add later starts with the values of the stage before
+it. For example, to raise a surcharge from 10 to 25 kN/m in stage 3 and keep it at 25 kN/m
+in stage 4, give it 25 kN/m in stage 3, then select stage 4 and choose **As the stage
+before**.
+
+The deck writes a load with one force in every stage as before. A load with other forces in
+some stages is written once for each force, in the stages that have it. A line load and its
+surface load are one load in 2D and 3D: a switch of dimension takes the forces each stage
+gives it along. In `kratos-cli` the same change is `stages value` with `--components`,
+`--pressure`, `--reference-coordinate` or `--fix` (see [CLI.md](CLI.md)).
+
+### The material of a soil in a stage
+
+A stage can improve or replace ground: from that stage on, a soil is made of another
+material. Choose the stage in the Stage list beside the mode tabs, select the soil in Soil
+mode -- a layer, a piece of one, or a soil surface -- and choose its material on the
+**Material** row of the Selection explorer. With a stage chosen, a **Stage** row above it
+names that stage, and the material you choose is the soil's from that stage on. The
+soil's own material, as built, stays the same: the Mesh tab, and a project without stages,
+show that one. The Model explorer names the material of the chosen stage after each soil,
+and the viewport draws the soil in that material's colour.
+
+As for the water, each change applies to the selected stage only: the stages after it keep
+the material they had. Choosing the material that the stage before gives the soil takes
+the stage's own change away. A material that a stage uses cannot be deleted. A material
+given to a layer is the material of every piece of the layer that has no material of its
+own in that stage.
+
+The deck gives each stage made of other materials than the model as built a materials
+file of its own, `MaterialParameters_stage_<n>.json`, named after the first stage that
+uses it; Kratos reads the materials again when each stage starts, as it does for the K0
+stage's own file. A K0 stage made of other materials reads
+`initial_materials_stage_<n>.json`. In `kratos-cli` the same change is `stages
+soil-material` (see [CLI.md](CLI.md)).
+
+### Structural materials, and a structure's material in a stage
+
+A structure is made of a material as a soil is. Each kind has its own: a sheet pile or a
+member is made of a beam material, a wall panel of a wall material, an anchor of a tendon,
+an interface of a contact; a structure takes a material of its own kind only. **Structures
+> Structural materials…** (also on the Structures rail, and `structurematerials` in the
+command box) opens the window where they are made: a tab per kind, the list of its
+materials with **Add**, **Duplicate** and **Delete**, and the numbers of the one selected.
+A number changed there is the material's, for every structure and stage made of it. **OK**
+saves them. A material that a structure or a stage is made of is not deleted; the window
+names what uses it.
+
+Select a structure and choose its material on its **Material** row in the Selection
+explorer, or in its **Edit** window. With a stage chosen in the Stage list beside the mode
+tabs, a **Stage** row names that stage and the material you choose is the structure's from
+that stage on -- a wall that corrodes, an anchor of another tendon, a contact that softens.
+The structure's numbers are shown read-only there, with a **Structural materials…** button
+to change them. An anchor's prestress (`TRUSS_PRESTRESS_PK2`) is its own in a stage too:
+with a stage chosen, its row in the Selection explorer, and the field in its **Edit**
+window, give it that prestress from that stage on -- an anchor tensioned, re-tensioned or
+released in that stage. The anchor is locked off at the new prestress: it starts that
+stage at that stress, whatever force it carried at the end of the stage before, as an
+anchor installed in the stage does. Its name, points, the ends of an anchor, the side of an interface
+and **Active** are its own in every stage, as one mesh serves them all. The Mesh
+tab, and a project without stages, show and change the structure's own material, as built,
+whose numbers can also be changed in place there.
+
+As for a soil's material, each change applies to the selected stage only: the stages after
+it keep the material they had, and choosing the material the stage before gives takes the
+stage's own change away; the same holds for a prestress. The stage's materials and
+prestresses go into its materials file
+(`MaterialParameters_stage_<n>.json`), the same file as the soil materials it changes. In a
+3D model a sheet pile is a wall as wide as its material's spacing when the model is built,
+and keeps that width in every stage. In `kratos-cli` the same changes are `stages section`
+and `stages prestress` (see [CLI.md](CLI.md)).
 
 ### Stage settings
 
@@ -1193,7 +1316,7 @@ The other parts are outside the view, so they never cover the model:
 
 | Part | Where | When |
 |---|---|---|
-| Stage number and name | Above the view | Staged construction and Results |
+| Stage number and name | Above the view | Calculation settings and Results |
 | Rulers | Left and bottom of the view | 2D |
 | Axes | Below the view, at the left | When **Axes** is selected |
 | Field name, and its maximum and minimum value with the node or element | Below the view, in the middle | Results |
@@ -1215,7 +1338,7 @@ addresses **Copy picture** is grey.
 ### Save pictures to files
 
 1. Show what you want to save: for example, open the **Mesh** tab, or select a stage in the
-   **Staged construction** tab.
+   **Calculation settings** tab.
 2. Click the camera in the toolbar, or click **File** → **Save picture…**, or right-click in
    the viewport and click **Save picture…**.
 3. Set the options, then click **Save…**.
@@ -1247,7 +1370,7 @@ folder.
 
 ### Save every stage or field
 
-In the **Staged construction** tab, select **Every stage**. Each picture shows the stage with
+In the **Calculation settings** tab, select **Every stage**. Each picture shows the stage with
 its own active parts.
 
 To get one document, select **PDF** and **All pictures in one PDF file, one per page**. If you stop

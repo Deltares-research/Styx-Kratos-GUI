@@ -495,11 +495,16 @@ kratos-cli boundary dike.json add rain --face top --flux 1e-7   # 1e-7 m/s into 
   then changes.
 - **Per stage.** A water pressure condition is on in every stage until a stage switches
   it off: `stages P deactivate STAGE ID` and `stages P activate STAGE ID`, as for a part
-  (below). A stage with no condition on keeps the pressures the last stage ended with:
-  Kratos leaves the nodes of a `Hydrostatic` or `Phreatic_Multi_Line` condition fixed at
-  those values. A `Uniform` condition frees its nodes when its stage ends, so in a soil
-  that couples the water pressure to the deformation the pressure is then free, and the
-  export warns about it. A condition a stage names cannot be removed; take it out of
+  (below). A condition a stage switches off holds nothing in that stage, whatever its
+  type. Kratos frees a `Uniform` condition's nodes when its stage ends. Kratos would
+  leave a fixed `Hydrostatic` or `Phreatic_Multi_Line` condition's nodes fixed, so the
+  deck writes it again, not fixed, in the stage that switches it off: that frees its
+  nodes at the values they have. A drained soil keeps those values; in a soil that
+  couples the water pressure to the deformation the pressure is then free where nothing
+  else holds it, and the export warns about it. An interpolated soil that a stage gives
+  other water is freed too, by a process the deck ships (`kratos_gui_free_variable.py`),
+  which frees its nodes and sets nothing: Kratos' own interpolation would act after the
+  stage's other pressures. A condition a stage names cannot be removed; take it out of
   those stages first. A support is switched per stage the same way, and is on in every
   stage until one switches it off.
 - **Seepage face.** `--seepage` makes a seepage face, where water may leave the soil in a
@@ -573,6 +578,15 @@ kratos-cli stages dike.json water flood --phreatic-line high   # high water from
 kratos-cli stages dike.json soil-water flood soil_L1 dry       # the crest dry then
 kratos-cli stages dike.json value flood rain --value 5e-7      # more rain then
 kratos-cli stages dike.json value flood rain --inherit         # the rain of the stage before
+kratos-cli stages pit.json value dig_2 surcharge --components 0 -25  # a larger surcharge from dig_2
+kratos-cli stages pit.json value dig_2 push --pressure 8             # a normal load's pressure
+kratos-cli stages pit.json value dig_2 roller_left --fix x y         # a support that holds x and y
+kratos-cli stages pit.json soil-material dig_2 soil_L2 grout     # the clay grouted from dig_2
+kratos-cli stages pit.json soil-material props soil_L2 inherit  # the stage before's material
+kratos-cli stages pit.json section dig_3 sheetpile_1 az26_rusted   # a corroded wall from dig_3
+kratos-cli stages pit.json section dig_3 interface_1 inherit       # the stage before's contact
+kratos-cli stages pit.json prestress dig_2 strut 150               # the strut tensioned at dig_2
+kratos-cli stages pit.json prestress dig_3 strut inherit           # the stage before's prestress
 kratos-cli stages dike.json water flood                        # what the stage has
 ```
 
@@ -603,6 +617,33 @@ kratos-cli stages dike.json water flood                        # what the stage 
   flux `--value`; `--inherit` takes the stage before's values. As `activate`, each is the
   stage's alone: the stages after it keep the water they had, and a stage added later
   starts with the water of the stage before it. `show` lists the same.
+- **The material of a soil in a stage.** `soil-material STAGE SOIL MATERIAL` makes a
+  soil -- a layer `soil_<id>` with every piece of it, one body, or a custom part with a
+  material -- of another material from that stage on: ground improved or replaced in
+  the stage. `inherit` takes the stage before's. As `soil-water`, it is the stage's
+  alone: the stages after it keep the material they had. `show` lists each soil the
+  stage makes of another material than the model as built, marked `*` where the stage
+  itself says it. The deck gives each stage made of other materials a materials file of
+  its own (`MaterialParameters_stage_<n>.json`), which Kratos reads when the stage
+  starts; a material a stage still uses cannot be removed.
+- **The material of a structure in a stage.** A structure is made of a material as a
+  soil is: a section of its own kind (`section list`) -- a beam section for a sheet pile
+  or a member, a panel section for a wall, an anchor section for an anchor, an interface
+  section for an interface. `section STAGE STRUCTURE SECTION` makes it of another one
+  from that stage on -- a wall that corrodes, another tendon, a softer contact; a section
+  of another kind is refused. `inherit` takes the stage before's. As `soil-material`, it
+  is the stage's alone, `show` lists each structure the stage makes of another material,
+  and the stage's numbers go into its materials file; a section a structure or a stage
+  still uses cannot be removed. In a solid model a sheet pile keeps the width it was
+  built with -- the mesh is one for every stage -- and the export says so where a stage's
+  material has another spacing.
+- **The prestress of an anchor in a stage.** `prestress STAGE ANCHOR PRESTRESS` gives an
+  anchor another prestress (`TRUSS_PRESTRESS_PK2`, in the project's stress unit) from
+  that stage on: tensioned, re-tensioned or released there. The anchor is locked off at
+  it, and starts that stage at that stress, whatever it carried at the end of the stage
+  before. `inherit` takes the stage before's. As `section`, it is the stage's alone, `show` lists it, and the stage's
+  prestress goes into its materials file; the anchor's own prestress (`anchor set
+  --prestress`) is the one it has as built.
 - **`set STAGE`** changes `--name`, `--calculation mechanical|flow`,
   `--stress-initialisation k0|gravity|none`, `--time-integration static|dynamic`,
   `--reset-displacements` / `--keep-displacements`, `--convergence-criterion`,
@@ -857,6 +898,7 @@ viewport's. A command can also be typed with a leading `_` in the box (`_mesh`).
 | `cleargeometry` | `kratos-cli volume P clear` |
 | `soillayers` | `kratos-cli layer P` (the window, as commands) |
 | `materials` | `kratos-cli material P` (the window, as commands) |
+| `structurematerials` | `kratos-cli section P` (the window, as commands) |
 | `calculate` | `kratos-cli calculate P` (the box only says to press Calculate) |
 | `calculate stop` | <kbd>Ctrl</kbd>+<kbd>C</kbd> while `kratos-cli calculate` or `run` runs |
 | `help` | `kratos-cli --help` |
