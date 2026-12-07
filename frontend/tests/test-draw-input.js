@@ -72,6 +72,16 @@
     });
   });
 
+  test('isActive says whether a drawing is under way', function () {
+    return withMockedEnvironment(function () {
+      T.eq(App.DrawInput.isActive(), false);
+      App.DrawInput.start('line');
+      T.eq(App.DrawInput.isActive(), true);
+      App.DrawInput.cancel();
+      T.eq(App.DrawInput.isActive(), false);
+    });
+  });
+
   test('line: two typed vertices commit a line recipe on Enter', function () {
     return withMockedEnvironment(function (canvas, getPosted) {
       App.DrawInput.start('line');

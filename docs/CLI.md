@@ -216,7 +216,10 @@ kratos-cli parts pit.json                                 # soil_top, ... for th
   under the last one, down to `--bottom` or `--thickness` below it (5 m by default).
   `set --top` or `--bottom` moves a level and the neighbour's with it, and refuses a
   level that would cross the neighbour. `split` halves a layer, and `remove` closes the
-  gap with the layer above.
+  gap with the layer above. A layer that a stage switches on or off, or a part of it, is
+  not removed; `remove --from-stages` removes it and takes it out of those stages too.
+  This also applies to a part of the layer above that joins the soil next to it once the
+  gap is closed.
 - **Materials** start as the GUI's **Create soil** starts them: linear elastic,
   `CONSTANT_PW_FIELD` and saturated below the phreatic level, with nothing else; the command
   lists what is still to fill in before a calculation. Or from a library preset
@@ -265,6 +268,10 @@ kratos-cli parts pit.json                                 # soil_top, ... for th
   pieces from the top down, and `get bodies` a point inside each. A piece keeps its key,
   name and material when another line is added. A stage that named the whole layer then
   names each of its pieces. An edit that takes away a piece a stage still names is refused.
+  A piece goes when the line, the sheet pile or the layer that cut it off goes, as it then
+  joins the soil next to it. So `line remove`, `beam remove` and `layer remove` are refused
+  when a stage names such a piece. With `--from-stages` they remove the line, pile or
+  layer and take the piece out of those stages too.
   `body set --material layer` gives a body its layer's material as it is now. A body keeps
   its material in every stage. `layer set --material` gives every body of that layer the
   new material, also a body given one of its own. `body remove KEY` deletes one body: no
@@ -289,8 +296,8 @@ kratos-cli parts pit.json                                 # soil_top, ... for th
   as **Create soil surface…** in the GUI does. It has the key `drawn_0`, `drawn_1`, ...,
   and `--label` gives it a name (the default is *Soil surface*). `surface set KEY` changes
   its corners, material or name and keeps its key, and `surface remove KEY` removes it with
-  its pieces. `surface intersect KEY OTHER` splits two overlapping surfaces into the part of
-  each outside the other and the overlap, which takes the material of `KEY`, as
+  its pieces (add `--from-stages` when a stage switches it). `surface intersect KEY OTHER`
+  splits two overlapping surfaces into the part of each outside the other and the overlap, which takes the material of `KEY`, as
   right-click > **Intersect with** in the viewport does. `surface list` shows each surface
   with its corners, and the pieces a line cut it into. A soil surface is the same record
   that `volume add polygon` makes in 2D, so `volume list` shows it too. A 3D model has soil volumes, not surfaces: use `volume`.
@@ -400,9 +407,12 @@ kratos-cli mesh pit.json --body-size sheet 0.5
   the tail on whole metres. The tail is free, a node of the soil mesh, unless
   `--tail-end fixed` makes it a pinned support. A strut is an anchor with a fixed tail end.
   A free tail must be in the soil; one in the air is refused.
-- **Removing.** A structure a stage names, or a pile an anchor or an interface depends
-  on, is not removed; the refusal names what still uses it. A section in use is not
-  removed either.
+- **Removing.** A pile takes with it what only the pile holds: the interfaces that
+  follow it, and a point load above the ground on it. The answer names them. An anchor on
+  the pile stays: its head is then a node of the soil. A structure a stage names, or that
+  goes with the pile, is not removed; the refusal names the stages. With `--from-stages`
+  it is removed and taken out of those stages too, as the GUI's **Delete** does after you
+  click **OK**. A section in use is not removed.
 - **Ids are part keys.** A stage switches a structure by its id, so no two parts share
   one, and `wall`, `struts`, `anchors`, `piles`, `water`, `wells` and `excavation` are
   taken.
@@ -499,9 +509,10 @@ kratos-cli boundary dike.json add rain --face top --flux 1e-7   # 1e-7 m/s into 
   Kratos leaves the nodes of a `Hydrostatic` or `Phreatic_Multi_Line` condition fixed at
   those values. A `Uniform` condition frees its nodes when its stage ends, so in a soil
   that couples the water pressure to the deformation the pressure is then free, and the
-  export warns about it. A condition a stage names cannot be removed; take it out of
-  those stages first. A support is switched per stage the same way, and is on in every
-  stage until one switches it off.
+  export warns about it. A condition a stage names is not removed: take it out of those
+  stages first, or use `boundary P remove ID --from-stages`, which does that too. A
+  support is switched per stage the same way, and is on in every stage until one switches
+  it off.
 - **Seepage face.** `--seepage` makes a seepage face, where water may leave the soil in a
   groundwater flow calculation: on `--face F`, or on `--line X Y X Y ...` along the soil's
   outer boundary. It takes no other option. Kratos' seepage strategy decides, node by node
