@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 import gmsh
 
 from core.model import regions
-from core.model.schemas import Anchor, Project, SpaceAnchor
+from core.model.schemas import GROUT_SUFFIX, Anchor, Project, SpaceAnchor
 
 # When a fragment output volume comes from several inputs, the structure wins over the
 # soil it displaces, and the more specific structure wins over the more general. The
@@ -782,7 +782,9 @@ def _embed_beams(project: Project, owners: dict[int, set[str]], dim: int,
     normal_loads = project.active_normal_loads
     drawn = project.drawn_conditions
     in_soil = soil_points(project, 2)
-    if not active and not free and not normal_loads and not drawn and not in_soil:
+    grouted = project.grouted_anchors
+    if (not active and not free and not normal_loads and not drawn and not in_soil
+            and not grouted):
         return owners, {}, {}, {}
 
     def point(x: float, y: float) -> int:
@@ -838,6 +840,15 @@ def _embed_beams(project: Project, owners: dict[int, set[str]], dim: int,
         for start, end in zip(vertices, vertices[1:]):
             tools.append((1, gmsh.model.occ.addLine(start, end)))
             owner_of_tool.append(condition.id)
+
+    # A grouted anchor's grout body is a line the soil mesh has edges on, as a free
+    # interface's is: the body is tied to the soil nodes along it by a line interface
+    # (`core.kratos.writer._grout_bodies`). Under a key of its own, as the anchor's own
+    # key names the tie `_attach_anchors` draws from head to tail.
+    for anchor in grouted:
+        start, end = point(*anchor.grout_start), point(*anchor.tail)
+        tools.append((1, gmsh.model.occ.addLine(start, end)))
+        owner_of_tool.append(anchor.id + GROUT_SUFFIX)
 
     # An anchor end joined to the soil -- a head on no pile, a free tail -- is a vertex
     # the same fragment embeds, so the soil mesh has a node exactly there and the tie
@@ -1256,7 +1267,12 @@ def soil_points(project: Project, dim: int) -> list[tuple[float, float, float]]:
     for anchor in anchors:
         if not anchor.active:
             continue
-        for _, point in project.anchor_soil_ends(anchor):
+        ends = [point for _, point in project.anchor_soil_ends(anchor)]
+        # A solid model has no grout body (`core.kratos.writer._grout_bodies`): there a
+        # grouted tail is joined to the soil, as a free tail is.
+        if dim == 3 and isinstance(anchor, Anchor) and anchor.grouted:
+            ends.append(anchor.tail)
+        for point in ends:
             out.append((point[0], point[1], cut) if len(point) == 2
                        else (point[0], point[1], point[2]))
     return out

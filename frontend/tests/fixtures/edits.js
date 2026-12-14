@@ -273,9 +273,12 @@ window.EDITS_FIXTURE =
           "prestress": 0.0,
           "head_end": "free",
           "tail_end": "fixed",
+          "grout": null,
+          "grout_length": 0.0,
           "active": true
         }
       ],
+      "grout_sections": [],
       "interface_sections": [
         {
           "constitutive_law": "GeoIncrementalLinearElasticInterfaceLaw",
@@ -836,9 +839,12 @@ window.EDITS_FIXTURE =
           "prestress": 0.0,
           "head_end": "free",
           "tail_end": "fixed",
+          "grout": null,
+          "grout_length": 0.0,
           "active": true
         }
       ],
+      "grout_sections": [],
       "interface_sections": [
         {
           "constitutive_law": "GeoIncrementalLinearElasticInterfaceLaw",
@@ -1455,9 +1461,12 @@ window.EDITS_FIXTURE =
           "prestress": 0.0,
           "head_end": "free",
           "tail_end": "fixed",
+          "grout": null,
+          "grout_length": 0.0,
           "active": true
         }
       ],
+      "grout_sections": [],
       "interface_sections": [
         {
           "constitutive_law": "GeoIncrementalLinearElasticInterfaceLaw",
@@ -2032,9 +2041,12 @@ window.EDITS_FIXTURE =
           "prestress": 0.0,
           "head_end": "free",
           "tail_end": "fixed",
+          "grout": null,
+          "grout_length": 0.0,
           "active": true
         }
       ],
+      "grout_sections": [],
       "interface_sections": [
         {
           "constitutive_law": "GeoIncrementalLinearElasticInterfaceLaw",
@@ -2579,6 +2591,7 @@ window.EDITS_FIXTURE =
         }
       ],
       "anchors": [],
+      "grout_sections": [],
       "interface_sections": [
         {
           "constitutive_law": "GeoIncrementalLinearElasticInterfaceLaw",
@@ -3123,9 +3136,12 @@ window.EDITS_FIXTURE =
           "prestress": 0.0,
           "head_end": "free",
           "tail_end": "fixed",
+          "grout": null,
+          "grout_length": 0.0,
           "active": true
         }
       ],
+      "grout_sections": [],
       "interface_sections": [
         {
           "constitutive_law": "GeoIncrementalLinearElasticInterfaceLaw",
@@ -4413,7 +4429,8 @@ window.EDITS_FIXTURE =
             "virtual_thickness": 0.5,
             "permeability": "Neutral"
           }
-        ]
+        ],
+        "grout_sections": []
       }
     },
     {

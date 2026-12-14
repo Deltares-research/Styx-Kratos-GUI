@@ -297,8 +297,22 @@ def test_a_new_anchor_has_a_free_tail_unless_told_otherwise():
 
     assert drafts.anchor(project).tail_end == "free"
     assert drafts.anchor(project, tail_end="fixed").tail_end == "fixed"
-    with pytest.raises(drafts.DraftError, match="free or fixed"):
+    with pytest.raises(drafts.DraftError, match="free, fixed or grouted"):
         drafts.anchor(project, tail_end="loose")
+
+
+def test_a_new_grouted_anchor_gets_the_first_grout_and_a_third_of_its_length():
+    project = _plane_strain()
+
+    anchor = drafts.anchor(project, (2, -3), (11, -3), tail_end="grouted")
+
+    assert (anchor.grout, anchor.grout_length) == (drafts.FIRST_SECTION["grout"], 3)
+    assert drafts.anchor(project, (2, -3), (11, -3), tail_end="grouted",
+                         grout_length=8.5).grout_length == 8.5
+    with pytest.raises(drafts.DraftError, match="grout length"):
+        drafts.anchor(project, (2, -3), (11, -3), tail_end="grouted", grout_length=9)
+    assert drafts.default_grout_length((0, 0), (1.5, 0)) == 1
+    assert drafts.default_grout_length((0, 0), (1, 0)) == 0.5
 
 
 def test_an_anchor_saved_without_a_tail_end_keeps_its_fixed_tail():

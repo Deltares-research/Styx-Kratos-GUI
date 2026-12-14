@@ -154,6 +154,9 @@ App.Model = (function () {
       }).map(function (a) { return JSON.parse(JSON.stringify(a)); }),
       ANCHOR_SECTIONS: (project.anchor_sections || [])
         .map(function (s) { return JSON.parse(JSON.stringify(s)); }),
+      // The grout bodies a grouted anchor is made of (App.Anchors, `Anchor.grout`).
+      GROUT_SECTIONS: (project.grout_sections || [])
+        .map(function (s) { return JSON.parse(JSON.stringify(s)); }),
       // Shown in 3D as well: an interface is swept onto the section plane there and
       // splits the mesh along it. Its zero-thickness *elements* are still plane strain
       // only -- the export says so in a warning -- but the line is part of the solid
@@ -251,6 +254,7 @@ App.Model = (function () {
     App.PANEL_SECTIONS = mapped.PANEL_SECTIONS;
     App.ANCHORS = mapped.ANCHORS;
     App.ANCHOR_SECTIONS = mapped.ANCHOR_SECTIONS;
+    App.GROUT_SECTIONS = mapped.GROUT_SECTIONS;
     App.INTERFACES = mapped.INTERFACES;
     App.INTERFACE_SECTIONS = mapped.INTERFACE_SECTIONS;
     App.NORMAL_LOADS = mapped.NORMAL_LOADS;
@@ -892,6 +896,7 @@ App.Model = (function () {
   /* ── Derived: the selection-explorer property grid ───────────── */
 
   function fixed(v) { return v.toFixed(3); }
+  function figures(v) { return String(Number(v.toPrecision(4))); }
 
   /* The domain is one object for the whole project, so these rows edit the model
      rather than the selected layer. Mirrors the server's ordering validator
@@ -1343,16 +1348,25 @@ App.Model = (function () {
       kind: 'select',
       options: function () {
         var labels = App.Anchors ? App.Anchors.END_LABELS : {};
-        return ['free', 'fixed'].map(function (value) {
+        var ends = App.Anchors && App.Anchors.endsFor ? App.Anchors.endsFor(anchor, key)
+          : ['free', 'fixed'];
+        return ends.map(function (value) {
           return { value: value, text: labels[value] || value };
         });
       },
       get: function () { return anchor[key] || ANCHOR_END_DEFAULTS[key]; },
       set: function (value) {
-        var was = anchor[key];
+        var was = { end: anchor[key], grout: anchor.grout, length: anchor.grout_length };
         anchor[key] = value;
+        // Grouted: a grout material and a grout length, if it has none yet.
+        if (value === 'grouted' && App.Anchors) App.Anchors.groutTail(anchor, App.PROJECT);
         var problem = App.Anchors ? App.Anchors.validate(anchor, App.PROJECT) : null;
-        if (problem) { anchor[key] = was; return problem; }
+        if (problem) {
+          anchor[key] = was.end;
+          anchor.grout = was.grout;
+          anchor.grout_length = was.length;
+          return problem;
+        }
         return null;
       }
     };
@@ -1437,9 +1451,87 @@ App.Model = (function () {
           ['Spacing', String(tendon.spacing), 'm', false,
            tendonNumberEditor(tendon, 'spacing', 'm', 3)]
         ], tendonLimitRows(tendon, anchor.id)),
+        'Grout': groutAnchorRows(anchor),
         'Geometry': geometry
       }
     };
+  }
+
+  /* A grouted anchor's grout body: its material and its length, then the material's
+     numbers, which edit the shared grout material in place as a tendon's rows do.
+     Nothing for an anchor whose tail is not grouted. */
+  function groutAnchorRows(anchor) {
+    if (anchor.tail_end !== 'grouted' || !App.Anchors) return [];
+    var grout = (App.GROUT_SECTIONS || []).filter(function (g) {
+      return g.id === anchor.grout;
+    })[0] || App.Anchors.groutOf(anchor);
+    return [
+      ['Grout', grout.name || anchor.grout, '', false, {
+        kind: 'select',
+        options: function () {
+          return App.Anchors.groutsFor(App.PROJECT, anchor, App.GROUT_SECTIONS)
+            .map(function (each) { return { value: each.id, text: each.name || each.id }; });
+        },
+        get: function () { return anchor.grout; },
+        set: function (value) { if (value) anchor.grout = value; return null; }
+      }],
+      ['Grout length', fixed(anchor.grout_length || 0), 'm', false,
+       anchorNumberEditor(anchor, 'grout_length', 'm', 3)],
+      ['Free length', fixed(Math.max(0, App.Anchors.length(anchor)
+                                        - (anchor.grout_length || 0))), 'm', true]
+    ].concat(groutRows(grout), groutSmearedRows(anchor, grout), [
+      ['Materials', '', '', false, { kind: 'button', text: 'Structural materials…',
+        run: function () {
+          if (App.StructureMaterials) App.StructureMaterials.open('grout', anchor.grout);
+        } }]
+    ]);
+  }
+
+  /* What the export writes for this anchor's grout body in a 2D section: its area
+     and perimeter over the spacing of the anchor's tendon, per metre of wall. */
+  function groutSmearedRows(anchor, grout) {
+    var tendon = (App.ANCHOR_SECTIONS || []).filter(function (s) {
+      return s.id === anchor.section;
+    })[0];
+    if (!tendon || !(tendon.spacing > 0)) return [];
+    var smeared = App.Anchors.groutSmeared(grout, tendon.spacing);
+    return [['CROSS_AREA per m of wall', figures(smeared.area), 'm²/m', true],
+            ['Perimeter per m of wall', figures(smeared.perimeter), 'm/m', true]];
+  }
+
+  function groutNumberEditor(section, field, unit, decimals) {
+    return {
+      kind: 'number', decimals: decimals === undefined ? 4 : decimals, unit: unit,
+      get: function () { return section[field]; },
+      set: function (value) {
+        var was = section[field];
+        section[field] = value;
+        var problem = App.Anchors ? App.Anchors.validateGroutSection(section) : null;
+        if (problem) { section[field] = was; return problem; }
+        return null;
+      }
+    };
+  }
+
+  /* The numbers of the grout material `grout`: its truss's variables, its diameter,
+     and its contact with the soil -- an interface material, or an elastic or a Coulomb
+     one derived from the soil (core/model/schemas.py `GroutSection`). In a 2D section the export
+     smears its area and perimeter over the spacing of the anchor's tendon. */
+  function groutRows(grout) {
+    return [['Law', grout.constitutive_law || '', '', true]].concat(
+      App.PropertySets.rows('grout', grout, 2, function (s) {
+        return App.Anchors ? App.Anchors.validateGroutSection(s) : null;
+      }),
+      [['Diameter', String(grout.diameter), 'm', false,
+        groutNumberEditor(grout, 'diameter', 'm', 3)],
+       ['CROSS_AREA', figures(App.Anchors.groutArea(grout)), 'm²', true],
+       ['Perimeter', fixed(App.Anchors.groutPerimeter(grout)), 'm', true],
+       ['Contact', App.Anchors.groutContactName(grout, App.INTERFACE_SECTIONS), '', false, {
+         kind: 'select',
+         options: function () { return App.Anchors.groutContacts(App.INTERFACE_SECTIONS); },
+         get: function () { return App.Anchors.groutContact(grout); },
+         set: function (value) { App.Anchors.setGroutContact(grout, value); return null; }
+       }]]);
   }
 
   /* ── Interfaces ──────────────────────────────────────────────────────────
@@ -2309,6 +2401,7 @@ App.Model = (function () {
 
   var LIBRARIES = { beam_sections: 'BEAM_SECTIONS', panel_sections: 'PANEL_SECTIONS',
                     anchor_sections: 'ANCHOR_SECTIONS',
+                    grout_sections: 'GROUT_SECTIONS',
                     interface_sections: 'INTERFACE_SECTIONS' };
 
   /* The kind of material `record` is made of, as App.StructureMaterials names it. */
@@ -2341,6 +2434,7 @@ App.Model = (function () {
     var dimension = App.PROJECT && App.PROJECT.dimension === 3 ? 3 : 2;
     if (kind === 'panel') return sectionRows('panel', section, 3);
     if (kind === 'interface') return contactRows(section);
+    if (kind === 'grout') return groutRows(section);
     if (kind === 'anchor') {
       return tendonRows(section, dimension).concat(dimension === 2 ? [
         ['Spacing', String(section.spacing), 'm', false,

@@ -295,7 +295,20 @@ App.Viewport = (function () {
                                  null, section.edges[2]);
       if (own.length) paths = own;
     }
-    return glyphMesh(section.key, paths, G.STYLES[kind]);
+    var mesh = glyphMesh(section.key, paths, G.STYLES[kind]);
+    if (kind === 'anchor' && dimension === 2) addGrout(mesh, section.key, section.edges[2]);
+    return mesh;
+  }
+
+  /* A grouted anchor's grout body, drawn under the tie as a part of it: the same key,
+     so picking it picks the anchor. */
+  function addGrout(mesh, key, z) {
+    var G = App.StructureGlyphs;
+    var anchor = ((App.PROJECT && App.PROJECT.anchors) || []).filter(function (item) {
+      return item.id === key;
+    })[0];
+    var paths = G.groutPaths(anchor, z || 0);
+    if (paths.length) mesh.add(glyphMesh(key, paths, G.STYLES.grout));
   }
 
   /* An interface along a sheet pile has no geometry of its own -- it is the pile's
@@ -337,12 +350,14 @@ App.Viewport = (function () {
     if (!G || dimension !== 2 || !App.PROJECT) return;
     function at(p) { return [p[0], p[1], 0]; }
     function draw(id, paths, style) {
-      if (groups[id] || !paths.length) return;
+      if (groups[id] || !paths.length) return null;
       var g = groups[id] = new THREE.Group();
       g.name = id;
-      g.add(glyphMesh(id, paths, style));
+      var mesh = glyphMesh(id, paths, style);
+      g.add(mesh);
       scene.add(g);
       inactiveKeys[id] = true;
+      return mesh;
     }
     var off = {};
     (App.BEAMS || []).forEach(function (beam) {
@@ -354,7 +369,9 @@ App.Viewport = (function () {
     });
     (App.ANCHORS || []).forEach(function (anchor) {
       if (anchor.active !== false || !anchor.head || !anchor.tail) return;
-      draw(anchor.id, [{ points: [at(anchor.head), at(anchor.tail)] }], G.STYLES.anchor);
+      var tie = draw(anchor.id, [{ points: [at(anchor.head), at(anchor.tail)] }],
+                     G.STYLES.anchor);
+      if (tie) addGrout(tie, anchor.id, 0);
     });
     if (!App.Interfaces) return;
     (App.INTERFACES || []).forEach(function (record) {

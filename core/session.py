@@ -424,7 +424,7 @@ def replace_structures(project: Project, update: StructuresUpdate) -> Project:
     payload = project.model_dump()
     payload["loads"] = [load.model_dump() for load in update.loads]
     for kind in ("beam_sections", "panel_sections", "beams", "anchor_sections", "anchors",
-                 "interface_sections", "interfaces", "normal_loads"):
+                 "grout_sections", "interface_sections", "interfaces", "normal_loads"):
         records = getattr(update, kind)
         if records is not None:
             payload[kind] = [record.model_dump() for record in records]

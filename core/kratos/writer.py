@@ -43,7 +43,8 @@ from core.kratos import condition_checks
 from core.kratos import deck_files, interfaces
 from core.kratos import materials, parameters
 from core.kratos.materials import material_parameters
-from core.model.schemas import (DRY, INTERPOLATE, STAGED_CONDITIONS, TARGET_ORDER, Beam,
+from core.model.schemas import (DRY, GROUT_SUFFIX, INTERPOLATE, STAGED_CONDITIONS,
+                                TARGET_ORDER, Anchor, AnchorSection, Beam,
                                 BeamSection,
                                 DisplacementCondition, FluxCondition, ImpermeableCondition,
                                 InterfaceSection, Material,
@@ -132,6 +133,26 @@ TRUSSES: dict[int, str] = {
 }
 """The anchor tie, per model dimension. The 2D name is read off a reference deck;
 the 3D one is its documented counterpart and carries the same caveat as `SHELLS`."""
+
+GROUT_TRUSSES: dict[int, str] = {
+    2: "LinearTrussElement2D2N",
+    3: "LinearTrussElement2D3N",
+}
+"""A grout body's truss, by nodes on a mesh edge: the soil mesh's order along the body.
+Both read off GeoMechanics' `tests/grouted_anchor` deck, which writes the quadratic one
+(`_grout_bodies`)."""
+
+GROUT_INTERFACES: dict[int, str] = {
+    2: "Geo_ULineInterfacePlaneStrainElement2Plus2N",
+    3: "Geo_UPwLineInterfacePlaneStrainDiffOrderElement3Plus3N",
+}
+"""A grout body's contact with the soil, by nodes on a mesh edge. The quadratic one is
+`INTERFACES`' own, and GeoMechanics' `tests/grouted_anchor` deck's. The linear one is
+not `INTERFACES`' linear name, which no Kratos registers
+(tests/kratos/test_kratos_registry.py `KNOWN_MISSING`): GeoMechanics registers its
+2+2-node `UPwInterfaceElement` -- the class Kratos PR 14950 gives the perimeter -- as
+`Geo_ULineInterfacePlaneStrainElement2Plus2N`. A grout contact carries no water
+(`_grout_contact`), so it needs no more of it."""
 
 # The boundary of a 2D body is a line, of a 3D body a surface.
 CONDITIONS: dict[tuple[int, int], tuple[str, tuple[int, ...]]] = {
@@ -318,10 +339,21 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
                                             model_dim=dim)
     blocks.extend(panel_blocks)
     soil_nodes = {tag for _, _, rows in soil_blocks for row in rows for tag in row}
+    # Before the ties: a grouted anchor's free length ends on its grout body's first node.
+    grout = (_Grout() if flow else
+             _grout_bodies(project, dim, world, coordinates, soil_blocks, warnings))
     anchor_blocks, anchor_supports = (([], {}) if flow else
                                       _anchor_ties(project, dim, _world_coordinates(),
-                                                   soil_nodes))
+                                                   soil_nodes, grout.starts))
     blocks.extend(anchor_blocks)
+    blocks.extend(grout.trusses)
+    blocks.extend(grout.contacts)
+    # The grout body is the anchor's, as the deck names it: `Anchor_1_Grout`, and its
+    # contact with each soil body after it, `Anchor_1_Grout_Soil_Top`.
+    for key in grout.anchors:
+        stem = f"{names[grout.anchors[key]]}_Grout"
+        body = grout.bodies.get(key)
+        names[key] = _unique(f"{stem}_{names[body]}" if body else stem, set(names.values()))
     # A flow deck's conditions are its seepage faces; a deformation deck's are its loads,
     # and a seepage face is left out of it (`condition_checks.warnings` says so). Both
     # write the prescribed fluxes, last, so a deck with none is numbered as it was. A
@@ -469,7 +501,11 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
             [(names[key], _shell_section_of(project, key, section_of.get(key)))
              for key, _, _ in panel_blocks],
             [(names[key], section_of[key], prestress_of[key], dim)
-             for key, _, _ in anchor_blocks])
+             for key, _, _ in anchor_blocks]
+            # A grout body is not prestressed: the prestress is the free length's.
+            + [(names[key], _grout_truss(project, grout.anchors[key],
+                                         section_of[grout.anchors[key]]), 0.0, dim)
+               for key, _, _ in grout.trusses])
 
     beam_properties, panel_properties, anchor_properties = structures_of(built)
 
@@ -481,9 +517,19 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
     def contacts_against(soils: list[tuple[str, str]], section_of: dict[str, Any]
                          ) -> list[tuple[str, InterfaceSection, Material | None]]:
         material_by_part = dict(soils)
+
+        def soil_of(body: str) -> Material | None:
+            material_id = material_by_part.get(names.get(body, ""))
+            return project.material(material_id) if material_id else None
+
         return [(names[key], section_of[_interface_of(project, key).id],
                  _adjacent_material(project, key, names, material_by_part))
-                for key, _, _ in interface_blocks]
+                for key, _, _ in interface_blocks] + [
+            _grout_skin(project, grout.anchors[key], names[key],
+                        _grout_contact(project, grout.anchors[key],
+                                       section_of[grout.anchors[key]]),
+                        soil_of(grout.bodies[key]))
+            for key, _, _ in grout.contacts]
 
     interface_properties = contacts_against(part_materials, built_sections)
     # What the export worked out for the user rather than warns them about: the numbers
@@ -557,6 +603,11 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
             # makes digging a lift out take the contact against it too.
             stem, _, body = key.partition("__")
             owners[names[key]] = tuple(k for k in (stem, body) if k in stageable)
+    # A grout body is the anchor's, and its contact with a soil body that body's too:
+    # digging the body away takes the contact with it, as it does a wall's.
+    for key in grout.anchors:
+        owners[names[key]] = tuple(k for k in (grout.anchors[key], grout.bodies.get(key))
+                                   if k is not None and k in stageable)
     owners.update({name: (key,) for name, key in boundary_owners.items()})
     owners.update({names[key]: (key,) for key in condition_keys if key in stageable})
     owners.update({f"{names[key]}_Support": (key,) for key in anchor_supports
@@ -589,7 +640,12 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
         soils=tuple(names[key] for key, _, _ in soil_blocks if key in soil_keys),
         interfaces=interface_parts,
         beams=tuple(names[key] for key, _, _ in beam_blocks),
-        structures=tuple(names[key] for key, _, _ in beam_blocks + anchor_blocks),
+        # A grout body's truss and its contact are carried from stage to stage as the
+        # anchor is. The contact is not an interface here: it is one-sided, between the
+        # soil and the truss, and would start against its neighbour's stress
+        # (`_find_neighbours_of_interfaces`) with nothing on the truss's side to hold it.
+        structures=tuple(names[key] for key, _, _ in beam_blocks + anchor_blocks
+                         + grout.trusses + grout.contacts),
         ties=tuple((master, slave, key) for key, (master, slave) in ties.items())
              if dim == 2 else (),
         faces=face_outputs,
@@ -1808,10 +1864,16 @@ def _interface_of(project: Project, key: str):
 
 def _anchor_ties(project: Project, dim: int,
                  world: dict[int, tuple[float, float, float]],
-                 soil: set[int] | None = None
+                 soil: set[int] | None = None,
+                 grout_starts: dict[str, int] | None = None
                  ) -> tuple[list[tuple[str, str, list[list[int]]]], dict[str, list[int]]]:
     """One two-node truss per active anchor, plus the fixed end nodes of each one with a
     fixed head or tail, which its own node group holds.
+
+    A grouted anchor's truss is its free length: from the head to the first node of its
+    grout body, `grout_starts` (`_grout_bodies`), which the soil does not share. In a
+    solid model there is no grout body (`_grout_bodies` says why), and the tail is
+    joined to the soil there as a free tail is.
 
     Built from located nodes rather than harvested from a meshed curve, the same way a
     point load's condition is. That is what makes the result match the reference deck
@@ -1848,7 +1910,22 @@ def _anchor_ties(project: Project, dim: int,
     for anchor in anchors:
         if not anchor.active:
             continue
-        free = anchor.tail_end == "free"
+        grouted = isinstance(anchor, Anchor) and anchor.grouted
+        if grouted and dim == 2:
+            head = _node_at(_placed(anchor.head, project, dim), project, world,
+                            loose if anchor.head_end == "fixed" else
+                            structural if project.anchor_on_structure(anchor)
+                            else (soil or set()))
+            start = (grout_starts or {}).get(anchor.id)
+            if head is None or start is None:
+                raise ExportError(
+                    f"anchor {anchor.name!r} has no mesh node at its "
+                    f"{'head' if head is None else 'grout body'}; re-mesh the model.")
+            blocks.append((anchor.id, TRUSSES[dim], [[head, start]]))
+            if anchor.head_end == "fixed":
+                supports[anchor.id] = [head]
+            continue
+        free = anchor.tail_end == "free" or grouted
         free_head = anchor.head_end == "free"
         # A free head on no structure is a node of the soil mesh, as a free tail is.
         on_structure = project.anchor_on_structure(anchor)
@@ -1879,6 +1956,180 @@ def _anchor_ties(project: Project, dim: int,
         if held:
             supports[anchor.id] = held
     return blocks, supports
+
+
+@dataclass
+class _Grout:
+    """The grout bodies of a deck's grouted anchors (`_grout_bodies`)."""
+    trusses: list[tuple[str, str, list[list[int]]]] = field(default_factory=list)
+    """(`<anchor>__grout`, truss class, rows): each body's truss, on nodes of its own."""
+    contacts: list[tuple[str, str, list[list[int]]]] = field(default_factory=list)
+    """(`<anchor>__grout__<soil body>`, interface class, rows): its contact with the
+    soil, one block per soil body it runs through."""
+    starts: dict[str, int] = field(default_factory=dict)
+    """Anchor id -> the body's node where the grout begins, the free length's end."""
+    anchors: dict[str, str] = field(default_factory=dict)
+    """Block key -> the id of the anchor it is the grout body of."""
+    bodies: dict[str, str] = field(default_factory=dict)
+    """Contact block key -> the soil body it runs through."""
+
+
+def _grout_bodies(project: Project, dim: int,
+                  world: dict[int, tuple[float, float, float]],
+                  coordinates: dict[int, tuple[float, float, float]],
+                  soil_blocks: list[tuple[str, str, list[list[int]]]],
+                  warnings: list[str]) -> _Grout:
+    """The grout body of every grouted anchor: a truss along it, and a line interface
+    that ties the truss to the soil.
+
+    Written as GeoMechanics' own `tests/grouted_anchor` deck writes it (Kratos PR
+    14950). The soil mesh has edges along the body (`solid_model._embed_beams`); the
+    truss is on copies of their nodes, which no soil element has, in the order from the
+    head towards the tail; and one `Geo_UPwLineInterfacePlaneStrain*` element per edge
+    has the soil's nodes first and the truss's copies second, both from the tail towards
+    the head. The interface's `GEO_CONTACT_SURFACE_PERIMETER` (`_grout_contact`) scales
+    its stiffness by the body's skin, so its tractions are per square metre of grout.
+
+    The free length (`_anchor_ties`) ends on the body's first node, so the tendon pulls
+    on the grout, and the grout on the soil through the interface, and the soil is not
+    pulled at any one node.
+
+    Plane strain only, as every interface is: a solid model has no grout body, and its
+    tie is joined to the soil at the tail, as a free tail is. The export says so.
+    """
+    out = _Grout()
+    grouted = [a for a in project.plane_anchors if a.active and a.grouted]
+    if not grouted:
+        return out
+    if dim != 2:
+        warnings.append(
+            "a grouted anchor has no grout body in a 3D model -- its interface is plane "
+            "strain only -- so its tie is joined to the soil at its tail: "
+            + ", ".join(repr(a.name) for a in grouted))
+        return out
+
+    soil_keys = frozenset(project.soil_part_keys())
+    edge_bodies: dict[frozenset[int], list[str]] = {}
+    for key, _, rows in soil_blocks:
+        if key not in soil_keys:
+            continue
+        for row in rows:
+            for a, b, *_ in interfaces.EDGES.get(len(row), ()):
+                bodies = edge_bodies.setdefault(frozenset((row[a], row[b])), [])
+                if key not in bodies:
+                    bodies.append(key)
+    tagged = _tagged(1)
+    next_tag = max(coordinates) + 1
+
+    for anchor in grouted:
+        key = anchor.id + GROUT_SUFFIX
+        rows = _segments(tagged.get(key, []))
+        start, end = anchor.grout_start, anchor.tail
+        length = math.dist(start, end)
+        along = ((end[0] - start[0]) / length, (end[1] - start[1]) / length)
+
+        def at(tag: int) -> float:
+            x, y = coordinates[tag][0], coordinates[tag][1]
+            return (x - start[0]) * along[0] + (y - start[1]) * along[1]
+
+        # From the head towards the tail, each row's two ends in that order.
+        rows = sorted(([row[1], row[0], *row[2:]] if at(row[0]) > at(row[1]) else row
+                       for row in rows), key=lambda row: at(row[0]))
+        joined = all(a[1] == b[0] for a, b in zip(rows, rows[1:]))
+        if (not rows or not joined or abs(at(rows[0][0])) > TOLERANCE
+                or abs(at(rows[-1][1]) - length) > TOLERANCE):
+            raise ExportError(
+                f"anchor {anchor.name!r} has a grout body that is not wholly in the soil "
+                "in this section, so it is not tied to the soil along its length. Move "
+                "it into the soil, or shorten it.")
+        copy: dict[int, int] = {}
+        for row in rows:
+            for tag in row:
+                if tag not in copy:
+                    copy[tag] = next_tag
+                    world[next_tag] = world[tag]
+                    coordinates[next_tag] = coordinates[tag]
+                    next_tag += 1
+        per_side = len(rows[0])
+        truss = GROUT_TRUSSES.get(per_side)
+        contact = GROUT_INTERFACES.get(per_side)
+        if truss is None or contact is None:
+            raise ExportError(
+                f"no Kratos grout body is mapped for {per_side} nodes an edge. Mesh the "
+                "section with linear or quadratic triangles.")
+        out.trusses.append((key, truss, [[copy[tag] for tag in row] for row in rows]))
+        out.anchors[key] = anchor.id
+        out.starts[anchor.id] = copy[rows[0][0]]
+
+        by_body: dict[str, list[list[int]]] = {}
+        for row in rows:
+            bodies = edge_bodies.get(frozenset(row[:2]))
+            if not bodies:
+                raise ExportError(
+                    f"anchor {anchor.name!r} has a grout body along no soil, so it is not "
+                    "tied to the soil along its length. Move it into the soil.")
+            soil_side = [row[1], row[0], *row[2:]]
+            by_body.setdefault(bodies[0], []).append(
+                soil_side + [copy[tag] for tag in soil_side])
+        for body, body_rows in by_body.items():
+            block = f"{key}__{body}"
+            out.contacts.append((block, contact, body_rows))
+            out.anchors[block] = anchor.id
+            out.bodies[block] = body
+    return out
+
+
+def _grout_truss(project: Project, anchor_id: str, tendon: AnchorSection) -> AnchorSection:
+    """The property set of a grout body's truss: its grout material's, with the
+    `CROSS_AREA` of its diameter, and the spacing of the anchor's tendon, `tendon`,
+    which the export smears it over as it does the tendon."""
+    anchor = next(a for a in project.plane_anchors if a.id == anchor_id)
+    grout = project.grout_section(anchor.grout or "")
+    variables = dict(grout.variables)
+    variables["CROSS_AREA"] = grout.area
+    return AnchorSection(id=grout.id, name=grout.name,
+                         constitutive_law=grout.constitutive_law, spacing=tendon.spacing,
+                         variables=variables, tables=grout.tables)
+
+
+def _grout_contact(project: Project, anchor_id: str, tendon: AnchorSection
+                   ) -> InterfaceSection:
+    """The property set of a grout body's contact with the soil: its interface material
+    (`Project.grout_interface`), with `GEO_CONTACT_SURFACE_PERIMETER`, the body's skin
+    per metre of wall: its perimeter over the spacing of the anchor's tendon.
+
+    And with a `BIOT_COEFFICIENT` of zero, whatever the material says. The contact has
+    soil on one side and the grout truss on the other, and the pore water presses on the
+    body from every side, so it pushes it nowhere. With the soil's coefficient, the
+    element's coupling term pressed the pore pressure onto the truss's side alone, and
+    nothing but the contact's own stiffness held it: installing a grout body 7 m below
+    the water table moved it 8 mm across itself, in a stage that changed nothing else
+    (`tests/kratos/test_live_grouted_anchor.py`)."""
+    anchor = next(a for a in project.plane_anchors if a.id == anchor_id)
+    grout = project.grout_section(anchor.grout or "")
+    contact = project.grout_interface(grout)
+    return contact.model_copy(update={"variables": {
+        **contact.variables,
+        "BIOT_COEFFICIENT": 0.0,
+        "GEO_CONTACT_SURFACE_PERIMETER": grout.perimeter / tendon.spacing}})
+
+
+def _grout_skin(project: Project, anchor_id: str, name: str, contact: InterfaceSection,
+                soil: Material | None) -> tuple[str, InterfaceSection, Material | None]:
+    """A grout body's contact, `contact`, with `soil`, the soil it runs through, as the
+    materials take it; refused, as a grout's, when it is a Coulomb one derived from the
+    soil (`GroutSection.contact_law`) and the soil is linear elastic. Such a soil has no
+    strength to give, and the contact derived from it has no numbers of its own to set:
+    that takes an interface material."""
+    anchor = next(a for a in project.plane_anchors if a.id == anchor_id)
+    grout = project.grout_section(anchor.grout or "")
+    why = materials.no_strength(contact, soil) if grout.interface is None else None
+    if why is not None:
+        raise ExportError(
+            f"the grout {grout.name!r} of anchor {anchor.name!r} has a Coulomb contact "
+            f"with the soil, and {why}: make its contact elastic, or an interface "
+            "material with its own GEO_COHESION and GEO_FRICTION_ANGLE.")
+    return name, contact, soil
 
 
 def _placed(point: tuple[float, ...], project: Project, dim: int) -> tuple[float, ...]:

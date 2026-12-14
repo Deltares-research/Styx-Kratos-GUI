@@ -11389,9 +11389,12 @@ window.STAGE_FIXTURE =
         "prestress": 0.0,
         "head_end": "free",
         "tail_end": "fixed",
+        "grout": null,
+        "grout_length": 0.0,
         "active": true
       }
     ],
+    "grout_sections": [],
     "interface_sections": [],
     "interfaces": [],
     "interface_sides": "screen",

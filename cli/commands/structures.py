@@ -33,8 +33,14 @@ SECTION_OPTIONS = {
     "spacing": ("beam", "anchor"), "tension_limit": ("anchor",),
     "compression_limit": ("anchor",), "material": ("interface",), "r_inter": ("interface",),
     "virtual_thickness": ("interface",), "permeability": ("interface",),
+    "diameter": ("grout",), "interface": ("grout",), "contact_law": ("grout",),
 }
 """The section fields only some kinds have, and which."""
+
+CONTACT_LAWS = {"elastic": "GeoIncrementalLinearElasticInterfaceLaw",
+                "coulomb": "GeoInterfaceCoulombLawPlaneStrain"}
+"""`--contact-law`'s words, for the laws a grout's derived contact takes
+(`GroutSection.contact_law`); a law's own name is taken as it is."""
 
 NOUNS = {"beam": "sheet pile", "panel": "wall", "member": "member", "anchor": "anchor",
          "anchor3d": "anchor", "interface": "interface", "normal": "normal load",
@@ -59,7 +65,8 @@ def _register_sections(commands, common) -> None:
                  help="a section: the GUI's default of its kind, then NAME=VALUE variables "
                       "of its own")
     add.add_argument("kind", choices=KINDS,
-                     help="beam (sheet piles and members), panel (walls), anchor, interface")
+                     help="beam (sheet piles and members), panel (walls), anchor, interface, "
+                          "grout (the grout body of a grouted anchor tail, 2D)")
     add.add_argument("id", nargs="?", help=id_help())
     _section_fields(add)
     add.epilog = SECTION_VARIABLES
@@ -111,6 +118,18 @@ def _section_fields(parser: argparse.ArgumentParser) -> None:
                              "soil's shear modulus over it")
     parser.add_argument("--permeability", choices=("Neutral", "Drain", "Impermeable"),
                         help="interface")
+    parser.add_argument("--diameter",
+                        help="grout: the grout body's diameter, in metres; its area and "
+                             "perimeter are of it")
+    parser.add_argument("--interface",
+                        help="grout: the interface section its contact with the soil is "
+                             "built with, or none (default: one derived from the soil "
+                             "around it, of --contact-law)")
+    parser.add_argument("--contact-law",
+                        help="grout: the law of the contact derived from the soil when it "
+                             "has no --interface: elastic (default), its stiffness the "
+                             "soil's, or coulomb, which slips at the soil's strength reduced "
+                             "by its Rinter; a linear elastic soil has none to give")
 
 
 def list_sections(args: argparse.Namespace) -> Answer:
@@ -189,8 +208,10 @@ def _section_values(args: argparse.Namespace, kind: str) -> dict:
         if kind not in kinds:
             raise CommandError(f"{option} is not a field of a {kind} section; it is a "
                                f"field of a {' or '.join(kinds)} section.")
-        if field in ("material", "permeability"):
+        if field in ("material", "permeability", "interface"):
             out[field] = None if word.lower() == "none" else word
+        elif field == "contact_law":
+            out[field] = CONTACT_LAWS.get(word.lower(), word)
         else:
             out[field] = _number(word, option)
     return out
@@ -288,10 +309,17 @@ def _anchor_fields(parser: argparse.ArgumentParser) -> None:
                         help="free: the head is attached to the mesh, a node of the "
                              "structure it is on or of the soil (a new anchor's); fixed: "
                              "the head is held in place, joined to nothing and not snapped")
-    parser.add_argument("--tail-end", choices=drafts.ANCHOR_ENDS,
+    parser.add_argument("--tail-end", choices=drafts.TAIL_ENDS,
                         help="free: the tail is attached to the mesh, a node of the soil "
                              "(a new anchor's); fixed: the tail is held in place and "
-                             "joined to nothing")
+                             "joined to nothing; grouted (2D): the last --grout-length "
+                             "metres are a grout body bonded to the soil")
+    parser.add_argument("--grout",
+                        help="a grouted tail's grout section (default: the first there is, "
+                             "or a new default one)")
+    parser.add_argument("--grout-length", type=float, metavar="M",
+                        help="a grouted tail's bonded length, in metres from the tail "
+                             "(default: a third of the anchor)")
     parser.add_argument("--prestress", type=float,
                         help="TRUSS_PRESTRESS_PK2, a stress, positive in tension")
 
@@ -452,14 +480,59 @@ def add_structure(args: argparse.Namespace) -> Answer:
             f"there is no {kind} section {args.section!r}; there are: "
             + (", ".join(s.id for s in library) or "none")
             + f". Add one first: kratos-cli section {args.project} add {kind} {args.section}")
+    grout = _new_grout(project, record, args)
+    if grout is not None:
+        project = session.add_section(project, "grout", grout)
     project = session.add_structure(project, record, section)
     answer = edited(args, project, f"added {NOUNS[record.kind]} ({id_and_name(record)})")
+    if grout is not None:
+        answer.lines.append(f"with a new grout section ({id_and_name(grout)})")
     if section is not None:
         answer.lines.append(
             f"with a new {drafts.section_kind(record)} section ({id_and_name(section)}); "
             f"change it with `kratos-cli section {args.project} set "
             f"{section.id} NAME=VALUE ...`")
     return answer
+
+
+def _new_grout(project: Project, record, args: argparse.Namespace):
+    """The default grout section a new grouted anchor brings, when the project has none
+    yet -- as the GUI's anchor tool adds one (`App.Anchors.groutsFor`) -- or None."""
+    if record.kind != "anchor" or not record.grouted:
+        return None
+    if _has_grout(project, record.grout):
+        return None
+    if args.grout is not None:
+        raise CommandError(
+            f"there is no grout section {args.grout!r}; there are: "
+            + (", ".join(s.id for s in project.grout_sections) or "none")
+            + f". Add one first: kratos-cli section {args.project} add grout {args.grout}")
+    return drafts.section(project, "grout", record.grout)
+
+
+def _has_grout(project: Project, id: str | None) -> bool:
+    return any(s.id == id for s in project.grout_sections)
+
+
+def _grout_fields(project: Project, record, fields: dict, args: argparse.Namespace) -> None:
+    """A grout and a grout length for an anchor `anchor set` makes or keeps grouted:
+    the ones given, else its own, else the first grout section and a third of it."""
+    if "grout" not in fields and record.grout is None:
+        if not project.grout_sections:
+            raise CommandError(
+                f"there is no grout section yet. Add one first: kratos-cli section "
+                f"{args.project} add grout")
+        fields["grout"] = project.grout_sections[0].id
+    grout = fields.get("grout", record.grout)
+    if not _has_grout(project, grout):
+        raise CommandError(f"there is no grout section {grout!r}; there are: "
+                           + (", ".join(s.id for s in project.grout_sections) or "none"))
+    head, tail = fields.get("head", record.head), fields.get("tail", record.tail)
+    if "grout_length" not in fields and not record.grout_length > 0:
+        fields["grout_length"] = drafts.default_grout_length(head, tail)
+    problem = drafts.grout_problem(head, tail, fields.get("grout_length", record.grout_length))
+    if problem:
+        raise CommandError(problem)
 
 
 def update_structure(args: argparse.Namespace) -> Answer:
@@ -509,7 +582,8 @@ def _drafted(project: Project, args: argparse.Namespace):
                              _point(args.tail, width, "--tail"), section=args.section,
                              prestress=args.prestress or 0.0,
                              head_end=args.head_end or "free",
-                             tail_end=args.tail_end or "free", **named)
+                             tail_end=args.tail_end or "free", grout=args.grout,
+                             grout_length=args.grout_length, **named)
     if kind == "interface":
         return drafts.interface(project, args.structure, _points(args.points, 2),
                                 side=args.side, section=args.section,
@@ -544,19 +618,22 @@ def _fields(project: Project, record, args: argparse.Namespace) -> dict:
                        (("y_top", args.top), ("y_toe", args.toe)) if value is not None})
     if kind in ("anchor", "anchor3d"):
         width = 2 if kind == "anchor" else 3
-        fields.update(given(args, "prestress", "head_end", "tail_end"))
+        fields.update(given(args, "prestress", "head_end", "tail_end", "grout",
+                            "grout_length"))
         head_end = fields.get("head_end", record.head_end)
         if args.head is not None:
             fields["head"] = drafts.anchor_head(project, _point(args.head, width, "--head"),
                                                 head_end)
         if args.tail is not None:
             fields["tail"] = _point(args.tail, width, "--tail")
+        tail_end = fields.get("tail_end", record.tail_end)
         problem = (drafts.head_problem(project, fields.get("head", record.head), head_end)
-                   or drafts.tail_end_problem(project,
-                                              fields.get("tail_end", record.tail_end),
+                   or drafts.tail_end_problem(project, tail_end,
                                               fields.get("tail", record.tail)))
         if problem:
             raise CommandError(problem)
+        if tail_end == "grouted":
+            _grout_fields(project, record, fields, args)
     if kind == "interface":
         if args.structure is not None:
             fields.update(structure=args.structure, points=None, stretch=None)
@@ -657,6 +734,8 @@ def _line(record) -> str:
     elif kind in ("anchor", "anchor3d"):
         where = (f"{_xy(record.head)} -> {_xy(record.tail)}, head {record.head_end}, "
                  f"tail {record.tail_end}")
+        if kind == "anchor" and record.grouted:
+            where += f" ({record.grout}, {record.grout_length:g} m)"
 
     elif kind == "interface":
         where = f"along {record.structure}"

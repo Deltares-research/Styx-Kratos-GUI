@@ -153,12 +153,13 @@ def _materials(project: dict, id: str) -> dict:
 
 def _structure_materials(project: dict, id: str) -> dict:
     """The Structural materials window's Delete, then its OK: the loads as they are, and
-    the four libraries, the tendon's without it."""
+    the five libraries, the tendon's without it."""
     return edits.structures_sent(
         project, beam_sections=project["beam_sections"],
         panel_sections=project["panel_sections"],
         anchor_sections=edits.without(project["anchor_sections"], id),
-        interface_sections=project["interface_sections"])
+        interface_sections=project["interface_sections"],
+        grout_sections=project["grout_sections"])
 
 
 @dataclass(frozen=True)

@@ -42,7 +42,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "The site": ("domain",),
     "The soil": ("materials", "layers", "lines", "bodies", "excavation", "water"),
     "The structures": ("beam_sections", "panel_sections", "beams", "anchor_sections",
-                       "anchors", "interface_sections", "interfaces"),
+                       "interface_sections", "grout_sections", "anchors", "interfaces"),
     "The loads": ("loads", "normal_loads"),
     "The boundary conditions": ("boundary_conditions", "soil_water"),
     "Drawn and imported solids": ("custom_parts",),

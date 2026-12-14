@@ -11,6 +11,13 @@
    use for the tail, which idealises the grouted body as a fixed point; a fixed
    head is never snapped.
 
+   A 2D anchor's tail may also be grouted (`tail_end: "grouted"`): its last
+   `grout_length` metres are a grout body of a grout material (`grout`, the
+   Structural materials window's Grout tab), tied to the soil along its length
+   by a line interface; the rest, from the head, is the free length. The
+   prestress is the free length's. In the viewport the grout body is drawn as a
+   thick stretch of the tie (App.StructureGlyphs).
+
    The Create anchor tool and the Edit anchor… button open one window (`open`),
    as the sheet pile's do.
 
@@ -43,6 +50,70 @@ App.Anchors = (function () {
                            tension_limit: App.Units.fromSI(900000, 'force'),
                            compression_limit: null },
                          App.PropertySets.defaults('anchor'));
+  }
+
+  /* A 150 mm grout body, its contact elastic and derived from the soil it runs through
+     (core/model/drafts.py SECTION_DEFAULTS_SI["grout"]). */
+  function defaultGroutSection() {
+    return Object.assign({ name: 'Grout body', diameter: 0.15, interface: null,
+                           contact_law: GROUT_ELASTIC },
+                         App.PropertySets.defaults('grout'));
+  }
+
+  function groutSections() {
+    return App.GROUT_SECTIONS || (App.PROJECT && App.PROJECT.grout_sections) || [];
+  }
+
+  /* The grout library to save with `anchor`: `library`, or the project's, with a
+     default grout added under the id a grouted anchor names when there is none by it. */
+  function groutsFor(project, anchor, library) {
+    var list = copy(library || (project && project.grout_sections) || groutSections());
+    if (anchor.tail_end === 'grouted' && anchor.grout
+        && !list.some(function (g) { return g.id === anchor.grout; })) {
+      list.push(Object.assign({ id: anchor.grout }, defaultGroutSection()));
+    }
+    return list;
+  }
+
+  /* A new grouted tail's grout length: a third of the anchor, on whole metres, at least
+     one metre and leaving one metre free where the anchor is long enough for both. */
+  function defaultGroutLength(anchor) {
+    var whole = length(anchor);
+    var third = Math.max(1, Math.round(whole / 3));
+    return third < whole - GROUT_FREE_MINIMUM ? third : Math.round(whole * 500) / 1000;
+  }
+
+  /* Makes `anchor` grouted, with a grout and a grout length if it has none yet. */
+  function groutTail(anchor, project) {
+    anchor.tail_end = 'grouted';
+    if (!anchor.grout) {
+      var first = ((project && project.grout_sections) || groutSections())[0];
+      anchor.grout = first ? first.id : 'grout_1';
+    }
+    if (!(anchor.grout_length > 0)) anchor.grout_length = defaultGroutLength(anchor);
+    return anchor;
+  }
+
+  /* The Grout choice of the anchor window that makes a new grout material. */
+  var NEW_GROUT = '\u0000new grout';
+
+  /* The first grout_N not in `list`, as the Structural materials window names one. */
+  function freeGroutId(list) {
+    var n = 1;
+    while (list.some(function (each) { return each.id === 'grout_' + n; })) n += 1;
+    return 'grout_' + n;
+  }
+
+  /* Metres: the shortest free length a grouted anchor keeps (core/model/schemas.py
+     `GROUT_FREE_MINIMUM`). */
+  var GROUT_FREE_MINIMUM = 0.01;
+
+  /* Where the grout body of `anchor` begins: `grout_length` back from the tail. */
+  function groutStart(anchor) {
+    var fraction = anchor.grout_length / length(anchor);
+    return anchor.tail.map(function (value, axis) {
+      return value + (anchor.head[axis] - value) * fraction;
+    });
   }
 
   var SNAP_DISTANCE = 1.0;   // metres from a pile within which a head is snapped onto it
@@ -222,6 +293,7 @@ App.Anchors = (function () {
   /* Millimetre precision: a snapped head that reads 11.999999999 in the property
      grid looks like a bug, and the server matches the pile to 1e-6 m. */
   function round(value) { return Math.round(value * 1e6) / 1e6; }
+  function figures(value) { return String(Number(value.toPrecision(4))); }
 
   /* A new anchor: 8 m back and 6 m down from its head, 10 m long at about 37 degrees
      (core/model/drafts.py `ANCHOR_RUN`, `ANCHOR_DROP`). */
@@ -305,6 +377,10 @@ App.Anchors = (function () {
     }
     var headEnd = anchor.head_end === undefined ? 'free' : anchor.head_end;
     if (ANCHOR_ENDS.indexOf(headEnd) < 0) return 'The head end is free or fixed.';
+    if (anchor.tail_end === 'grouted') {
+      var grouted = groutProblem(target, anchor);
+      if (grouted) return grouted;
+    }
     // A free head on no structure is a node of the soil mesh (headProblem).
     if (headEnd === 'free' && !onStructure(target, anchor)
         && anchor.head[1] > extent(target).y_top) {
@@ -335,7 +411,15 @@ App.Anchors = (function () {
      has both ends free. A record that does not say has a free head and a fixed tail,
      as every anchor had before the choice existed. */
   var ANCHOR_ENDS = ['free', 'fixed'];
-  var END_LABELS = { free: 'Free (attached to the mesh)', fixed: 'Fixed (held in place)' };
+  /* A 2D anchor's tail may also be grouted (core/model/schemas.py `TailEnd`). */
+  var TAIL_ENDS = ['free', 'fixed', 'grouted'];
+  var END_LABELS = { free: 'Free (attached to the mesh)', fixed: 'Fixed (held in place)',
+                     grouted: 'Grouted (a grout body tied to the soil)' };
+
+  /* The choices for the `key` end of `anchor`: a 2D anchor's tail may be grouted. */
+  function endsFor(anchor, key) {
+    return key === 'tail_end' && anchor.kind !== 'anchor3d' ? TAIL_ENDS : ANCHOR_ENDS;
+  }
 
   /* Why `tailEnd` cannot be used with this tail, or null (core/model/drafts.py
      `tail_end_problem`). A free tail is a node of the soil mesh, so it has to be where
@@ -343,13 +427,115 @@ App.Anchors = (function () {
      air. Whether there really is soil there is only known once the model is built, and
      the export says so if there is not. */
   function tailEndProblem(project, tailEnd, tail) {
-    if (tailEnd === undefined) return null;
-    if (ANCHOR_ENDS.indexOf(tailEnd) < 0) return 'The tail end is free or fixed.';
+    if (tailEnd === undefined || tailEnd === 'grouted') return null;
+    if (ANCHOR_ENDS.indexOf(tailEnd) < 0) return 'The tail end is free, fixed or grouted.';
     if (tailEnd === 'free' && project && tail[1] > extent(project).y_top) {
       return 'A free anchor tail must be in the soil. Move the tail down, '
         + 'or make the tail end fixed.';
     }
     return null;
+  }
+
+  /* Why a grouted `anchor` cannot be, or null (core/model/schemas.py `Anchor`,
+     `Project._check_grouted_anchors`). */
+  function groutProblem(project, anchor) {
+    if (anchor.kind === 'anchor3d') return 'Only an anchor in a 2D section can be grouted.';
+    if (!anchor.grout) return 'A grouted anchor needs a grout material.';
+    var grout = anchor.grout_length;
+    if (!Number.isFinite(grout) || !(grout > 0)) {
+      return 'The grout length must be a number greater than zero.';
+    }
+    var whole = length(anchor);
+    if (!(grout < whole - GROUT_FREE_MINIMUM)) {
+      return 'The grout length must leave a free length: the anchor is '
+        + (Math.round(whole * 1000) / 1000) + ' m long.';
+    }
+    var top = project ? extent(project).y_top : Infinity;
+    if (groutStart(anchor)[1] > top || anchor.tail[1] > top) {
+      return 'A grout body must be in the soil: it is tied to the soil along its length.';
+    }
+    return null;
+  }
+
+  /* Square metres and metres: a grout body's section and its skin per metre of its
+     length, per anchor, both of its diameter (core/model/schemas.py `GroutSection`). */
+  function groutArea(section) {
+    var d = Number(section && section.diameter) || 0;
+    return Math.PI * d * d / 4;
+  }
+
+  function groutPerimeter(section) {
+    return Math.PI * (Number(section && section.diameter) || 0);
+  }
+
+  /* What the export writes for a grout body in a 2D section: its area and perimeter
+     over the tendon's out-of-plane `spacing`, per metre of wall
+     (core/kratos/writer.py `_grout_truss`, `_grout_contact`). */
+  function groutSmeared(section, spacing) {
+    return { area: groutArea(section) / spacing, perimeter: groutPerimeter(section) / spacing };
+  }
+
+  /* The laws of a grout body's contact derived from the soil (core/model/schemas.py
+     `GroutSection.contact_law`), as App.Interfaces names them: elastic, or Coulomb, which
+     slips at the soil's strength reduced by its Rinter. The second Coulomb name is the
+     one Kratos builds before 2026-10 register. */
+  var GROUT_ELASTIC = 'GeoIncrementalLinearElasticInterfaceLaw';
+  var GROUT_COULOMB = 'GeoInterfaceCoulombLawPlaneStrain';
+  var GROUT_COULOMBS = [GROUT_COULOMB, 'GeoInterfaceCoulombWithTensionCutOff'];
+
+  /* The Contact choice of a Coulomb contact derived from the soil; '' is an elastic one,
+     and any other the id of an interface material. */
+  var COULOMB_CONTACT = '\u0000coulomb';
+
+  /* The contacts a grout body is offered: one derived from the soil, elastic or
+     Coulomb, or one of the interface materials `interfaces`. */
+  function groutContacts(interfaces) {
+    return [{ value: '', text: 'Elastic, from the soil' },
+            { value: COULOMB_CONTACT, text: 'Coulomb, from the soil' }].concat(
+      (interfaces || []).map(function (each) {
+        return { value: each.id, text: each.name || each.id };
+      }));
+  }
+
+  /* The Contact choice `section` has (`groutContacts`). */
+  function groutContact(section) {
+    if (section.interface) return section.interface;
+    return GROUT_COULOMBS.indexOf(section.contact_law) >= 0 ? COULOMB_CONTACT : '';
+  }
+
+  /* `section` with the Contact choice `value`. An interface material keeps the law
+     chosen before it, which it does not read. */
+  function setGroutContact(section, value) {
+    if (value && value !== COULOMB_CONTACT) {
+      section.interface = value;
+      return;
+    }
+    section.interface = null;
+    section.contact_law = value === COULOMB_CONTACT ? GROUT_COULOMB : GROUT_ELASTIC;
+  }
+
+  /* What `section`'s contact is, in words, of the interface materials `interfaces`. */
+  function groutContactName(section, interfaces) {
+    var value = groutContact(section);
+    var chosen = groutContacts(interfaces).filter(function (each) {
+      return each.value === value;
+    })[0];
+    return chosen ? chosen.text : section.interface;
+  }
+
+  /* What the Contact choice of a grout material says it is. */
+  var GROUT_CONTACT_HELP = 'How the grout body is tied to the soil: derived from the soil '
+    + 'around it, elastic or Coulomb (slipping at the soil\'s strength reduced by its '
+    + 'Rinter; a linear elastic soil has none to give), or an interface material.';
+
+  /* Why a grout material cannot be saved, or null. */
+  function validateGroutSection(section) {
+    if (!section.name || !section.name.trim()) return 'Grout name cannot be empty.';
+    if (!(section.diameter > 0)) return 'The grout diameter must be greater than zero.';
+    if (section.variables && 'CROSS_AREA' in section.variables) {
+      return 'A grout body\'s cross area is that of its diameter: set the diameter.';
+    }
+    return App.PropertySets.validate('grout', section);
   }
 
   function validateSection(section) {
@@ -403,7 +589,7 @@ App.Anchors = (function () {
 
   /* The piles are deliberately not resent: an omitted collection means "unchanged"
      to the structures endpoint, so an anchor edit cannot disturb the wall. */
-  function save(anchor, tendons) {
+  function save(anchor, tendons, grouts) {
     var problem = validate(anchor, App.PROJECT);
     if (problem) return Promise.reject(new Error(problem));
     var library = tendons || sectionsFor(App.PROJECT, anchor);
@@ -411,12 +597,17 @@ App.Anchors = (function () {
       var bad = validateSection(library[i]);
       if (bad) return Promise.reject(new Error(bad));
     }
+    var groutLibrary = groutsFor(App.PROJECT, anchor, grouts);
+    for (var g = 0; g < groutLibrary.length; g += 1) {
+      var wrong = validateGroutSection(groutLibrary[g]);
+      if (wrong) return Promise.reject(new Error(wrong));
+    }
     var anchors = copy(storedAnchors());
     var at = anchors.findIndex(function (item) { return item.id === anchor.id; });
     if (at < 0) anchors.push(copy(anchor)); else anchors[at] = copy(anchor);
 
     return patch({ loads: copy(storedLoads()), anchors: anchors,
-                   anchor_sections: library },
+                   anchor_sections: library, grout_sections: groutLibrary },
                  'Saved anchor ' + anchor.name + '.')
       .then(function () {
         if (App.selectObject) App.selectObject(anchor.id, 'tree');
@@ -432,6 +623,12 @@ App.Anchors = (function () {
     return patch({ loads: copy(storedLoads()), anchors: anchors,
                    anchor_sections: copy(sections()) },
                  'Deleted anchor ' + anchor.name + '.');
+  }
+
+  /* The grout material of a grouted `anchor`, or a default one by its id. */
+  function groutOf(anchor) {
+    return groutSections().filter(function (g) { return g.id === anchor.grout; })[0]
+      || Object.assign({ id: anchor.grout || 'grout_1' }, defaultGroutSection());
   }
 
   function sectionOf(anchor) {
@@ -499,7 +696,7 @@ App.Anchors = (function () {
     if (!App.Dialogs || !App.Dialogs.open) return;
     var anchor = copy(source);
     if (ANCHOR_ENDS.indexOf(anchor.head_end) < 0) anchor.head_end = 'free';
-    if (ANCHOR_ENDS.indexOf(anchor.tail_end) < 0) anchor.tail_end = 'fixed';
+    if (endsFor(anchor, 'tail_end').indexOf(anchor.tail_end) < 0) anchor.tail_end = 'fixed';
     var original = copy(anchor);
     var editing = collection().some(function (item) { return item.id === anchor.id; });
     var library = sectionsFor(App.PROJECT, anchor);
@@ -510,6 +707,64 @@ App.Anchors = (function () {
     var axes = anchor.kind === 'anchor3d' ? ['x', 'y', 'z'] : ['x', 'y'];
     var el = App.UI.el, controls = {}, ends = { head: [], tail: [] }, sectionControls = {};
     var shell, message;
+    // The grout library as this window edits it, the grout whose numbers are shown,
+    // their controls, and the grouts New grout material… made here.
+    var grout = { library: [], shown: null, controls: {}, variables: {}, made: [] };
+
+    function groutNamed(id) {
+      return grout.library.filter(function (each) { return each.id === id; })[0];
+    }
+
+    function showGrout(section) {
+      if (!section || !grout.controls.name) return;
+      grout.controls.name.value = section.name || '';
+      grout.controls.diameter.value = String(section.diameter);
+      Object.keys(grout.variables).forEach(function (key) {
+        grout.variables[key].value = App.PropertySets.format((section.variables || {})[key]);
+      });
+      grout.controls.interface.value = groutContact(section);
+      showGroutFigures();
+    }
+
+    /* The grout body's area and perimeter, of the diameter as typed, and what the
+       export writes of them: over the tendon's spacing as typed, per metre of wall. */
+    function showGroutFigures() {
+      if (!grout.controls.area) return;
+      var typed = { diameter: Number(grout.controls.diameter.value) };
+      var known = typed.diameter > 0;
+      grout.controls.area.textContent = known ? figures(groutArea(typed)) + ' m²' : '—';
+      grout.controls.perimeter.textContent =
+        known ? figures(groutPerimeter(typed)) + ' m' : '—';
+      var spacing = sectionControls.spacing ? Number(sectionControls.spacing.value)
+        : section && section.spacing;
+      var smeared = known && spacing > 0 ? groutSmeared(typed, spacing) : null;
+      grout.controls.smeared.textContent = smeared
+        ? figures(smeared.area) + ' m²/m and ' + figures(smeared.perimeter) + ' m/m, '
+          + 'over a spacing of ' + figures(spacing) + ' m'
+        : '—';
+    }
+
+    function readGrout(section) {
+      if (!section || !grout.controls.name) return;
+      section.name = grout.controls.name.value.trim();
+      section.diameter = Number(grout.controls.diameter.value);
+      section.variables = section.variables || {};
+      Object.keys(grout.variables).forEach(function (key) {
+        var value = App.PropertySets.parse(grout.variables[key].value);
+        if (value === undefined) delete section.variables[key];
+        else section.variables[key] = value;
+      });
+      setGroutContact(section, grout.controls.interface.value);
+    }
+
+    /* The grout library to save: as edited here, less the grouts made here that the
+       anchor did not keep. */
+    function groutsToSave() {
+      readGrout(grout.shown);
+      return grout.library.filter(function (each) {
+        return grout.made.indexOf(each.id) < 0 || each.id === anchor.grout;
+      });
+    }
 
     function submit() {
       anchor.name = controls.name.value.trim();
@@ -518,6 +773,10 @@ App.Anchors = (function () {
       });
       anchor.head_end = controls.head_end.value;
       anchor.tail_end = controls.tail_end.value;
+      if (anchor.tail_end === 'grouted') {
+        anchor.grout = controls.grout.value;
+        anchor.grout_length = Number(controls.grout_length.value);
+      }
       anchor.head = snapHead(App.PROJECT, anchor.head, anchor.head_end);
       anchor.active = controls.active.checked;
       if (staged) return submitStaged();
@@ -529,10 +788,14 @@ App.Anchors = (function () {
         if (value === undefined) delete section.variables[key];
         else section.variables[key] = value;
       });
-      var problem = validate(anchor, App.PROJECT) || validateSection(section);
+      var grouts = anchor.tail_end === 'grouted' ? groutsToSave() : undefined;
+      var problem = validate(anchor, App.PROJECT) || validateSection(section)
+        || (grouts ? validateGroutSection(groutNamed(anchor.grout)) : null);
       if (problem) { message.textContent = problem; return; }
       var tendons = library.map(function (s) { return s.id === section.id ? section : s; });
-      return save(anchor, tendons).then(function () { shell.close(); }, function (error) {
+      return save(anchor, tendons, grouts).then(function () {
+        shell.close();
+      }, function (error) {
         message.textContent = error.message;
       });
     }
@@ -559,7 +822,7 @@ App.Anchors = (function () {
     shell = App.Dialogs.open({
       title: (editing ? 'Edit ' : 'Create ') + 'anchor'
         + (staged ? ' in ' + staged.stageName : ''),
-      width: 560, height: anchor.kind === 'anchor3d' ? 900 : 850,
+      width: 560, height: anchor.kind === 'anchor3d' ? 900 : 1250,
       buttons: [
         { label: 'Save', primary: true, keepOpen: true, onClick: submit },
         { label: 'Cancel' }
@@ -598,17 +861,120 @@ App.Anchors = (function () {
           });
           var key = end[0] + '_end';
           controls[key] = el('select.mesh-setting-control');
-          ANCHOR_ENDS.forEach(function (value) {
+          endsFor(anchor, key).forEach(function (value) {
             controls[key].appendChild(el('option', { value: value, text: END_LABELS[value] }));
           });
           controls[key].value = anchor[key];
           row(end[1] + ' end', controls[key], endHelp[end[0]]);
         });
+        if (anchor.kind !== 'anchor3d') groutRows();
+
+        /* A grouted tail's grout body: its length, back from the tail, and its
+           material, shown while the tail end is Grouted. */
+        function groutRows() {
+          var shown = copy(anchor);
+          if (shown.tail_end !== 'grouted') groutTail(shown, App.PROJECT);
+          var rows = [];
+          function groutRow(label, control, help) {
+            var at = form.children.length;
+            row(label, control, help);
+            rows.push.apply(rows, Array.prototype.slice.call(form.children, at));
+          }
+          controls.grout_length = input(shown.grout_length);
+          groutRow('Grout length', controls.grout_length,
+                   '[m] Along the anchor from the tail: the grout body, tied to the soil. '
+                   + 'The rest, from the head, is the free length.');
+          controls.grout = el('select.mesh-setting-control');
+          grout.library = groutsFor(App.PROJECT, shown);
+          function options() {
+            controls.grout.textContent = '';
+            grout.library.forEach(function (each) {
+              controls.grout.appendChild(el('option', { value: each.id,
+                                                        text: each.name || each.id }));
+            });
+            if (!staged) {
+              controls.grout.appendChild(el('option', { value: NEW_GROUT,
+                                                        text: 'New grout material…' }));
+            }
+          }
+          options();
+          controls.grout.value = shown.grout;
+          groutRow('Grout', controls.grout, staged
+            ? 'The grout body\'s material. Its numbers are changed in Structures > '
+              + 'Structural materials… (Grout).'
+            : 'The grout body\'s material, shared by every anchor made of it: its '
+              + 'numbers below change it for all of them. New grout material… makes '
+              + 'one for this anchor alone.');
+          // In a stage the material's numbers are the Structural materials window's,
+          // as the tendon's are.
+          if (!staged) groutMaterialRows(groutRow, options);
+          function sync() {
+            rows.forEach(function (node) {
+              node.style.display = controls.tail_end.value === 'grouted' ? '' : 'none';
+            });
+          }
+          controls.tail_end.addEventListener('change', sync);
+          sync();
+        }
+
+        /* The numbers of the grout chosen: its name, diameter, Kratos variables and
+           its contact with the soil, filled in here as the tendon's are. Choosing
+           another grout keeps what was typed for this one and shows that one's. */
+        function groutMaterialRows(groutRow, options) {
+          grout.controls.name = el('input.mesh-setting-control', { type: 'text' });
+          groutRow('Grout name', grout.controls.name, 'The grout material\'s name.');
+          grout.controls.diameter = input(0);
+          grout.controls.diameter.addEventListener('input', showGroutFigures);
+          groutRow('Grout diameter', grout.controls.diameter,
+                   '[m] The grout body\'s; its area and its perimeter, the skin that '
+                   + 'bonds to the soil, are of it.');
+          grout.controls.area = el('div');
+          groutRow('Grout CROSS_AREA', grout.controls.area,
+                   'Of the diameter, per anchor. A stiffer or softer body is a '
+                   + 'YOUNG_MODULUS.');
+          grout.controls.perimeter = el('div');
+          groutRow('Grout perimeter', grout.controls.perimeter,
+                   'Of the diameter, per anchor: the skin that bonds to the soil.');
+          grout.controls.smeared = el('div');
+          groutRow('Per m of wall', grout.controls.smeared,
+                   'What the export writes: the area and the perimeter over the tendon\'s '
+                   + 'spacing, as a 2D section smears the anchor.');
+          App.PropertySets.names('grout', groutNamed(controls.grout.value), 2)
+            .forEach(function (key) {
+              var control = variableInput(undefined);
+              grout.variables[key] = control;
+              var unit = App.Units.variableLabel(key);
+              groutRow('Grout ' + key, control, unit ? '[' + unit + ']' : '');
+            });
+          grout.controls.interface = el('select.mesh-setting-control');
+          groutContacts(App.PROJECT && App.PROJECT.interface_sections).forEach(function (each) {
+            grout.controls.interface.appendChild(el('option', { value: each.value,
+                                                                text: each.text }));
+          });
+          groutRow('Grout contact', grout.controls.interface, GROUT_CONTACT_HELP);
+          grout.shown = groutNamed(controls.grout.value);
+          showGrout(grout.shown);
+          controls.grout.addEventListener('change', function () {
+            readGrout(grout.shown);
+            if (controls.grout.value === NEW_GROUT) {
+              var made = Object.assign({ id: freeGroutId(grout.library) },
+                                       defaultGroutSection());
+              made.name = 'Grout body ' + made.id.replace(/^grout_/, '');
+              grout.library.push(made);
+              grout.made.push(made.id);
+              options();
+              controls.grout.value = made.id;
+            }
+            grout.shown = groutNamed(controls.grout.value);
+            showGrout(grout.shown);
+          });
+        }
 
         controls.prestress = input(staged && staged.prestress !== undefined
           ? staged.prestress : anchor.prestress);
         row('TRUSS_PRESTRESS_PK2', controls.prestress,
-            '[' + App.Units.label('stress') + '] Positive in tension.'
+            '[' + App.Units.label('stress') + '] Positive in tension; of the free length '
+            + 'of a grouted anchor.'
             + (staged ? ' From ' + staged.stageName + ' on.' : ''));
 
         controls.active = el('input.mesh-setting-control', { type: 'checkbox' });
@@ -643,6 +1009,7 @@ App.Anchors = (function () {
         if (anchor.kind !== 'anchor3d') {
           var spacing = input(section.spacing);
           sectionControls.spacing = spacing;
+          spacing.addEventListener('input', showGroutFigures);
           row('Spacing', spacing,
               'Out-of-plane centres [m]; a 2D section smears the anchor over them.');
         }
@@ -711,7 +1078,14 @@ App.Anchors = (function () {
     validate: validate, validateSection: validateSection,
     save: save, remove: remove, start: start, draw: draw, edit: edit, open: open,
     isAnchorKey: isAnchorKey, length: length, inclination: inclination,
-    defaultSection: defaultSection, ANCHOR_ENDS: ANCHOR_ENDS, END_LABELS: END_LABELS
+    defaultSection: defaultSection, ANCHOR_ENDS: ANCHOR_ENDS, END_LABELS: END_LABELS,
+    TAIL_ENDS: TAIL_ENDS, endsFor: endsFor,
+    defaultGroutSection: defaultGroutSection, validateGroutSection: validateGroutSection,
+    groutOf: groutOf, groutsFor: groutsFor, groutTail: groutTail, groutStart: groutStart,
+    groutProblem: groutProblem, groutArea: groutArea, groutPerimeter: groutPerimeter,
+    groutSmeared: groutSmeared, groutContacts: groutContacts, groutContact: groutContact,
+    setGroutContact: setGroutContact, groutContactName: groutContactName,
+    GROUT_CONTACT_HELP: GROUT_CONTACT_HELP
 
   };
 })();

@@ -71,6 +71,18 @@ App.PropertySets = (function () {
       // A four-strand tendon, per anchor.
       defaults: { YOUNG_MODULUS: 1.95e11, CROSS_AREA: 0.0006, DENSITY: 7850.0 }
     },
+    // A grouted anchor's grout body (core/model/schemas.py `GroutSection`): a truss
+    // of the composite of tendon and grout, per anchor. Its CROSS_AREA is not one of
+    // them: it is always the area of the body's diameter (App.Anchors.groutArea), as
+    // its perimeter is. No density by default: the body takes the place of soil that
+    // already weighs what it does.
+    grout: {
+      law: 'TrussConstitutiveLaw',
+      required: ['YOUNG_MODULUS', 'DENSITY'],
+      shown: ['YOUNG_MODULUS', 'DENSITY'],
+      derived: [],
+      defaults: { YOUNG_MODULUS: 3.0e10, DENSITY: 0.0 }
+    },
     interface: {
       law: 'GeoIncrementalLinearElasticInterfaceLaw',
       required: [],

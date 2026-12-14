@@ -20,7 +20,7 @@ It is also a script the GUI can open, through the same path a user's own model t
 from __future__ import annotations
 
 from core.model.schemas import (Anchor, AnchorSection, Beam, BeamSection,
-                         BoxRefinement, Domain, Interface, InterfaceSection, Line,
+                         BoxRefinement, Domain, GroutSection, Interface, InterfaceSection, Line,
                          LineLoad, Material, MeshSettings, NormalLoad, Project, SoilBody,
                          SoilLayer, Stage, WaterLevel, WaterPressureCondition,
                          standard_conditions)
@@ -200,6 +200,25 @@ def excavation_project(staged: bool = True) -> Project:
         return project
     return Project.model_validate(project.model_dump()
                                   | {"stages": [stage.model_dump() for stage in _stages()]})
+
+
+GROUTED_TAIL = (18.0, -8.0)
+GROUT_LENGTH = 5.0
+"""The ground anchor of `grouted_anchor_project`: from the strut's head on the wall back
+into the retained soil, its last 5 m grouted, through the top layer into the middle one."""
+
+
+def grouted_anchor_project(staged: bool = True) -> Project:
+    """The model with a grouted ground anchor in place of the strut: a free length from
+    the wall, then a 150 mm grout body tied to the soil (`Anchor.grout_length`). It is
+    installed where the strut was, in the stage after the first lift."""
+    data = excavation_project(staged).model_dump()
+    data["grout_sections"] = [GroutSection(
+        id="grout", name="Grout body", diameter=0.15,
+        variables={"YOUNG_MODULUS": 3.0e10, "DENSITY": 0.0}).model_dump()]
+    data["anchors"][0].update(name="Anchor", tail=GROUTED_TAIL, tail_end="grouted",
+                              grout="grout", grout_length=GROUT_LENGTH)
+    return Project.model_validate(data)
 
 
 MOHR_COULOMB = "GeoMohrCoulombLawPlaneStrain"

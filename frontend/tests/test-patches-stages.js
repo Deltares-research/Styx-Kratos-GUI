@@ -1071,7 +1071,7 @@
       T.eq(materialNames(dialog), ['Sheet pile', 'Rusted sheet pile']);
       var kinds = Array.prototype.map.call(dialog.form.querySelectorAll('button[data-kind]'),
                                            function (b) { return b.getAttribute('data-kind'); });
-      T.eq(kinds, ['beam', 'anchor', 'interface'], 'a 2D section has no walls');
+      T.eq(kinds, ['beam', 'anchor', 'interface', 'grout'], 'a 2D section has no walls');
       T.ok(/Spacing/.test(dialog.form.textContent), 'the numbers of the beam material');
       dialog.form.querySelector('button[data-kind="anchor"]').click();
       T.eq(materialNames(dialog), App.ANCHOR_SECTIONS.map(function (each) {
