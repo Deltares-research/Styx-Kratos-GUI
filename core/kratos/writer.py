@@ -2063,7 +2063,7 @@ def _grout_bodies(project: Project, dim: int,
 
         by_body: dict[str, list[list[int]]] = {}
         for row in rows:
-            bodies = edge_bodies.get(frozenset(row[:2]))
+            bodies = edge_bodies.get(frozenset(row[:2]), [])
             if not bodies:
                 raise ExportError(
                     f"anchor {anchor.name!r} has a grout body along no soil, so it is not "

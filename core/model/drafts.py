@@ -625,14 +625,15 @@ def anchor(project: Project, head=None, tail=None, *, id: str | None = None,
     problem = tail_end_problem(project, tail_end, tail)
     if problem:
         raise DraftError(problem)
-    grouted = {}
+    grouted: dict[str, Any] = {}
     if tail_end == "grouted":
-        grouted = {"grout": grout or _first_section(project, "grout"),
-                   "grout_length": (default_grout_length(snapped, tail)
-                                    if grout_length is None else grout_length)}
-        problem = grout_problem(snapped, tail, grouted["grout_length"])
+        length = (default_grout_length(snapped, tail) if grout_length is None
+                  else grout_length)
+        problem = grout_problem(snapped, tail, length)
         if problem:
             raise DraftError(problem)
+        grouted = {"grout": grout or _first_section(project, "grout"),
+                   "grout_length": length}
     id, default_name = _named(id, [a.id for a in project.anchors], "anchor_", "Anchor")
     # Any: the one call below builds either, so its kind and coordinates are the
     # width's own -- which mypy cannot follow through the conditional.
