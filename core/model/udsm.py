@@ -22,6 +22,7 @@ absolute value. `label` makes them readable, `key` a word to type on the command
 from __future__ import annotations
 
 import json
+import logging
 import re
 import subprocess
 import sys
@@ -34,6 +35,11 @@ from core.model import units
 FOLDER = Path(__file__).resolve().parent / "udsm_libraries"
 PARSER = Path(__file__).resolve().parent / "udsm_parser.py"
 DECK_FOLDER = "udsm"
+TIMEOUT = 60
+"""Seconds a library has to give its models."""
+LOG = logging.getLogger("styx.udsm")
+"""What a library or its process said when it failed: the server's log keeps it
+(`backend/server_log.py`), and the window and the CLI say only Styx's own words."""
 """Where the export puts the libraries a deck uses, beside its other files: `UDSM_NAME`
 is written as `udsm/<file>`, which Kratos opens from the folder it runs in."""
 
@@ -92,6 +98,10 @@ KNOWN: dict[tuple[str, int], Known] = {
 
 class LibraryError(RuntimeError):
     """A library cannot be read."""
+
+
+class LibraryTimeout(LibraryError):
+    """A library gave no answer within `TIMEOUT` seconds."""
 
 
 @dataclass(frozen=True)
@@ -202,11 +212,12 @@ def _read(path: str, stamp: tuple[int, int]) -> dict:
     again when the file changes."""
     try:
         done = subprocess.run([sys.executable, "-I", str(PARSER), path],
-                              capture_output=True, text=True, timeout=60, check=False)
+                              capture_output=True, text=True, timeout=TIMEOUT, check=False)
     except subprocess.TimeoutExpired:
-        raise LibraryError(f"{Path(path).name} did not answer within 60 s") from None
+        raise LibraryTimeout(f"{Path(path).name} did not answer within {TIMEOUT} s") from None
     if done.returncode != 0:
         why = (done.stderr.strip().splitlines() or [f"exit code {done.returncode}"])[-1]
+        LOG.warning("%s cannot be read: %s", Path(path).name, why)
         raise LibraryError(f"{Path(path).name} cannot be read: {why}")
     return json.loads(done.stdout)
 
@@ -229,13 +240,20 @@ def scan() -> tuple[list[Model], list[str]]:
             continue
         try:
             answer = read(target)
-        except LibraryError as failure:
-            problems.append(str(failure))
+        # Styx's own words only: this list goes to the browser and the CLI. What the
+        # library said is in the server's log.
+        except LibraryTimeout:
+            problems.append(f"{target.name} did not answer within {TIMEOUT} s")
             continue
-        except OSError:
+        except LibraryError:
+            problems.append(f"{target.name} cannot be read")
+            continue
+        except OSError as failure:
+            LOG.warning("%s cannot be opened: %s", target.name, failure)
             problems.append(f"{target.name} cannot be opened")
             continue
-        except ValueError:
+        except ValueError as failure:
+            LOG.warning("%s gave an answer that cannot be read: %s", target.name, failure)
             problems.append(f"{target.name} gave an answer that cannot be read")
             continue
         found.extend(model(path.name, entry) for entry in answer["models"])

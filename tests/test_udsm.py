@@ -128,7 +128,32 @@ def test_a_library_that_cannot_be_read_is_said(monkeypatch, tmp_path):
     monkeypatch.setattr(udsm.sys, "platform", "win32")
     found, problems = udsm.scan()
     assert found == [] and len(problems) == 1
-    assert problems[0].startswith("Broken.dll cannot be read: ")
+    assert problems == ["Broken.dll cannot be read"]
+
+
+def test_what_a_broken_library_said_goes_to_the_log_only(monkeypatch, tmp_path, caplog):
+    broken = tmp_path / "Broken.dll"
+    broken.write_bytes(b"not a library")
+    monkeypatch.setattr(udsm, "FOLDER", tmp_path)
+    monkeypatch.setattr(udsm.sys, "platform", "win32")
+    with caplog.at_level("WARNING", logger="styx.udsm"):
+        _, problems = udsm.scan()
+    assert problems == ["Broken.dll cannot be read"]
+    assert [r.getMessage().startswith("Broken.dll cannot be read: ") for r in caplog.records] \
+        == [True]
+
+
+def test_a_library_that_does_not_answer_is_said(monkeypatch, tmp_path):
+    (tmp_path / "Slow.dll").write_bytes(b"")
+    monkeypatch.setattr(udsm, "FOLDER", tmp_path)
+    monkeypatch.setattr(udsm.sys, "platform", "win32")
+
+    def wait(*_args, **_kwargs):
+        raise udsm.subprocess.TimeoutExpired("parser", udsm.TIMEOUT)
+
+    monkeypatch.setattr(udsm.subprocess, "run", wait)
+    udsm._read.cache_clear()
+    assert udsm.scan() == ([], ["Slow.dll did not answer within 60 s"])
 
 
 @pytest.mark.parametrize("failure, said", [
