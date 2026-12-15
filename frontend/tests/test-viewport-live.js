@@ -543,6 +543,74 @@
     });
   });
 
+  /* A line that splits the soil is picked on screen where objects are deleted, so a click
+     on it and the Delete key delete the line, not the soil part behind it. In Mesh and
+     Staged construction the same click is for the soil. */
+  test('viewport: a click on a line that splits the soil picks the line', function () {
+    function restore() {
+      App.Viewport.select(null);
+      standIns();
+      App.state.mode = 'soil'; App.state.phase = null;
+      return App.Viewport.refresh();
+    }
+    var id = 'picked_line';
+    return boot().then(function () {
+      var project = JSON.parse(JSON.stringify(P.project));
+      var d = project.domain;
+      // Off the middle, and off any layer boundary it would lie on.
+      var y = d.y_bottom + 0.37 * (d.y_top - d.y_bottom);
+      project.boundary_conditions = [];
+      project.loads = [];
+      project.lines = [{ id: id, name: 'Picked line', points: [[d.x0, y], [d.x1, y]] }];
+      var get = App.Api.get;
+      App.Api.get = function (path) {
+        return path === '/api/project' ? Promise.resolve(project) : get(path);
+      };
+      App.state.mode = 'soil'; App.state.phase = null;
+      return App.Viewport.refresh().then(function () {
+        App.Viewport.setMode('soil');
+        App.Viewport.setView('front');
+        App.Viewport.zoomFit();
+        return new Promise(function (resolve) { setTimeout(resolve, 600); });
+      }).then(function () {
+        return [d.x0 + 0.83 * (d.x1 - d.x0), y, project.dimension === 2 ? 0 : d.z1];
+      });
+    }).then(function (spot) {
+      var canvas = App.Viewport.getCanvas(), r = canvas.getBoundingClientRect();
+      var at = App.Viewport.projectToScreen(spot[0], spot[1], spot[2]);
+      T.ok(at, 'the line is on screen');
+      function clicked(mode, below) {
+        App.state.mode = mode;
+        App.Viewport.setMode(mode);
+        App.state.selection = null;
+        canvas.dispatchEvent(new MouseEvent('click', {
+          clientX: r.left + at.x, clientY: r.top + at.y + (below || 0),
+          bubbles: true, detail: 1 }));
+        return App.state.selection;
+      }
+      ['soil', 'structures', 'flow'].forEach(function (mode) {
+        T.eq(clicked(mode), id, 'a click on the line picks it in ' + mode);
+        T.ok(clicked(mode, 20) !== id, 'a click beside it does not, in ' + mode);
+      });
+      ['mesh', 'staged'].forEach(function (mode) {
+        T.ok(clicked(mode) !== id, 'the soil behind the line is picked in ' + mode);
+      });
+
+      // Selected, the line is tinted; let go, it has its own colour back.
+      App.state.mode = 'soil';
+      App.Viewport.setMode('soil');
+      var line = null;
+      sceneGroups()[id].traverse(function (o) { if (!line && o.isLine && o.userData.key) line = o; });
+      var own = line.material.color.getHex();
+      App.Viewport.select(id);
+      T.ok(line.material.color.getHex() !== own, 'the selected line is highlighted');
+      App.Viewport.select(null);
+      T.eq(line.material.color.getHex(), own, 'and has its own colour back after');
+    }).then(restore, function (error) {
+      return restore().then(function () { throw error; });
+    });
+  });
+
   /* A support or a water pressure a stage has switched off stays on screen as a ghost
      in Staged construction, so it can be right-clicked and activated again; the stage
      check box stands in for its eye there, so a closed eye does not hide it. */

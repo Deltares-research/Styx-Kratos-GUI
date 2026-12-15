@@ -277,8 +277,11 @@ soil surface cannot be deleted alone; delete the whole layer or surface. A delet
 comes back when you delete the line that cut it off, or with undo. To take soil away in one
 stage only, switch the part off in that stage instead.
 
-Lines have their own group in the Model explorer. Delete a line there, and the parts join
-again, unless a stage still uses one of them. Then the deletion is refused.
+To delete a line, click it in the viewport and press <kbd>Delete</kbd>, or use **Delete** on
+its row under Lines in the Model explorer. The parts join again. If a stage uses one of them,
+a window names the stages first. You can click a line in Soil, Structures and Flow conditions
+mode; in Mesh and Staged construction the click selects the soil behind it. If a load lies on
+the line, the click selects the load: use the line's row.
 
 A part of a line that ends inside the soil splits nothing. The Session log says so when no
 part of a line splits anything.

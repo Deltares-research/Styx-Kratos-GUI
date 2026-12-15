@@ -701,9 +701,9 @@ def test_a_saved_line_and_a_renamed_part_are_undone_and_redone(app_page, live_se
     assert app_page.errors == []
 
 
-def test_a_line_a_stage_needs_is_not_deleted_and_the_log_says_why(app_page, live_server,
-                                                                   tmp_path, capsys):
-    """The Session log gives the reason `kratos-cli line remove` gives for the same edit."""
+def test_the_delete_of_a_line_a_stage_needs_asks_first(app_page, live_server, tmp_path):
+    """The window names the stage. Cancel keeps everything, and OK makes the project that
+    `kratos-cli line remove --from-stages` makes; without the flag that command refuses."""
     from cli.terminal.main import main
     from core import session
     from core.model.schemas import Stage
@@ -713,24 +713,31 @@ def test_a_line_a_stage_needs_is_not_deleted_and_the_log_says_why(app_page, live
         Stage(id="dig", name="Dig", deactivate=["soil_top__part1"])])
     open_project(app_page, url, project)
     before = app_page.request.get(url + "/api/project").json()
+    window = app_page.locator("#modal-layer .dialog")
 
     tree_row(app_page, "Pit side").click()
     panel_button(app_page, "Delete line").click()
-
-    app_page.wait_for_function("document.querySelector('#cmd-log').innerText"
-                               ".includes('Could not save the line')", timeout=LONG)
+    window.wait_for(state="visible")
+    assert "Dig: " in window.inner_text(), "the stage that loses a part is named"
+    window.get_by_role("button", name="Cancel").click()
+    window.wait_for(state="detached")
     assert app_page.request.get(url + "/api/project").json() == before
-    tree_row(app_page, "Pit side").wait_for(state="visible")
-    assert app_page.evaluate("App.PROJECT.lines.length") == 1
 
-    capsys.readouterr()
-    assert main(["line", str(session.save(project, tmp_path / "pit.json")), "remove",
-                 "pit_side"]) == 1
-    reason = capsys.readouterr().err.split("the project: ", 1)[1].strip()
-    assert reason == "Value error, stage 'dig' names no such part: soil_top__part1"
-    assert f"Could not save the line: {reason}" in log_text(app_page)
-    # The browser itself notes the refused request; the page adds nothing to it. What
-    # follows the 422 is the server's wording, which differs per Python version.
-    assert len(app_page.errors) == 1
-    assert app_page.errors[0].startswith(
-        "Failed to load resource: the server responded with a status of 422")
+    # The same from the keyboard, and then OK.
+    tree_row(app_page, "Pit side").click()
+    app_page.keyboard.press("Delete")
+    window.wait_for(state="visible")
+    window.get_by_role("button", name="OK").click()
+    after = stored(app_page, url + "/api/project", lambda p: not p.get("lines"))
+
+    path = session.save(project, tmp_path / "pit.json")
+    assert main(["line", str(path), "remove", "pit_side"]) == 1
+    assert main(["line", str(path), "remove", "pit_side", "--from-stages"]) == 0
+    by_cli = session.load(path)
+    assert not after.get("lines") and not by_cli.lines
+    assert [stage["deactivate"] for stage in after["stages"]] == [[]]
+    assert [stage.deactivate for stage in by_cli.stages] == [[]]
+    assert after["soil_body_keys"] == list(by_cli.soil_body_keys)
+    app_page.wait_for_function("document.querySelector('#cmd-log').innerText"
+                               ".includes('Deleted line Pit side.')", timeout=LONG)
+    assert app_page.errors == []
