@@ -743,6 +743,66 @@
     });
   });
 
+  test('the anchor window makes an interface material for a grout\'s contact', function () {
+    var real = App.Model;
+    var initial = anchoredProject(2);
+    initial.interface_sections = [Object.assign({ id: 'interfacesection_1' },
+                                                App.Interfaces.defaultSection(),
+                                                { name: 'Wall contact' })];
+    return withEnvironment(initial, function (ctx) {
+      App.Model.materialRows = real.materialRows;
+      App.Anchors.start();
+      var dialog = latest(ctx);
+      change(field(dialog, 'Tail end'), 'grouted');
+      var contact = field(dialog, 'Grout contact');
+      var holder = field(dialog, 'Interface material');
+      T.ok(holder.hidden, 'no numbers of its own for a contact derived from the soil');
+      T.eq(Array.prototype.map.call(contact.options, function (o) { return o.text; }),
+           ['Elastic, from the soil', 'Coulomb, from the soil', 'Wall contact',
+            'New interface material…']);
+      change(contact, contact.lastChild.value);
+      T.eq(contact.value, 'interfacesection_2');
+      T.eq(contact.selectedOptions[0].text, 'Grout body contact');
+      T.ok(!holder.hidden, 'its numbers are shown');
+      change(holder.querySelector('select'), App.Interfaces.COULOMB_LAW);
+      T.ok(/Strength/.test(holder.textContent), 'the rows follow the law');
+      var name = holder.querySelector('input');
+      name.value = 'Bulb skin';
+      name.dispatchEvent(new Event('change', { bubbles: true }));
+      T.eq(contact.selectedOptions[0].text, 'Bulb skin');
+      button(dialog, 'Save');
+      return drain().then(function () {
+        T.ok(dialog.closed, dialog.form.textContent);
+        var body = ctx.requests[0].body;
+        T.eq(body.grout_sections[0].interface, 'interfacesection_2');
+        T.eq(body.interface_sections.map(function (s) { return [s.id, s.name]; }),
+             [['interfacesection_1', 'Wall contact'], ['interfacesection_2', 'Bulb skin']]);
+        T.eq(body.interface_sections[1].constitutive_law, App.Interfaces.COULOMB_LAW);
+      });
+    });
+  });
+
+  test('an interface material made in the anchor window and not kept is not saved',
+       function () {
+    var real = App.Model;
+    return withEnvironment(anchoredProject(2), function (ctx) {
+      App.Model.materialRows = real.materialRows;
+      App.Anchors.start();
+      var dialog = latest(ctx);
+      change(field(dialog, 'Tail end'), 'grouted');
+      var contact = field(dialog, 'Grout contact');
+      change(contact, contact.lastChild.value);
+      change(contact, '');
+      T.ok(field(dialog, 'Interface material').hidden);
+      button(dialog, 'Save');
+      return drain().then(function () {
+        var body = ctx.requests[0].body;
+        T.eq(body.grout_sections[0].interface, null);
+        T.ok(!('interface_sections' in body), 'the interface library is left as it was');
+      });
+    });
+  });
+
   test('the 3D anchor window has a z for each end and no spacing', function () {
     return withEnvironment(anchoredProject(3), function (ctx) {
       App.Anchors.start();

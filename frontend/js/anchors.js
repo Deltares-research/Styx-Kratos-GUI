@@ -16,7 +16,10 @@
    Structural materials window's Grout tab), tied to the soil along its length
    by a line interface; the rest, from the head, is the free length. The
    prestress is the free length's. In the viewport the grout body is drawn as a
-   thick stretch of the tie (App.StructureGlyphs).
+   thick stretch of the tie (App.StructureGlyphs). The grout's contact with the soil
+   is derived from the soil or is an interface material, which the anchor window
+   shows the numbers of and can make one of (New interface material…), saved with the
+   anchor.
 
    The Create anchor tool and the Edit anchor… button open one window (`open`),
    as the sheet pile's do.
@@ -97,11 +100,32 @@ App.Anchors = (function () {
   /* The Grout choice of the anchor window that makes a new grout material. */
   var NEW_GROUT = '\u0000new grout';
 
-  /* The first grout_N not in `list`, as the Structural materials window names one. */
-  function freeGroutId(list) {
+  /* The first `stem`N not in `list`, as the Structural materials window names one. */
+  function freeId(list, stem) {
     var n = 1;
-    while (list.some(function (each) { return each.id === 'grout_' + n; })) n += 1;
-    return 'grout_' + n;
+    while (list.some(function (each) { return each.id === stem + n; })) n += 1;
+    return stem + n;
+  }
+
+  function freeGroutId(list) { return freeId(list, 'grout_'); }
+
+  /* The Grout contact choice of the anchor window that makes a new interface material,
+     for a contact with numbers of its own. */
+  var NEW_INTERFACE = '\u0000new interface';
+
+  /* The project's interface materials, which a grout's contact may be one of. */
+  function interfaceSections() {
+    return (App.PROJECT && App.PROJECT.interface_sections) || [];
+  }
+
+  /* A new interface material, not in `list`, for the contact of the grout material
+     `grout`: the default contact, which derives what it leaves out from the soil the
+     body runs through. */
+  function newGroutInterface(list, grout) {
+    var made = Object.assign({ id: freeId(list, 'interfacesection_') },
+                             App.Interfaces.defaultSection());
+    made.name = (grout && grout.name ? grout.name : 'Grout') + ' contact';
+    return made;
   }
 
   /* Metres: the shortest free length a grouted anchor keeps (core/model/schemas.py
@@ -589,7 +613,9 @@ App.Anchors = (function () {
 
   /* The piles are deliberately not resent: an omitted collection means "unchanged"
      to the structures endpoint, so an anchor edit cannot disturb the wall. */
-  function save(anchor, tendons, grouts) {
+  /* `contacts`, when given, is the interface library to save with it: the anchor
+     window's, with an interface material made there for the grout's contact. */
+  function save(anchor, tendons, grouts, contacts) {
     var problem = validate(anchor, App.PROJECT);
     if (problem) return Promise.reject(new Error(problem));
     var library = tendons || sectionsFor(App.PROJECT, anchor);
@@ -602,13 +628,18 @@ App.Anchors = (function () {
       var wrong = validateGroutSection(groutLibrary[g]);
       if (wrong) return Promise.reject(new Error(wrong));
     }
+    for (var c = 0; contacts && c < contacts.length; c += 1) {
+      var off = App.Interfaces ? App.Interfaces.validateSection(contacts[c]) : null;
+      if (off) return Promise.reject(new Error(off));
+    }
     var anchors = copy(storedAnchors());
     var at = anchors.findIndex(function (item) { return item.id === anchor.id; });
     if (at < 0) anchors.push(copy(anchor)); else anchors[at] = copy(anchor);
 
-    return patch({ loads: copy(storedLoads()), anchors: anchors,
-                   anchor_sections: library, grout_sections: groutLibrary },
-                 'Saved anchor ' + anchor.name + '.')
+    var body = { loads: copy(storedLoads()), anchors: anchors,
+                 anchor_sections: library, grout_sections: groutLibrary };
+    if (contacts) body.interface_sections = copy(contacts);
+    return patch(body, 'Saved anchor ' + anchor.name + '.')
       .then(function () {
         if (App.selectObject) App.selectObject(anchor.id, 'tree');
         return anchor;
@@ -710,9 +741,78 @@ App.Anchors = (function () {
     // The grout library as this window edits it, the grout whose numbers are shown,
     // their controls, and the grouts New grout material… made here.
     var grout = { library: [], shown: null, controls: {}, variables: {}, made: [] };
+    // The interface library as this window edits it, for a grout's contact, the
+    // interface materials New interface material… made here, and where the numbers of
+    // the one chosen are shown.
+    var contact = { library: copy(interfaceSections()), made: [], label: null, grid: null };
 
     function groutNamed(id) {
       return grout.library.filter(function (each) { return each.id === id; })[0];
+    }
+
+    function contactNamed(id) {
+      return contact.library.filter(function (each) { return each.id === id; })[0];
+    }
+
+    /* Whether this window can make and show an interface material: it borrows the
+       Structural materials window's rows. */
+    function contactsEditable() {
+      return !!(App.Interfaces && App.Model && App.Model.materialRows
+                && App.StructureMaterials && App.StructureMaterials.gridRow);
+    }
+
+    /* The Grout contact choices, the one chosen kept: derived from the soil, an
+       interface material, or a new one. */
+    function contactOptions() {
+      var select = grout.controls.interface, was = select.value;
+      select.textContent = '';
+      var choices = groutContacts(contact.library);
+      if (contactsEditable()) {
+        choices.push({ value: NEW_INTERFACE, text: 'New interface material…' });
+      }
+      choices.forEach(function (each) {
+        select.appendChild(el('option', { value: each.value, text: each.text }));
+      });
+      select.value = was;
+    }
+
+    /* The numbers of the interface material the grout's contact is, edited here as in
+       the Structural materials window; nothing when the contact is derived from the
+       soil. A choice that changes which rows there are shows them again. */
+    function showContact() {
+      if (!contact.grid) return;
+      var section = contactNamed(grout.controls.interface.value);
+      contact.label.hidden = contact.grid.hidden = !section;
+      App.UI.clear(contact.grid);
+      if (!section) return;
+      var name = el('input.cell-input', { value: section.name || '' });
+      name.addEventListener('change', function () {
+        var text = name.value.trim();
+        if (!text) { sayContact('An interface material needs a name.', true); }
+        else { section.name = text; contactOptions(); }
+        showContact();
+      });
+      contact.grid.appendChild(el('div.pgrid-row', null, [
+        el('div.pgrid-key', { text: 'Name' }),
+        el('div.pgrid-val.editable.field', null, [name])]));
+      App.Model.materialRows('interface', section).forEach(function (row) {
+        contact.grid.appendChild(App.StructureMaterials.gridRow(row, showContact, sayContact));
+      });
+    }
+
+    function sayContact(problem) {
+      if (message) message.textContent = problem || '';
+    }
+
+    /* The interface library to save with `grouts`, or undefined when this window left
+       it as it was: as edited here, less the interface materials made here that no
+       grout kept. */
+    function contactsToSave(grouts) {
+      var kept = contact.library.filter(function (each) {
+        return contact.made.indexOf(each.id) < 0
+          || grouts.some(function (g) { return g.interface === each.id; });
+      });
+      return JSON.stringify(kept) === JSON.stringify(interfaceSections()) ? undefined : kept;
     }
 
     function showGrout(section) {
@@ -723,6 +823,7 @@ App.Anchors = (function () {
         grout.variables[key].value = App.PropertySets.format((section.variables || {})[key]);
       });
       grout.controls.interface.value = groutContact(section);
+      showContact();
       showGroutFigures();
     }
 
@@ -789,11 +890,14 @@ App.Anchors = (function () {
         else section.variables[key] = value;
       });
       var grouts = anchor.tail_end === 'grouted' ? groutsToSave() : undefined;
+      var contacts = grouts ? contactsToSave(grouts) : undefined;
+      var chosen = grouts ? contactNamed((groutNamed(anchor.grout) || {}).interface) : null;
       var problem = validate(anchor, App.PROJECT) || validateSection(section)
-        || (grouts ? validateGroutSection(groutNamed(anchor.grout)) : null);
+        || (grouts ? validateGroutSection(groutNamed(anchor.grout)) : null)
+        || (chosen && App.Interfaces ? App.Interfaces.validateSection(chosen) : null);
       if (problem) { message.textContent = problem; return; }
       var tendons = library.map(function (s) { return s.id === section.id ? section : s; });
-      return save(anchor, tendons, grouts).then(function () {
+      return save(anchor, tendons, grouts, contacts).then(function () {
         shell.close();
       }, function (error) {
         message.textContent = error.message;
@@ -880,6 +984,11 @@ App.Anchors = (function () {
             row(label, control, help);
             rows.push.apply(rows, Array.prototype.slice.call(form.children, at));
           }
+          // A block across the whole form, shown and hidden with the rows.
+          function groutBlock(node) {
+            form.appendChild(node);
+            rows.push(node);
+          }
           controls.grout_length = input(shown.grout_length);
           groutRow('Grout length', controls.grout_length,
                    '[m] Along the anchor from the tail: the grout body, tied to the soil. '
@@ -907,7 +1016,7 @@ App.Anchors = (function () {
               + 'one for this anchor alone.');
           // In a stage the material's numbers are the Structural materials window's,
           // as the tendon's are.
-          if (!staged) groutMaterialRows(groutRow, options);
+          if (!staged) groutMaterialRows(groutRow, options, groutBlock);
           function sync() {
             rows.forEach(function (node) {
               node.style.display = controls.tail_end.value === 'grouted' ? '' : 'none';
@@ -919,8 +1028,10 @@ App.Anchors = (function () {
 
         /* The numbers of the grout chosen: its name, diameter, Kratos variables and
            its contact with the soil, filled in here as the tendon's are. Choosing
-           another grout keeps what was typed for this one and shows that one's. */
-        function groutMaterialRows(groutRow, options) {
+           another grout keeps what was typed for this one and shows that one's. A
+           contact that is an interface material shows that material's numbers under
+           it; New interface material… makes one. */
+        function groutMaterialRows(groutRow, options, groutBlock) {
           grout.controls.name = el('input.mesh-setting-control', { type: 'text' });
           groutRow('Grout name', grout.controls.name, 'The grout material\'s name.');
           grout.controls.diameter = input(0);
@@ -947,11 +1058,32 @@ App.Anchors = (function () {
               groutRow('Grout ' + key, control, unit ? '[' + unit + ']' : '');
             });
           grout.controls.interface = el('select.mesh-setting-control');
-          groutContacts(App.PROJECT && App.PROJECT.interface_sections).forEach(function (each) {
-            grout.controls.interface.appendChild(el('option', { value: each.value,
-                                                                text: each.text }));
+          contactOptions();
+          groutRow('Grout contact', grout.controls.interface, GROUT_CONTACT_HELP
+            + (contactsEditable()
+              ? ' New interface material… makes one with numbers of its own, set below; '
+                + 'those of an interface material are shared by everything made of it.'
+              : ''));
+          if (contactsEditable()) {
+            // A label, and the material's rows in the control and help columns.
+            contact.label = el('label.mesh-setting-label',
+                               { text: 'Interface material', style: 'align-self: start' });
+            contact.grid = el('div.pgrid.grout-contact', { style: 'grid-column: 2 / -1' });
+            groutBlock(contact.label);
+            groutBlock(contact.grid);
+          }
+          grout.controls.interface.addEventListener('change', function () {
+            if (grout.controls.interface.value === NEW_INTERFACE) {
+              var made = newGroutInterface(contact.library,
+                                           { name: grout.controls.name.value.trim() });
+              contact.library.push(made);
+              contact.made.push(made.id);
+              contactOptions();
+              grout.controls.interface.value = made.id;
+            }
+            sayContact(null);
+            showContact();
           });
-          groutRow('Grout contact', grout.controls.interface, GROUT_CONTACT_HELP);
           grout.shown = groutNamed(controls.grout.value);
           showGrout(grout.shown);
           controls.grout.addEventListener('change', function () {

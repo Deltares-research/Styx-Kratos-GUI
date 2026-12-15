@@ -118,7 +118,8 @@ App.StructureMaterials = (function () {
   }
 
   /* One row of the property grid -- [label, shown, unit, read-only, editor] -- as the
-     window shows it: its editor's control, which runs `changed` after an edit. */
+     window shows it: its editor's control, which runs `changed` after an edit. The
+     anchor window shows a grout's interface material with it too (App.Anchors.open). */
   function gridRow(row, changed, say) {
     var label = row[0], editor = row[4];
     var key = el('div.pgrid-key', { text: label + (row[2] ? ' [' + row[2] + ']' : '') });
@@ -312,5 +313,5 @@ App.StructureMaterials = (function () {
     return shell;
   }
 
-  return { open: open, KINDS: KINDS, usersOf: usersOf };
+  return { open: open, KINDS: KINDS, usersOf: usersOf, gridRow: gridRow, freeId: freeId };
 })();
