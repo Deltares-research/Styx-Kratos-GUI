@@ -20,7 +20,10 @@
    phreatic line first, head lines after it), a flow boundary condition along the soil's
    boundary (`drawFlowBoundary`), and a uniform pressure on a soil (`pickSoilPressure`).
    In Staged construction a stage gives its own phreatic line, soil water and values
-   (`setStagePhreatic`, `setStageSoilWater`, `openRecord` with a stage).
+   (`setStagePhreatic`, `setStageSoilWater`, `openRecord` with a stage). A support or a
+   water pressure drawn along a line or at a point (`draw`, and a window's Pick on
+   model…) is on a line of the model, as a flow boundary condition is: each click is
+   moved onto it (js/model-lines.js), and a line that cuts across the soil is refused.
 
    The target is two fields, the dialog's two questions: `on` (Whole soil / Face /
    Part / Line / Point), then the field it names (`face`, `part`, `points`).
@@ -1936,13 +1939,27 @@ App.BoundaryConditions = (function () {
       // points; a phreatic line that followed the old points follows the new ones.
       var type = c.type.value;
       var follows = phreaticFollows();
+      // A line or a point is drawn on a line of the model, each click moved onto it.
+      var onLines = on === 'line' || on === 'point';
+      var edges = onLines ? conditionEdges(project, kind) : [];
+      if (onLines && !edges.length) {
+        message.textContent = NO_LINES;
+        return;
+      }
       shell.close();
       App.DrawInput.start(on === 'point' ? 'load' : 'line', {
         count: 1, atPointer: true,
+        snapPoint: onLines ? App.ModelLines.snapper(edges) : undefined,
         onComplete: function (points) {
           var next = record && record.kind === kind ? copy(record) : { kind: kind };
           next.on = on;
-          next.points = points.map(function (p) { return [p[0], p[1]]; });
+          try {
+            next.points = onLines ? drawnOn(on, points, edges, kind)
+              : points.map(function (p) { return [p[0], p[1]]; });
+          } catch (error) {
+            if (App.Command) App.Command.err(error.message);
+            return;
+          }
           if (kind === 'water_pressure') {
             next.fluid_pressure_type = type;
             if (follows) {
@@ -1991,7 +2008,9 @@ App.BoundaryConditions = (function () {
           } },
          { label: 'Save', primary: true, keepOpen: true, onClick: submit },
          { label: 'Cancel' }]
-      : [{ label: 'Pick on model…', onClick: pick },
+      // `pick` closes the window once the drawing starts; with no line to draw on, it
+      // stays open and says so.
+      : [{ label: 'Pick on model…', keepOpen: true, onClick: pick },
          { label: 'Save', primary: true, keepOpen: true, onClick: submit },
          { label: 'Cancel' }];
     if (soil && !staged) buttons = buttons.slice(1);
@@ -2436,8 +2455,41 @@ App.BoundaryConditions = (function () {
       title: 'Uniform pressure on ' + soilName(project, key) });
   }
 
+  /* The lines a support or a water pressure is drawn on (App.ModelLines.edges): the
+     soil's -- its outer boundary, a layer boundary -- and the drawn lines, and for a
+     support the sheet piles as well. Empty before a build with no line drawn. */
+  function conditionEdges(project, kind) {
+    if (!App.ModelLines) return [];
+    return App.ModelLines.edges(project, { piles: kind === 'displacement' });
+  }
+
+  var NO_LINES = 'There is no line to draw a boundary condition on: the model has no soil '
+    + 'built and no line. Type its points instead.';
+
+  /* The drawn `points` ([x, y, z], each already on a line of `edges`) as the
+     condition's points: to the micrometre, a repeated click dropped. A line must run
+     along `edges` all the way. Throws with what to do when it does not. */
+  function drawnOn(on, points, edges, kind) {
+    var drawn = App.ModelLines.drawn(points);
+    if (on !== 'line') return drawn.slice(0, 1);
+    if (drawn.length < 2) {
+      throw new Error('A condition along a line needs two points or more; the clicks were '
+                      + 'on one point.');
+    }
+    if (!App.ModelLines.follows(edges, drawn)) {
+      throw new Error('A boundary condition runs along lines of the model -- the soil\'s '
+                      + 'boundary, a layer boundary, a line'
+                      + (kind === 'displacement' ? ', a sheet pile' : '') + ' -- and part of '
+                      + 'this one cuts across the soil. Click each bend of the line it '
+                      + 'follows.');
+    }
+    return drawn;
+  }
+
   /* A support or a water pressure along a line drawn in the section, or at a point:
-     the rail's tools. The drawn points open the condition's window. */
+     the rail's tools. Each click is moved onto a line of the model (`conditionEdges`),
+     and with snapping on along it to a corner or a round coordinate, as a flow
+     boundary condition's is. The drawn points open the condition's window. */
   function draw(kind, on) {
     var project = App.PROJECT;
     if (!project) return;
@@ -2447,13 +2499,22 @@ App.BoundaryConditions = (function () {
       return;
     }
     if (!App.DrawInput || !App.DrawInput.start) return;
+    var edges = conditionEdges(project, kind);
+    if (!edges.length) {
+      if (App.Command) App.Command.err(NO_LINES);
+      return;
+    }
     App.DrawInput.start(on === 'point' ? 'load' : 'line', {
       // A point is where it was clicked, not on the ground surface as a load is.
       count: 1, atPointer: true,
+      snapPoint: App.ModelLines.snapper(edges),
+      noun: ({ displacement: 'support', seepage: 'seepage face' }[kind] || 'water pressure')
+        + (on === 'point' ? ' on a line of the model' : ' along a line of the model'),
       onComplete: function (points) {
-        var drawn = points.map(function (p) { return [p[0], p[1]]; });
+        var drawn;
         var record;
         try {
+          drawn = drawnOn(on, points, edges, kind);
           record = kind === 'displacement'
             ? draftDisplacement(App.PROJECT, on, { points: drawn })
             : kind === 'seepage' ? draftSeepage(App.PROJECT, on, { points: drawn })
@@ -2500,6 +2561,7 @@ App.BoundaryConditions = (function () {
     drawWaterLine: drawWaterLine, drawFlowBoundary: drawFlowBoundary,
     openFlowBoundary: openFlowBoundary, pickSoilPressure: pickSoilPressure,
     openSoilPressure: openSoilPressure, boundarySnapper: boundarySnapper,
+    conditionEdges: conditionEdges, drawnOn: drawnOn,
     PHREATIC_COLOR: PHREATIC_COLOR, INTERPOLATE_COLOR: INTERPOLATE_COLOR,
     NO_WATER_COLOR: NO_WATER_COLOR, HEAD_COLORS: HEAD_COLORS, tint: tint,
     waterLineColor: waterLineColor, soilWaterOf: soilWaterOf,

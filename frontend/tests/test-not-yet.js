@@ -482,11 +482,11 @@
     }
     try {
       App.LivePatches.syncDimensionAvailability(true);
-      T.eq(off(/^Sheet pile/), false);
+      T.eq(off(/^Draw sheet pile/), false);
       T.eq(off(/^Wall panel/), true);
       T.eq(off(/^Member/), true);
       App.LivePatches.syncDimensionAvailability(false);
-      T.eq(off(/^Sheet pile/), true);
+      T.eq(off(/^Draw sheet pile/), true);
       T.eq(off(/^Wall panel/), false);
       T.eq(off(/^Member/), false);
     } finally { App.LivePatches.syncDimensionAvailability(true); }

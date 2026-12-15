@@ -557,7 +557,8 @@ def test_a_stopped_run_ends_at_once_and_keeps_what_it_wrote(runs, monkeypatch):
 
     described = catalog.describe(directory)
     assert described["stopped"] is True
-    assert described["failed_at"] == {"index": 2, "of": 2, "name": "2_Dig"}
+    assert described["failed_at"] == {"index": 2, "of": 2, "name": "2_Dig",
+                                     "reason": "stopped"}
 
     assert calculation.running() is False and calculation.current_run() is None
     stand_in(monkeypatch, "pass")

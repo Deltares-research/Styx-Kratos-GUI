@@ -75,11 +75,18 @@
     T.eq(paths[0].face, G.FACE.below);
   });
 
-  T.test('an interface on a line of its own is drawn on the line', function () {
+  T.test('an interface on a line of its own is drawn just off it, on its face', function () {
     var paths = G.interfacePaths(PROJECT.interfaces[1], [[20, 0], [24, -8]], null, 0.5);
     T.eq(paths.length, 1);
-    T.ok(!paths[0].offset, 'no pile to clear');
+    // No pile to clear, but the face it detaches shows: the positive interface of a
+    // drawing and the negative one sit on opposite sides of the line.
+    T.eq(paths[0].face, G.FACE.left);
+    T.eq(paths[0].offset, G.BESIDE_LINE);
+    T.ok(G.BESIDE_LINE < G.BESIDE_PILE, 'closer than beside a pile');
     T.eq(paths[0].points, [[20, 0, 0.5], [24, -8, 0.5]]);
+    var flat = G.interfacePaths({ structure: null, side: 'above' }, [[0, -2], [10, -2]],
+                                null, 0);
+    T.eq(flat[0].face, G.FACE.above);
   });
 
   T.test('an interface with nothing to run along draws nothing', function () {

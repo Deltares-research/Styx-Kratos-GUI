@@ -2831,6 +2831,7 @@ window.DRAFTS_FIXTURE =
           "x0": 1.0,
           "x1": 10.0,
           "y": 0.0,
+          "y1": null,
           "thickness": 0.25,
           "components": [
             0.0,
@@ -3141,6 +3142,7 @@ window.DRAFTS_FIXTURE =
           "x0": 1.0,
           "x1": 10.0,
           "y": 0.0,
+          "y1": null,
           "thickness": 0.25,
           "components": [
             0.0,
@@ -3451,6 +3453,7 @@ window.DRAFTS_FIXTURE =
           "x0": 1.0,
           "x1": 10.0,
           "y": 0.0,
+          "y1": null,
           "thickness": 0.25,
           "components": [
             0.0,
@@ -3663,6 +3666,7 @@ window.DRAFTS_FIXTURE =
           "x0": 1.0,
           "x1": 10.0,
           "y": 0.0,
+          "y1": null,
           "thickness": 0.25,
           "components": [
             0.0,
@@ -3900,6 +3904,7 @@ window.DRAFTS_FIXTURE =
           "x0": 1.0,
           "x1": 10.0,
           "y": 0.0,
+          "y1": null,
           "thickness": 0.25,
           "components": [
             0.0,
@@ -4244,6 +4249,7 @@ window.DRAFTS_FIXTURE =
           "x0": 1.0,
           "x1": 10.0,
           "y": 0.0,
+          "y1": null,
           "thickness": 0.25,
           "components": [
             0.0,
@@ -4497,6 +4503,7 @@ window.DRAFTS_FIXTURE =
           "x0": 6.0,
           "x1": 60.0,
           "y": 0.0,
+          "y1": null,
           "thickness": 0.15,
           "components": [
             0.0,
@@ -7734,7 +7741,7 @@ window.DRAFTS_FIXTURE =
         "thickness": 0.25,
         "components": [
           0.0,
-          -20000.0
+          0.0
         ],
         "distribution": "Uniform",
         "active": true
@@ -7759,7 +7766,7 @@ window.DRAFTS_FIXTURE =
         "thickness": 0.25,
         "components": [
           0.0,
-          -20.0
+          0.0
         ],
         "distribution": "Uniform",
         "active": true
@@ -7784,7 +7791,7 @@ window.DRAFTS_FIXTURE =
         "thickness": 0.25,
         "components": [
           0.0,
-          -20000.0
+          0.0
         ],
         "distribution": "Uniform",
         "active": true
@@ -7809,7 +7816,7 @@ window.DRAFTS_FIXTURE =
         "thickness": 0.25,
         "components": [
           0.0,
-          -20000.0
+          0.0
         ],
         "distribution": "Uniform",
         "active": true
@@ -7865,7 +7872,7 @@ window.DRAFTS_FIXTURE =
         "thickness": 0.15,
         "components": [
           0.0,
-          -20000.0
+          0.0
         ],
         "distribution": "Uniform",
         "active": true

@@ -1275,6 +1275,8 @@ def test_the_live_shell_replaces_only_the_viewport_and_the_orbit_controller(clie
                              "structure-glyphs.js",
                              # The water on the ground Staged construction draws.
                              "surface-water.js",
+                             # The lines a load or a boundary condition is drawn on.
+                             "model-lines.js",
                              # The Modify soil layers window, in place of the frozen one in
                              # js/dialogs.js, which drew the stack once per borehole.
                              "soil-layers-dialog.js",
@@ -1305,7 +1307,7 @@ def test_the_live_shell_replaces_only_the_viewport_and_the_orbit_controller(clie
                              "documentation.js",
                              # The convergence figure, and the window that shows it live
                              # during Calculate.
-                             "convergence-plot.js", "convergence-window.js",
+                             "convergence-plot.js", "convergence-window.js", "calculation-log.js",
                              "picture-draw.js", "picture-writers.js", "picture.js",
                              "picture-dialog.js",
                              # The Send feedback window and the offer after an error.

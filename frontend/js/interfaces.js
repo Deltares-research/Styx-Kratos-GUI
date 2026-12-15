@@ -25,6 +25,12 @@
    face toward +x; on a flatter line the faces are "below" and "above"
    (core/model/polylines.py, which this mirrors).
 
+   The Create interface tool draws one (`draw`), and only along a line the model
+   already has: a sheet pile, a line, or a boundary between soil bodies. The way it
+   is drawn picks the face: the face on the left of the drawing direction is the
+   positive interface, and drawing the same stretch the other way gives the negative
+   one (`fromDrawing`). `start` opens the window with nothing drawn.
+
    Plane strain only. Every reference deck is a section, and a 3D
    interface is a different element with a different node layout and no fixture
    to pin it -- see the INTERFACES table in core/kratos/writer.py.
@@ -692,17 +698,236 @@ App.Interfaces = (function () {
     });
   }
 
-  function pick(record) {
+  /* ── Drawn on the model ──────────────────────────────────────────────
+
+     An interface is drawn along a line the model already has: a live sheet pile, a
+     line, or a boundary between two soil bodies. Each click is moved onto the nearest
+     of them (`drawEdges`), so there is nowhere else to put it.
+
+     Which way it is drawn says which face it holds. The positive interface is the
+     face on the left of the drawing direction -- the +90 degree turn from the first
+     point to the last, which is the turn core/kratos/interfaces.py orders an element's
+     nodes by -- and drawing the same stretch the other way gives the negative one.
+     Drawn down a vertical pile, the positive interface is its right face (+x); drawn
+     up it, its left face. Both faces of a pile are two interfaces, drawn both ways. */
+
+  var ON_LINE = 1e-3;       // metres a drawn point may be off the line it follows
+
+  function segmentsOf(points) {
+    var out = [];
+    for (var i = 1; i < (points || []).length; i += 1) {
+      out.push({ a: points[i - 1], b: points[i] });
+    }
+    return out;
+  }
+
+  /* The lines between soil bodies as built (`App.SurfaceWater.geometryLines`, not the
+     outer boundary: a contact there has soil on one side only), or none before a
+     build. */
+  function soilEdges(project, sections) {
+    var built = sections || (App.Viewport && App.Viewport.builtSections
+      ? App.Viewport.builtSections() : null);
+    if (!built || !project || !App.SurfaceWater || !App.SurfaceWater.geometryLines) return [];
+    return App.SurfaceWater.geometryLines(built, App.SurfaceWater.soilKeys(project))
+      .filter(function (edge) { return !edge.outer; });
+  }
+
+  /* Every segment an interface can be drawn along, as `{a, b}`: the live sheet
+     piles, the lines, and the lines between soil bodies (`soilEdges`). */
+  function drawEdges(project, sections) {
+    var edges = soilEdges(project, sections);
+    livePiles(project).forEach(function (pile) {
+      edges = edges.concat(segmentsOf(pile.points));
+    });
+    ((project && project.lines) || []).forEach(function (line) {
+      edges = edges.concat(segmentsOf(line.points));
+    });
+    return edges;
+  }
+
+  /* Whether every point of `points` lies on the polyline `line`. */
+  function allOn(line, points) {
+    return points.every(function (point) {
+      var found = nearest(line || [], point);
+      return !!found && found.distance <= ON_LINE;
+    });
+  }
+
+  /* Whether the polyline `points` runs along `edges` all the way: each stretch is
+     probed at sixteen places, so one that cuts across the soil between two lines is
+     caught however short. */
+  function followsEdges(edges, points) {
+    for (var i = 1; i < points.length; i += 1) {
+      var a = points[i - 1], b = points[i];
+      for (var k = 0; k <= 16; k += 1) {
+        var t = k / 16;
+        var q = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+        var found = null;
+        for (var j = 0; j < edges.length && !found; j += 1) {
+          var hit = nearest([edges[j].a, edges[j].b], q);
+          if (hit && hit.distance <= ON_LINE) found = hit;
+        }
+        if (!found) return false;
+      }
+    }
+    return true;
+  }
+
+  /* The part of `line` from `first` to `last` (both on it), in the order they were
+     drawn: a stretch between two clicks follows every bend of the line between them. */
+  function drawnStretch(line, first, last) {
+    var start = nearest(line, first).along, end = nearest(line, last).along;
+    var part = between(line, start, end);
+    return start > end ? part.reverse() : part;
+  }
+
+  /* The face on the left of walking `path` from its first point to its last, in the
+     words `side` uses (`faces`): the positive interface. */
+  function positiveFace(path) {
+    var first = path[0], last = path[path.length - 1];
+    var dx = last[0] - first[0], dy = last[1] - first[1];
+    var words = faces(path);
+    // The left normal of (dx, dy) is (-dy, dx).
+    return words[0] === 'left' ? (-dy < 0 ? 'left' : 'right') : (dx < 0 ? 'below' : 'above');
+  }
+
+  /* The other face of the same line. */
+  function otherFace(side) {
+    return { left: 'right', right: 'left', below: 'above', above: 'below' }[side];
+  }
+
+  function distinct(points) {
+    return points.filter(function (p, i) {
+      return i === 0 || p[0] !== points[i - 1][0] || p[1] !== points[i - 1][1];
+    });
+  }
+
+  /* `{record, path, sign}` for the interface drawn through `drawn` ([[x, y], ...], each
+     already on one of `edges`): on the sheet pile it runs along, from the first click
+     to the last; else along a line or a boundary between soils, as a line of its own.
+     `sign` is "positive" -- the record holds the face left of the drawing direction.
+     `base`, when given, is the record the window was editing: its id, name, contact
+     and switch are kept. Throws with what to do when the drawing follows no line. */
+  function fromDrawing(project, drawn, edges, base) {
+    if (!available(project)) throw new Error(unavailableMessage(project));
+    var points = distinct((drawn || []).map(function (p) { return [p[0], p[1]]; }));
+    if (points.length < 2) {
+      throw new Error('An interface needs two points along a line; the two clicks were '
+                      + 'on the same point.');
+    }
+    var first = points[0], last = points[points.length - 1];
+    var record = base ? copy(base) : null;
+    if (!record) {
+      var id = nextId(project.interfaces || [], 'interface_');
+      var existing = (project.interface_sections || [])[0];
+      record = { id: id, name: 'Interface ' + id.slice('interface_'.length),
+                 kind: 'interface', section: existing ? existing.id : nextSectionId(project),
+                 active: true };
+    }
+    var path;
+    var pile = livePiles(project).filter(function (beam) {
+      return allOn(beam.points, points);
+    })[0];
+    if (pile) {
+      record.structure = pile.id;
+      record.points = null;
+      record.stretch = stretchOn(pile, first, last);
+      path = drawnStretch(pile.points, first, last);
+    } else {
+      var line = ((project && project.lines) || []).filter(function (item) {
+        return allOn(item.points, points);
+      })[0];
+      if (line) {
+        path = drawnStretch(line.points, first, last);
+      } else if (followsEdges(edges || [], points)) {
+        path = points;
+      } else {
+        throw new Error('An interface is drawn along a line the model has: a sheet pile, '
+                        + 'a line, or the boundary between two soils. Click its points on '
+                        + 'one, and click each bend.');
+      }
+      path = path.map(function (p) { return p.map(round); });
+      var crossed = livePiles(project).filter(function (beam) {
+        return runsAlong(path, beam.points || []);
+      })[0];
+      if (crossed) {
+        throw new Error('Part of the interface runs along ' + crossed.name + ' and part '
+                        + 'does not. Draw the part along ' + crossed.name
+                        + ' as an interface of its own.');
+      }
+      record.structure = null;
+      record.points = path;
+      record.stretch = null;
+    }
+    record.side = positiveFace(path);
+    return { record: record, path: path, sign: 'positive' };
+  }
+
+  /* Which way `path` runs, in a word: the way of its larger change. */
+  function heading(path) {
+    var first = path[0], last = path[path.length - 1];
+    var dx = last[0] - first[0], dy = last[1] - first[1];
+    return Math.abs(dy) >= Math.abs(dx) ? (dy < 0 ? 'downward' : 'upward')
+      : (dx < 0 ? 'to the left' : 'to the right');
+  }
+
+  var FACE_WORDS = { left: 'the left face', right: 'the right face',
+                     below: 'the face below', above: 'the face above' };
+
+  /* The window's note on what the drawing made. */
+  function drawnNote(made, project) {
+    var record = made.record;
+    var on = record.structure ? (pileOf(record, project) || {}).name : null;
+    return 'Drawn ' + heading(made.path) + ': the positive interface, on '
+      + FACE_WORDS[record.side] + (on ? ' of ' + on : '') + '. Drawn the other way, it is '
+      + 'the negative one, on ' + FACE_WORDS[otherFace(record.side)] + '.';
+  }
+
+  /* The Create interface tool: click points along a line of the model (each one is
+     moved onto it), then right-click or Enter; "x y" in the command box places one too.
+     The window opens on what was drawn. `base` is the record the window was editing,
+     when its Pick on model… button started the drawing. */
+  function draw(base) {
+    var project = App.PROJECT;
+    if (!project) return;
+    if (!available(project)) {
+      if (App.Command) App.Command.note(unavailableMessage(project));
+      return;
+    }
     if (!App.DrawInput || !App.DrawInput.start) return;
-    App.DrawInput.start('load', {
-      count: 2,
+    var edges = drawEdges(project);
+    if (!edges.length) {
+      if (App.Command) {
+        App.Command.err('There is no line to draw an interface along: draw a sheet pile '
+                        + 'or a line first, or a second soil layer.');
+      }
+      return;
+    }
+    var corners = App.SurfaceWater && App.SurfaceWater.corners
+      ? App.SurfaceWater.corners(edges) : [];
+    App.DrawInput.start('line', {
+      noun: 'interface along a line of the model (the face left of the drawing '
+        + 'direction is the positive interface)',
+      snapPoint: function (point, step) {
+        var near = App.SurfaceWater.snapOnto(edges, corners, point[0], point[1], step);
+        return near ? near.point : null;
+      },
       onComplete: function (points) {
-        var picked = points.map(function (point) { return [point[0], point[1]]; });
-        if (record.structure) record.stretch = picked;
-        else record.points = picked;
-        open(record);
+        var made;
+        try {
+          made = fromDrawing(App.PROJECT, points, edges, base);
+        } catch (error) {
+          if (App.Command) App.Command.err(error.message);
+          return null;
+        }
+        return open(made.record, drawnNote(made, App.PROJECT));
       }
     });
+  }
+
+  /* The window's Pick on model…: draw it again, keeping its name and contact. */
+  function pick(record) {
+    return draw(record);
   }
 
   /* Create and Edit open the same window. Along picks a sheet pile by name, or the
@@ -863,10 +1088,12 @@ App.Interfaces = (function () {
         controls.side.appendChild(el('option', { value: side, text: SIDE_LABELS[side] }));
       });
       controls.side.value = state.side;
-      row('Side', controls.side, words[0] === 'left'
+      row('Side', controls.side, (words[0] === 'left'
         ? 'Which soil slides on it, as on the screen: left is the soil toward -x, '
           + 'whichever way the line was drawn.'
-        : 'Which soil slides on it, as on the screen: below or above the line.');
+        : 'Which soil slides on it, as on the screen: below or above the line.')
+        + ' Drawn on the model, the face left of the drawing direction is the positive '
+        + 'interface, the other the negative one.');
 
       controls.section = el('select.mesh-setting-control');
       sections.forEach(function (s) {
@@ -969,6 +1196,8 @@ App.Interfaces = (function () {
     pathOf: pathOf, length: length,
     validate: validate, validateSection: validateSection, sideOn: sideOn,
     middleLine: middleLine,
+    drawEdges: drawEdges, fromDrawing: fromDrawing, positiveFace: positiveFace,
+    otherFace: otherFace, drawnNote: drawnNote, draw: draw,
     save: save, remove: remove, start: start, edit: edit, open: open,
     isInterfaceKey: isInterfaceKey
   };

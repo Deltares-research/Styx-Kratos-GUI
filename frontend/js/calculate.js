@@ -185,6 +185,12 @@ App.Calculate = (function () {
     }
   }
 
+  /* Whether Kratos' reason is that the solver did not converge: the same words
+     core/results/catalog.py NOT_CONVERGED looks for in the log of a run read back. */
+  function notConverged(error) {
+    return /without convergence|did not converge|not converged/i.test(String(error || ''));
+  }
+
   function report(result, hadMesh) {
     reportMesh(result, hadMesh);
     (result.notes || []).concat(result.warnings || []).forEach(function (line) {
@@ -221,7 +227,10 @@ App.Calculate = (function () {
        before the reason rather than buried in it. */
     if (result.stage) {
       log('err', 'Stage ' + result.stage.index + ' of ' + result.stage.of + ' ("'
-                 + result.stage.name + '") failed. The stages before it ran.');
+                 + result.stage.name + '") '
+                 + (notConverged(result.error) ? 'did not converge' : 'failed')
+                 + '. The stages before it ran'
+                 + (result.stage.index > 1 ? ', and Results shows them' : '') + '.');
     }
     // The server sends the tail of Kratos' output, which is where its reason is. The
     // whole of it is on disk, so the log file is named rather than the tail extended:

@@ -48,8 +48,10 @@
     /* The camera ones a locked section view cannot do, plus the objects a plane has
        no room for. A sheet pile is not among them: that tool makes the wall of
        whichever dimension is open. */
+    /* And a surface load, which the line load's button makes in the solid model: its
+       own row in that button's flyout is the solid model's only. */
     T.eq(App.LivePatches.THREE_D_ONLY.slice().sort(), [
-      'createMember', 'navRotate', 'toggleProjection',
+      'createMember', 'createSurfaceLoad', 'navRotate', 'toggleProjection',
       'viewFront', 'viewIso', 'viewSide', 'viewTop'
     ]);
     T.eq(App.LivePatches.availableIn2D('zoomFit'), true);
@@ -73,8 +75,8 @@
     /* And a soil surface drawn as an outline: a 3D body has no plane to draw it on,
        so its corners are typed. */
     T.eq(App.LivePatches.TWO_D_ONLY,
-         ['interface', 'createNormalLoad', 'drawLine', 'createLineByCoordinates',
-          'drawSoilSurface', 'toggleRuler', 'createSupportLine',
+         ['interface', 'createNormalLoad',
+          'createPointLoad', 'drawLine', 'drawSoilSurface', 'toggleRuler', 'createSupportLine',
           'createSupportPoint', 'createWaterPressureLine', 'createWaterPressurePoint',
           'createSeepageLine', 'drawWaterLine', 'createFlowBoundary',
           'createSoilPressure']);
@@ -133,6 +135,52 @@
         T.eq(notes.filter(function (n) { return n === 'frozen:interface'; }), []);
       });
     } finally { App.Interfaces = saved; App.state.modelMode = wasMode; }
+  });
+
+  /* In the section each structure tool draws; there is no "… by coordinates…" entry:
+     the window opens on what was drawn, where the points can still be typed. */
+  test('the structure tools draw in 2D, with no "by coordinates" entry', function () {
+    var saved = { Beams: App.Beams, Anchors: App.Anchors, Interfaces: App.Interfaces,
+                  PROJECT: App.PROJECT };
+    App.state = App.state || {};
+    var wasMode = App.state.modelMode;
+    var calls = [];
+    function module(name) {
+      return { draw: function () { calls.push(name + '.draw'); },
+               start: function (kind) { calls.push(name + '.start' + (kind ? ':' + kind : '')); } };
+    }
+    App.Beams = module('Beams');
+    App.Anchors = module('Anchors');
+    App.Interfaces = module('Interfaces');
+    App.state.modelMode = '2d';
+    App.PROJECT = { dimension: 2 };
+    try {
+      withInstall(function () {
+        var rail = App.RAILS.structures;
+        function tool(action) {
+          return rail.filter(function (t) { return t && t.action === action; })[0];
+        }
+        T.eq(tool('interface').flyout, undefined);
+        T.eq(tool('createAnchor').flyout, undefined);
+        T.eq(tool('drawLine').flyout, undefined);
+        T.eq(tool('createSheetPile').flyout.map(function (item) { return item.label; }),
+             ['Draw sheet pile (2D section)', 'Wall panel (3D)', 'Member (3D)']);
+        ['createSheetPile', 'createAnchor', 'interface']
+          .forEach(function (action) { App.runAction({ action: action }); });
+        App.runAction({ action: 'createSheetPile', beamKind: 'beam' });
+        T.eq(calls, ['Beams.draw', 'Anchors.draw', 'Interfaces.draw', 'Beams.draw']);
+        // A wall panel has no plane to draw on: its window opens.
+        calls.length = 0;
+        App.state.modelMode = '3d';
+        App.PROJECT = { dimension: 3 };
+        App.runAction({ action: 'createSheetPile' });
+        App.runAction({ action: 'createSheetPile', beamKind: 'panel' });
+        T.eq(calls, ['Beams.start', 'Beams.start:panel']);
+      });
+    } finally {
+      Object.assign(App, saved);
+      App.state.modelMode = wasMode;
+    }
   });
 
   test('switching to 2D disables the 3D-only toolbar buttons and re-enables them in 3D', function () {
@@ -424,13 +472,13 @@
       'select',
       '-', 'drawLine',
       '-', 'createSheetPile', 'createMember', 'createAnchor', 'interface',
-      '-', 'createLoad', 'createBoundaryCondition', 'mechanicalConditions'
+      '-', 'loads', 'createBoundaryCondition', 'mechanicalConditions'
     ]);
   });
 
   /* The mechanical conditions are set in Structures mode, the flow ones in Flow
-     conditions mode: each mode has a button for one new condition of its group and one
-     for the window of the whole group, in its rail and its menu. */
+     conditions mode: each mode has a button for the window of the whole group, in its
+     rail and its menu. */
   test('each mode opens the boundary condition windows of its own group', function () {
     withInstall(function () {
       var flow = (App.RAILS.flow || []).map(function (tool) {
@@ -460,14 +508,15 @@
       T.ok(actions('Flow conditions').indexOf('flowConditions') >= 0);
       T.ok(actions('Flow conditions').indexOf('waterProperties') >= 0);
       T.eq(actions('Flow conditions').indexOf('boundaryConditions'), -1);
-      T.ok(actions('Structures').indexOf('createBoundaryCondition') >= 0);
+      T.eq(actions('Structures').indexOf('createBoundaryCondition'), -1);
       T.ok(actions('Structures').indexOf('mechanicalConditions') >= 0);
       T.eq(actions('Structures').indexOf('boundaryConditions'), -1);
       var tool = App.RAILS.structures.filter(function (t) {
         return t && t.action === 'createBoundaryCondition';
       })[0];
-      T.eq(tool.flyout.map(function (item) { return item.action; }).indexOf('boundaryConditions'),
-           -1, 'the Structures flyout opens the mechanical window, not the window of all');
+      T.eq(tool.flyout.map(function (item) { return item.action; }),
+           ['createSupportLine', 'createSupportPoint'],
+           'the flyout draws; the windows are buttons and menu items of their own');
 
       var saved = App.BoundaryConditions;
       var calls = [];

@@ -430,3 +430,75 @@ def test_convergence_csv_is_the_file_the_gui_saves(cli, run, tmp_path):
         convergence.of_run(run))
     one = cli("results", "convergence", run, "--stage", "2", "--csv").out
     assert len(one.splitlines()) == 1 + 3
+
+
+# ── A run that failed in a stage ────────────────────────────────────────────
+
+def _fail_in(directory, at: int, last_line: str) -> list[str]:
+    """Write a log that ends inside stage `at`, as Kratos leaves one that gave up."""
+    from core.results import catalog
+
+    names = [stage["name"] for stage in catalog.describe(directory)["stages"]]
+    lines = []
+    for index, name in enumerate(names[:at], start=1):
+        lines.append(f"{calculation.STAGE_MARKER} begin {index}/{len(names)} {name}")
+        if index < at:
+            lines.append(f"{calculation.STAGE_MARKER} end {index}/{len(names)} {name}")
+    lines.append(last_line)
+    (directory / calculation.LOG_NAME).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return names
+
+
+def test_a_stage_that_did_not_converge_is_read_with_a_warning(cli, copied):
+    """Kratos wrote steps of stage 3 before it gave up: they are read, under the same
+    warning the GUI puts over the model (results.js `partialWarning`)."""
+    _fail_in(copied, 3, "RuntimeError: The maximum number of cycles is reached "
+                        "without convergence!")
+
+    shown = cli("results", "show", str(copied)).out
+
+    assert "not converged, not final" in shown
+    assert shown.count("not run") == 4
+    assert ("The calculation failed in stage 3 of 7 (SheetPileWall installation): it did "
+            "not converge. Stages 1 and 2 are complete. Stage 3 shows the last results "
+            "Kratos wrote, which are not final.") in shown
+    # The stage it ended in is the last one with results, so a field is read there.
+    field = cli("results", "field", str(copied), "u").out
+    assert field.startswith("Warning: Stage 3 (SheetPileWall installation) did not "
+                            "converge. These are the last results Kratos wrote")
+    assert "Warning:" not in cli("results", "field", str(copied), "u", "--stage", "2").out
+    refused = cli("results", "field", str(copied), "u", "--stage", "4")
+    assert refused.code != 0 and "did not run" in refused.err
+
+
+def test_a_stage_stopped_before_its_first_step_has_nothing_to_read(cli, copied):
+    names = _fail_in(copied, 1, calculation.stopped_text(2.0, (1, 7, "1_Initial_stage")))
+    first = next(copied.glob(f"*_{names[0]}.post.res"))
+    first.write_text("GiD Post Results File 1.2\n", encoding="utf-8")
+
+    shown = cli("results", "show", str(copied)).out
+
+    assert "stopped, no results" in shown
+    assert ("The calculation was stopped by the user in stage 1 of 7 (Initial stage). "
+            "Stage 1 wrote no results: Kratos saves results only after a step converges.") in shown
+
+
+def test_the_log_is_the_run_s_kratos_log_its_last_lines_by_default(cli, copied):
+    """What the GUI's Calculation log window shows (calculation-log.js)."""
+    (copied / calculation.LOG_NAME).write_text(
+        "\n".join(f"line {n}" for n in range(1, 101)) + "\n", encoding="utf-8")
+
+    tail = cli("results", "log", str(copied)).out.splitlines()
+    every = cli("--json", "results", "log", str(copied), "--tail", "0").json()
+
+    assert tail[0].endswith("kratos.log, 100 lines, the last 40")
+    assert tail[1:] == [f"line {n}" for n in range(61, 101)]
+    assert every["lines"] == 100 and len(every["tail"]) == 100
+
+
+def test_a_run_without_a_log_says_so(cli, copied):
+    (copied / calculation.LOG_NAME).unlink(missing_ok=True)
+
+    ran = cli("results", "log", str(copied))
+
+    assert ran.code != 0 and "has no calculation log" in ran.err
