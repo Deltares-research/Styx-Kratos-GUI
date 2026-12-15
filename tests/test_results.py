@@ -579,6 +579,17 @@ def readable_run(runs_root):
     return "Test_model_2026-09-22_00-49"
 
 
+def test_a_stage_is_deformed_by_its_total_or_by_its_own_displacement(client, readable_run):
+    """`?of=stage` never stands in the total for a stage displacement the stage did not
+    write: the viewer would draw one picture under the other's name."""
+    base = f"/api/results/runs/{readable_run}/stages/1/displacement"
+
+    assert client.get(base).json()["source"] == "TOTAL_DISPLACEMENT"
+    assert client.get(base + "?of=total").json()["source"] == "TOTAL_DISPLACEMENT"
+    assert client.get(base + "?of=stage").json() == {"source": None, "ids": [], "values": []}
+    assert client.get(base + "?of=sideways").status_code == 422
+
+
 def test_a_stage_reports_the_fields_it_carries(client, readable_run):
     answer = client.get(f"/api/results/runs/{readable_run}/stages/1/fields").json()
 

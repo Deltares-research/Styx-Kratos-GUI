@@ -535,6 +535,28 @@ def test_a_stage_without_displacements_has_no_deformed_shape(text):
     }
 
 
+_BOTH_DISPLACEMENTS = (
+    'Result "TOTAL_DISPLACEMENT" "Kratos" 1 Vector OnNodes\nValues\n1 0.5 -2 0\nEnd Values\n'
+    'Result "DISPLACEMENT" "Kratos" 1 Vector OnNodes\nValues\n1 0.1 -0.3 0\nEnd Values\n')
+
+
+def test_a_deformed_shape_is_the_total_or_the_stage_displacement_as_asked():
+    results = gid_reader.read_results(_BOTH_DISPLACEMENTS)
+
+    assert fields.displacement(results) == {
+        "source": "TOTAL_DISPLACEMENT", "ids": [1], "values": [[0.5, -2.0, 0.0]]}
+    assert fields.displacement(results, "stage") == {
+        "source": "DISPLACEMENT", "ids": [1], "values": [[0.1, -0.3, 0.0]]}
+
+
+def test_a_stage_displacement_is_never_stood_in_for_by_the_total():
+    results = gid_reader.read_results(_BOTH_DISPLACEMENTS.split('Result "DISPLACEMENT"')[0])
+
+    assert fields.displacement(results, "stage")["source"] is None
+    with pytest.raises(fields.UnknownField, match="total and stage"):
+        fields.displacement(results, "sideways")
+
+
 @pytest.mark.parametrize("text", [
     "",
     'Result "WATER_PRESSURE" "Kratos" 1 Scalar OnNodes\nValues\nEnd Values\n',

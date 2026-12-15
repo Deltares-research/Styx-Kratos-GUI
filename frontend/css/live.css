@@ -450,6 +450,9 @@ input.mesh-setting-control[type="checkbox"] { width: 16px; height: 16px; justify
 .res-limits-to { color: var(--c-ink-faint); }
 .res-limits button { flex: 0 0 auto; font-size: 10px; padding: 1px 5px; }
 .res-limits-unit { flex: 0 0 auto; color: var(--c-ink-soft); font-size: 10px; }
+/* The Deformed list, and beside it the factor box while "custom" is chosen. */
+.res-deform select { flex: 1 1 auto; min-width: 0; width: auto; }
+.res-deform input { flex: 0 0 5em; width: 5em; }
 
 .res-actions {
   display: flex;

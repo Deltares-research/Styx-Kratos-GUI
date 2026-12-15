@@ -67,6 +67,10 @@ App.ResultsView = (function () {
 
   function isShowing() { return !!group; }
 
+  /* The scale factor the drawn mesh is deformed by, 0 when it is not: with
+     `results deform auto`, the factor worked out from the displacement. */
+  var drawnFactor = 0;
+
   /* ── Drawing ──────────────────────────────────────────────────────────── */
 
   /* `payload` is what `App.Results.present` assembles: {mesh, field, options, stage}.
@@ -87,6 +91,8 @@ App.ResultsView = (function () {
     group.name = 'results';
 
     var factor = deformFactor(payload);
+    // Kept for the legend, which says the scale -- the one automatic scaling chose too.
+    drawnFactor = factor;
 
     (payload.mesh.sections || []).forEach(function (section) {
       var values = App.ResultsRender.vertexValues(section, payload.field);
@@ -368,29 +374,17 @@ App.ResultsView = (function () {
     return segments;
   }
 
-  /* The displacement the deformation uses.
-
-     `TOTAL_DISPLACEMENT` if the field on screen happens to be it, otherwise whatever
-     the payload carries as `displacement`. `App.Results` fetches that alongside the
-     field when the factor is not zero; with nothing to deform by, the factor is
-     ignored rather than guessed at. */
+  /* The displacement the deformation uses: whatever the payload carries as
+     `displacement` -- the total or the stage's own, as `App.Results` was told
+     (`deformBy`). It fetches that alongside the field when the factor is not zero;
+     with nothing to deform by, the factor is ignored rather than guessed at. */
   function displacementOf(payload) {
     return payload.displacement || { ids: [], values: [] };
   }
 
   function deformFactor(payload) {
-    var wanted = payload.options && payload.options.deform;
-    if (!wanted) return 0;
-    var displacement = displacementOf(payload);
-    if (!displacement.ids.length) return 0;
-    if (wanted !== 'auto') return wanted;
-
-    var largest = 0;
-    displacement.values.forEach(function (d) {
-      var size = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-      if (size > largest) largest = size;
-    });
-    return App.ResultsRender.autoFactor(largest, payload.mesh.bbox);
+    return App.ResultsRender.deformScale(payload.options && payload.options.deform,
+                                         displacementOf(payload), payload.mesh.bbox);
   }
 
   /* ── The legend ───────────────────────────────────────────────────────── */
@@ -456,7 +450,19 @@ App.ResultsView = (function () {
            + escape(App.ResultsRender.format(payload.vectors.max)) + ' '
            + escape(payload.vectors.unit) + '</div>'
          : '')
-      + '<div class="vp-legend-foot">stage ' + payload.stage + '</div>';
+      + '<div class="vp-legend-foot">stage ' + payload.stage + '</div>'
+      + deformLine(payload);
+  }
+
+  /* "deformed ×120 (auto)": the scale the mesh is drawn at, so an automatic one is
+     not a guess. Nothing when the mesh is not deformed. */
+  function deformLine(payload) {
+    var factor = payload === shown ? drawnFactor : deformFactor(payload);
+    if (!factor) return '';
+    var auto = payload.options && payload.options.deform === 'auto';
+    return '<div class="vp-legend-foot vp-legend-deform">deformed '
+           + escape(App.ResultsRender.scaleText(factor)) + (auto ? ' (auto)' : '')
+           + '</div>';
   }
 
   /* What the legend says now, for a saved picture to say the same. */

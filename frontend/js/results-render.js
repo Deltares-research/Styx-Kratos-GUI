@@ -378,6 +378,27 @@ App.ResultsRender = (function () {
     return wanted > 1 ? wanted : 1;
   }
 
+  /* The factor a mesh is actually deformed by: `wanted` as `results deform` set it (0,
+     a number or 'auto'), over the `displacement` ({ids, values}) and the mesh `bbox`.
+     0 when there is nothing to deform by: the factor is then ignored, not guessed at.
+     One function for the view that draws it and the panel that names it. */
+  function deformScale(wanted, displacement, bbox) {
+    if (!wanted || !displacement || !displacement.ids || !displacement.ids.length) return 0;
+    if (wanted !== 'auto') return wanted;
+    var largest = 0;
+    displacement.values.forEach(function (d) {
+      var size = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+      if (size > largest) largest = size;
+    });
+    return autoFactor(largest, bbox);
+  }
+
+  /* A scale factor as the legend and the Results panel say it: "×120", three
+     significant figures. */
+  function scaleText(factor) {
+    return '×' + String(Number(factor.toPrecision(3)));
+  }
+
   /* ── Contour lines ────────────────────────────────────────────────────── */
 
   /* Where `values` crosses `level` across a section's triangles, as line segments: a
@@ -625,7 +646,7 @@ App.ResultsRender = (function () {
     sample: sample, position: position, ramp: ramp,
     vertexValues: vertexValues, colors: colors,
     legend: legend, format: format, rangeLines: rangeLines,
-    deform: deform, autoFactor: autoFactor, isoline: isoline, outside: outside, arrows: arrows,
+    deform: deform, autoFactor: autoFactor, deformScale: deformScale, scaleText: scaleText, isoline: isoline, outside: outside, arrows: arrows,
     csv: csv, labelPoints: labelPoints
   };
 })();

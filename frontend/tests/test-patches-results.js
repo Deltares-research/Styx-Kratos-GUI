@@ -55,7 +55,9 @@
     if (path === BASE) return ANSWERS.run;
     if (/\/stages\/\d+\/mesh$/.test(path)) return ANSWERS.mesh;
     if (/\/stages\/\d+\/fields$/.test(path)) return ANSWERS.fields;
-    if (/\/stages\/\d+\/displacement$/.test(path)) return { source: null, ids: [], values: [] };
+    if (/\/stages\/\d+\/displacement\?of=\w+$/.test(path)) {
+      return ANSWERS.displacement || { source: null, ids: [], values: [] };
+    }
     var f = /\/field\/([^?]+)/.exec(path);
     if (f) return field(decodeURIComponent(f[1]));
     var v = /\/vectors\/([^/]+)$/.exec(path);
@@ -396,7 +398,24 @@
       .then(function () { return change('reverse', null, true); })
       .then(function () { return change('mesh', null, false); })
       .then(function () { return change('loads', null, false); })
-      .then(function () { return change('deform', '10'); })
+      .then(function () {
+        var panel = dialogTitled(ctx, 'Choose results');
+        T.ok(panel.querySelector('[data-res="deform-factor"]').hidden,
+             'no factor box until "custom" is chosen');
+        var before = ctx.commands.length;
+        return change('deform', 'custom').then(function () {
+          T.eq(ctx.commands.length, before, 'choosing "custom" runs nothing by itself');
+          T.ok(!panel.querySelector('[data-res="deform-factor"]').hidden, 'the box opens');
+        });
+      })
+      .then(function () { return change('deform-factor', '2,5'); })
+      .then(function () {
+        var box = dialogTitled(ctx, 'Choose results')
+          .querySelector('[data-res="deform-factor"]');
+        T.ok(!box.hidden, 'the box stays open while a custom factor is in use');
+        T.eq(box.value, '2.5');
+        return change('deform-by', 'stage');
+      })
       .then(function () { return change('lim-min', '-0.03'); })
       .then(function () {
         var options = App.Results.options();
@@ -404,16 +423,77 @@
         T.eq(options.reversed, true);
         T.eq(options.mesh, false);
         T.eq(options.loads, false);
-        T.eq(options.deform, 10);
+        T.eq(options.deform, 2.5);
+        T.eq(options.deformBy, 'stage');
         T.near(options.min, -0.03, 1e-10);
         dialogTitled(ctx, 'Choose results').querySelector('[data-res="lim-auto"]').click();
         return settle();
       }).then(function () {
         T.eq(App.Results.options().min, null);
         ['results field u', 'results bands 8', 'results smooth', 'results reverse on',
-         'results mesh off', 'results loads off', 'results deform 10', 'results range auto']
+         'results mesh off', 'results loads off', 'results deform 2.5',
+         'results deform stage', 'results range auto']
           .forEach(function (command) { T.ok(ctx.commands.indexOf(command) >= 0, command); });
       }));
+  });
+
+  test('results: the Deformed mesh menu offers a typed factor and what to deform by', function () {
+    var ctx = rig();
+    function deformed() {
+      return App.MENUS.filter(function (m) { return m.label === 'Results'; })[0]
+        .items.filter(function (it) { return it && it.label === 'Deformed mesh'; })[0].sub;
+    }
+    function labels() {
+      return deformed().map(function (it) { return it === '-' ? '-' : it.label; });
+    }
+    return done(ctx, App.Results.handleCommand('results open ' + RUN).then(function () {
+      return settle();
+    }).then(function () {
+      T.eq(labels(), ['Off', 'Automatic', 'True scale (×1)', 'Custom…', '-',
+                      'Total displacement', 'Stage displacement']);
+      return App.Results.handleCommand('results deform stage 40');
+    }).then(function () {
+      return settle();
+    }).then(function () {
+      var sub = deformed();
+      T.eq(sub[3].label, 'Custom (×40)…');
+      T.ok(sub[3].checked, 'the typed factor is ticked');
+      T.ok(sub[6].checked && !sub[5].checked, 'the stage displacement is ticked');
+    }));
+  });
+
+  test('results: an automatic scale is named with the factor it chose, in the menu and the window', function () {
+    var ctx = rig();
+    // 1 mm on a 1 m model: 0.06 of the span over the largest movement is ×60.
+    ANSWERS.displacement = { source: 'TOTAL_DISPLACEMENT', ids: [1, 2, 3],
+                             values: [[0, -0.001, 0], [0, 0, 0], [0, 0, 0]] };
+    function automatic() {
+      return App.MENUS.filter(function (m) { return m.label === 'Results'; })[0]
+        .items.filter(function (it) { return it && it.label === 'Deformed mesh'; })[0].sub[1];
+    }
+    function option() {
+      return dialogTitled(ctx, 'Choose results')
+        .querySelector('[data-res="deform"] option[value="auto"]');
+    }
+    var run = App.Results.handleCommand('results open ' + RUN).then(function () {
+      App.runAction({ action: 'chooseResults' });
+      return settle();
+    }).then(function () {
+      T.eq(automatic().label, 'Automatic', 'not deformed: no factor to name');
+      T.eq(option().textContent, 'auto');
+      var choice = dialogTitled(ctx, 'Choose results').querySelector('[data-res="deform"]');
+      choice.value = 'auto';
+      choice.dispatchEvent(new Event('change'));
+      return settle();
+    }).then(function () {
+      T.eq(automatic().label, 'Automatic (×60)');
+      T.eq(option().textContent, 'auto (×60)');
+      return App.Results.handleCommand('results deform 5');
+    }).then(function () { return settle(); }).then(function () {
+      T.eq(automatic().label, 'Automatic', 'a typed factor is named on Custom instead');
+    });
+    var back = function () { delete ANSWERS.displacement; };
+    return done(ctx, run.then(back, function (e) { back(); throw e; }));
   });
 
   /* A stage catalogue with a water pressure in it, and stages that solved

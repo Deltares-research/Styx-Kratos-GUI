@@ -600,6 +600,30 @@
     });
   });
 
+  test('after a mechanical stage the default field is the total displacement |u|',
+       function () {
+    /* Even with the stage's own displacement on offer: how far the model has moved is
+       what a deformation calculation is read for first. */
+    var mechanical = JSON.parse(JSON.stringify(DETAIL));
+    mechanical.stages.forEach(function (s) { s.calculation = 'mechanical'; });
+    var answers = {};
+    answers['/api/results/runs/' + DETAIL.id] = mechanical;
+    setup(answers);
+    viewing();
+    var withStage = JSON.parse(JSON.stringify(CATALOGUE));
+    withStage.groups.splice(1, 0, { name: 'Stage deformations', fields: [
+      { name: 'duy', label: 'Δu_y', unit: 'm', locations: ['nodes'] }] });
+    var base = App.Api.get;
+    App.Api.get = function (path) {
+      if (/\/fields$/.test(path)) { api.calls.push(path); return Promise.resolve(withStage); }
+      return base(path);
+    };
+
+    return App.Results.handleCommand('results open ' + DETAIL.id).then(function () {
+      T.eq(App.Results.field().field, 'u');
+    });
+  });
+
   test('the default shading and colour map are what gets set up on every run',
        function () {
     setup();
@@ -1101,11 +1125,11 @@
     }).then(function () {
       var base = App.Api.get;
       App.Api.get = function (path) {
-        var at = path.match(/\/stages\/(2)\/displacement$/);
+        var at = path.match(/\/stages\/(2)\/displacement\?of=total$/);
         if (at) return Promise.resolve(vectors(2));
         return base(path);
       };
-      release = held(/\/stages\/(1)\/displacement$/, function () { return vectors(1); });
+      release = held(/\/stages\/(1)\/displacement\?of=total$/, function () { return vectors(1); });
       firstStep = App.Results.handleCommand('results stage 1');
     }).then(function () {
       return App.Results.handleCommand('results stage 2');
@@ -1164,6 +1188,69 @@
       return App.Results.handleCommand('results deform auto');
     }).then(function () {
       T.eq(drawn[drawn.length - 1].options.deform, 'auto');
+    });
+  });
+
+  test('results deform deforms by the total or by the stage displacement, as asked', function () {
+    var asked = [];
+    return showing().then(function () {
+      var base = App.Api.get;
+      App.Api.get = function (path) {
+        var of = path.match(/\/stages\/2\/displacement\?of=(\w+)$/);
+        if (!of) return base(path);
+        asked.push(of[1]);
+        var size = of[1] === 'stage' ? 1 : 3;
+        return Promise.resolve({ ids: [1, 2, 3],
+                                 values: [[size, 0, 0], [size, 0, 0], [size, 0, 0]] });
+      };
+      return App.Results.handleCommand('results deform 5');
+    }).then(function () {
+      var last = drawn[drawn.length - 1];
+      T.eq(last.options.deform, 5);
+      T.eq(last.displacement.values[0][0], 3, 'the total by default');
+      T.ok(said('×5 by the total displacement'), 'the log says what it is deformed by');
+      return App.Results.handleCommand('results deform stage');
+    }).then(function () {
+      var last = drawn[drawn.length - 1];
+      T.eq(last.options.deform, 5, 'choosing what to deform by keeps the scale');
+      T.eq(App.Results.options().deformBy, 'stage');
+      T.eq(last.displacement.values[0][0], 1, "the stage's own displacement");
+      return App.Results.handleCommand('results deform total');
+    }).then(function () {
+      T.eq(drawn[drawn.length - 1].displacement.values[0][0], 3);
+      T.eq(asked, ['total', 'stage', 'total'], 'one request per change of kind, none per redraw');
+    });
+  });
+
+  test('choosing the stage displacement with deformation off turns it on', function () {
+    return showing().then(function () {
+      return App.Results.handleCommand('results deform stage 12.5');
+    }).then(function () {
+      T.eq(App.Results.options().deform, 12.5, 'a factor and a kind in one command');
+      T.eq(App.Results.options().deformBy, 'stage');
+      return App.Results.handleCommand('results deform off');
+    }).then(function () {
+      return App.Results.handleCommand('results deform total');
+    }).then(function () {
+      T.eq(App.Results.options().deform, 'auto');
+      T.eq(App.Results.options().deformBy, 'total');
+    });
+  });
+
+  test('results deform refuses what is not a factor or a kind, and changes nothing', function () {
+    return showing().then(function () {
+      return App.Results.handleCommand('results deform 7');
+    }).then(function () {
+      var bad = ['5x', 'x', '-2', 'total stage', '5 6', 'sideways'];
+      return bad.reduce(function (chain, token) {
+        return chain.then(function () {
+          return App.Results.handleCommand('results deform ' + token);
+        });
+      }, Promise.resolve()).then(function () {
+        T.eq(lines('err').length, bad.length, lines('err').join(' | '));
+        T.eq(App.Results.options().deform, 7);
+        T.eq(App.Results.options().deformBy, 'total');
+      });
     });
   });
 
@@ -1377,7 +1464,7 @@
       T.eq(pressureCalls().length, 1, 'it was asked for');
       var last = drawn[drawn.length - 1];
       T.eq(last.pressure, null, 'no line');
-      T.eq(last.field.field, 'uy', 'the contour is still drawn');
+      T.eq(last.field.field, 'u', 'the contour is still drawn: |u|, as after any mechanical stage');
       T.eq(lines('err'), [], 'and nothing is reported as failed');
     });
   });

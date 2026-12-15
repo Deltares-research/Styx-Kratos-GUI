@@ -16,7 +16,7 @@
        results location elements|nodes   integration-point fields per element or nodal
        results arrows [on|off|<field>]   a vector as arrows over the shading
        results at <node id>    every field at one node
-       results bands <n> | smooth | map <name> | deform <f|auto|off>
+       results bands <n> | smooth | map <name> | deform <f|auto|off> [total|stage]
        results mesh [on|off]   the element outlines over the shading
        results loads [on|off]  the loads and the water level over the shading
        results zeroline [on|off]  the zero water pressure line, after a coupled stage
@@ -82,9 +82,13 @@ App.Results = (function () {
      off until asked for: there the pore pressure is one result among many. After a
      flow stage the line is the point of the calculation -- where the phreatic surface
      ended up -- and is drawn whatever this says (`zeroLineShown`). */
-  var DEFAULTS = { map: 'rainbow', bands: 32, deform: 0, reversed: false,
-                   mesh: false, loads: true, zeroLine: false, min: null, max: null,
-                   location: 'elements', arrows: null };
+  var DEFAULTS = { map: 'rainbow', bands: 32, deform: 0, deformBy: 'total',
+                   reversed: false, mesh: false, loads: true, zeroLine: false,
+                   min: null, max: null, location: 'elements', arrows: null };
+
+  /* `deformBy` is what a deformed mesh is moved by: the `total` displacement -- the
+     shape of the model at this stage -- or the `stage` displacement, what this stage
+     alone moved (core/results/fields.py `DEFORM_SOURCES`). */
 
   /* `location` is where a field computed at the integration points -- a stress, the
      hydraulic head -- is drawn: per element, as the solver computed it, or averaged
@@ -106,6 +110,11 @@ App.Results = (function () {
      not write DISPLACEMENT falls through to whatever it did write rather than to
      nothing. */
   var PREFERRED_FIELDS = ['duy', 'uy', 'u'];
+
+  /* After a mechanical stage, the size of the total displacement, |u|, comes first:
+     how far the model has moved, in every direction, is the first thing to read off
+     a deformation calculation. */
+  var MECHANICAL_FIELDS = ['u', 'duy', 'uy'];
 
   /* A fresh copy of the defaults. `min`/`max` null means "follow the field". A typed
      range is kept across a change of stage on purpose: a range that re-fits itself
@@ -247,6 +256,9 @@ App.Results = (function () {
       vectors: vectorFields(),
       arrows: options.arrows,
       arrowsOf: arrowsSource(),
+      // The factor the mesh on screen is deformed by, 0 when it is not: what an
+      // automatic scale worked out, for the panel and the menu to say.
+      deformScale: view.scale || 0,
       // Where and why the open run ended inside a stage, as one sentence, or null for a
       // run that finished (`endedIn`). The Results panel shows it above the controls.
       ended: openRun && openRun.failed_at
@@ -374,7 +386,7 @@ App.Results = (function () {
   function present() {
     if (!view.mesh || !view.field) return;
     var displacement = view.displacement && view.displacement.stage === view.stage
-      ? view.displacement : null;
+      && view.displacement.of === options.deformBy ? view.displacement : null;
     var pressure = zeroLineShown() && view.pressure && view.pressure.stage === view.stage
       ? view.pressure.field : null;
     var source = arrowsSource();
@@ -384,6 +396,12 @@ App.Results = (function () {
       min: options.min === null ? view.field.min : options.min,
       max: options.max === null ? view.field.max : options.max
     };
+    // The panel names the scale it is drawn at; an automatic one is only known now,
+    // with the displacement in hand, so the panel hears again when it moved.
+    var scale = App.ResultsRender
+      ? App.ResultsRender.deformScale(options.deform, displacement, view.mesh.bbox) : 0;
+    var rescaled = scale !== (view.scale || 0);
+    view.scale = scale;
     App.Results.draw({
       run: openRun && openRun.id,
       stage: view.stage,
@@ -399,32 +417,39 @@ App.Results = (function () {
         min: range.min, max: range.max
       }
     });
+    if (rescaled) changed();
   }
 
-  /* The displacement vectors for the open stage, fetched once and kept.
+  /* The displacement vectors for the open stage -- the total or the stage's own, as
+     `deformBy` says -- fetched once and kept.
 
      Only when something actually wants them: an undeformed contour is the common case
      and there is no reason to pull 4 000 vectors for it. */
   function withDisplacement() {
     if (!options.deform || !openRun || !view.stage) return Promise.resolve();
-    if (view.displacement && view.displacement.stage === view.stage) {
+    var of = options.deformBy === 'stage' ? 'stage' : 'total';
+    if (view.displacement && view.displacement.stage === view.stage
+        && view.displacement.of === of) {
       return Promise.resolve();
     }
-    // Tagged with the stage it was asked *for*, and kept only if that stage is still
-    // the one shown: by the time it arrives the user may have stepped on.
+    // Tagged with the stage and kind it was asked *for*, and kept only if those are
+    // still the ones shown: by the time it arrives the user may have stepped on.
     var run = openRun, stage = view.stage;
     function keep(answer) {
-      if (openRun === run && view.stage === stage) view.displacement = answer;
+      if (openRun === run && view.stage === stage && options.deformBy === of) {
+        view.displacement = answer;
+      }
     }
     var path = ROOT + '/' + encodeURIComponent(run.id)
-             + '/stages/' + stage + '/displacement';
+             + '/stages/' + stage + '/displacement?of=' + of;
     return App.Api.get(path).then(function (answer) {
       answer.stage = stage;
+      answer.of = of;
       keep(answer);
     }).catch(function () {
       // A stage with no displacement in it is not an error; it just cannot be
       // deformed, and `results-view` treats an empty one as a factor of zero.
-      keep({ stage: stage, ids: [], values: [] });
+      keep({ stage: stage, of: of, ids: [], values: [] });
     });
   }
 
@@ -553,7 +578,9 @@ App.Results = (function () {
     'results arrows [on|off|<field>]   a vector as arrows over the shading,',
     '                        e.g. `results arrows flux`',
     'results at <node id>    every field at one node',
-    'results deform <f|auto|off> / bands <n> / smooth / range auto|<min> <max>',
+    'results deform <f|auto|off> [total|stage]   the mesh deformed by the total or by',
+    '                        this stage\'s own displacement, e.g. `results deform stage 50`',
+    'results bands <n> / smooth / range auto|<min> <max>',
     'results map <name>      rainbow, turbo, viridis, plasma, inferno, diverging,',
     '                        spectral, blues or greyscale',
     'results reverse         flip the colour ramp end for end',
@@ -922,8 +949,10 @@ App.Results = (function () {
   /* The most wanted field this stage actually has, or its first if it has none of
      them. `null` only when the stage offers nothing at all. */
   function defaultField() {
-    for (var i = 0; i < PREFERRED_FIELDS.length; i++) {
-      if (offered(PREFERRED_FIELDS[i])) return PREFERRED_FIELDS[i];
+    var preferred = stageCalculation() === 'mechanical' ? MECHANICAL_FIELDS
+                                                        : PREFERRED_FIELDS;
+    for (var i = 0; i < preferred.length; i++) {
+      if (offered(preferred[i])) return preferred[i];
     }
     var first = entries()[0];
     return first ? first.entry.name : null;
@@ -1113,6 +1142,45 @@ App.Results = (function () {
 
   /* ── Display options ──────────────────────────────────────────────────── */
 
+  /* `results deform` takes a scale and what to deform by, in either order and either
+     on its own: `50`, `auto`, `off`, `stage`, `stage 50`. Choosing what to deform by
+     with deformation off turns it on, automatically scaled -- choosing the stage
+     displacement is asking to see it. False, with nothing changed, for anything else. */
+  function setDeform(token) {
+    var words = token ? token.split(/[\s,]+/) : [];
+    var factor = null, by = null;
+    for (var i = 0; i < words.length; i++) {
+      var word = words[i];
+      if (word === 'total' || word === 'stage') {
+        if (by !== null) return false;
+        by = word;
+      } else if (factor !== null) {
+        return false;
+      } else if (word === 'off' || word === 'none') {
+        factor = 0;
+      } else if (word === 'auto') {
+        factor = 'auto';
+      } else {
+        // A whole word that is a number: `parseFloat` alone would take "5x" as 5.
+        var digits = word.replace(/^[×x]/, '');
+        var number = digits === '' ? NaN : Number(digits);
+        if (!(number >= 0) || !isFinite(number)) return false;
+        factor = number;
+      }
+    }
+    if (factor === null) factor = by && options.deform ? options.deform : 'auto';
+    options.deform = factor;
+    if (by) options.deformBy = by;
+    return true;
+  }
+
+  function deformLine() {
+    if (!options.deform) return 'off';
+    return (options.deform === 'auto' ? 'auto' : '×' + options.deform)
+         + (options.deformBy === 'stage' ? ' by the stage displacement'
+                                         : ' by the total displacement');
+  }
+
   function setOption(verb, rest) {
     var token = (rest || '').trim().toLowerCase();
 
@@ -1134,15 +1202,9 @@ App.Results = (function () {
       }
       options.map = token;
     } else if (verb === 'deform') {
-      if (token === 'off' || token === 'none' || token === '0') options.deform = 0;
-      else if (token === 'auto' || token === '') options.deform = 'auto';
-      else {
-        var factor = parseFloat(token);
-        if (!(factor >= 0)) {
-          log('err', 'Usage: results deform <factor> | auto | off');
-          return Promise.resolve();
-        }
-        options.deform = factor;
+      if (!setDeform(token)) {
+        log('err', 'Usage: results deform <factor> | auto | off  [total | stage]');
+        return Promise.resolve();
       }
     } else if (verb === 'reverse' || verb === 'reversed') {
       // A bare `results reverse` flips it, which is what it is reached for; `on` and
@@ -1187,8 +1249,7 @@ App.Results = (function () {
   function settingsLine() {
     return 'Shading ' + (options.bands ? options.bands + ' bands' : 'smooth')
          + ', map ' + options.map + (options.reversed ? ' reversed' : '')
-         + ', deformation ' + (options.deform === 'auto' ? 'auto'
-                               : options.deform ? '×' + options.deform : 'off')
+         + ', deformation ' + deformLine()
          + ', mesh ' + (options.mesh ? 'on' : 'off')
          + ', loads ' + (options.loads ? 'on' : 'off')
          + ', zero pressure line ' + (options.zeroLine ? 'on' : 'off')

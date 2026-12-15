@@ -693,11 +693,12 @@ def stage_field(run: Run, index: int, name: str, location: str = "nodes") -> dic
                                 run_unit_system(run))
 
 
-def stage_displacement(run: Run, index: int) -> dict:
-    """The displacement vectors of one stage -- what a deformed mesh is drawn with."""
+def stage_displacement(run: Run, index: int, of: str = "total") -> dict:
+    """The displacement vectors of one stage -- what a deformed mesh is drawn with:
+    the total, or the stage's own increment (`fields.displacement`)."""
     from core.results import fields
 
-    return fields.displacement(stage_results(run, index))
+    return fields.displacement(stage_results(run, index), of)
 
 
 def stage_vectors(run: Run, index: int, name: str) -> dict:

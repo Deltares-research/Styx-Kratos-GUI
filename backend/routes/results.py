@@ -70,14 +70,19 @@ def results_stage_mesh(run_id: str, index: int) -> dict:
 
 
 @router.get("/api/results/runs/{run_id}/stages/{index}/displacement")
-def results_stage_displacement(run_id: str, index: int) -> dict:
-    """The displacement vectors this stage's mesh is deformed by.
+def results_stage_displacement(run_id: str, index: int, of: str = "total") -> dict:
+    """The displacement vectors this stage's mesh is deformed by: the total
+    (`?of=total`, the default) or the stage's own increment (`?of=stage`).
 
     Its own route because it is the one quantity the viewer needs all three components
     of; everything in the field catalogue derives a single number.
     """
+    from core.results import fields
+
     try:
-        return catalog.stage_displacement(run_id, index)
+        return catalog.stage_displacement(run_id, index, of)
+    except fields.UnknownField as failure:
+        raise HTTPException(status_code=422, detail=str(failure)) from failure
     except catalog.ResultsError as failure:
         raise _results_error(failure) from failure
 
