@@ -6147,7 +6147,12 @@ App.LivePatches = (function () {
         var anchor = (App.ANCHORS || []).filter(function (item) {
           return item.id === reselect;
         })[0];
-        if (anchor) return App.Anchors.save(anchor, copy(App.ANCHOR_SECTIONS || []));
+        // The Grout rows edit the shared grout material in place, so its library
+        // travels with the anchor as the tendon's does.
+        if (anchor) {
+          return App.Anchors.save(anchor, copy(App.ANCHOR_SECTIONS || []),
+                                  copy(App.GROUT_SECTIONS || []));
+        }
       }
 
       if (App.Interfaces && App.Interfaces.isInterfaceKey(reselect)) {

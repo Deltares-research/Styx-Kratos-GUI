@@ -116,6 +116,17 @@ UNLOADABLE_KRATOS_ADVICE = (
     "libs/ beside KratosMultiphysics/."
 )
 
+NO_GROUT_KRATOS = 'Value type for "GEO_CONTACT_SURFACE_PERIMETER" not defined'
+"""What a Kratos older than the grouted anchor says reading a grout body's contact
+(`core.kratos.writer._grout_contact`): it has no such variable."""
+
+NO_GROUT_KRATOS_ADVICE = (
+    "This Kratos is older than the grouted anchor: it has no GEO_CONTACT_SURFACE_PERIMETER, "
+    "which the contact of a grout body with the soil is written with (GeoMechanics, "
+    "KratosMultiphysics pull request 14950). Point \"python\" in {settings} at a Kratos "
+    "built since, or make the tail of each grouted anchor free or fixed."
+)
+
 MISSING_KRATOS_ADVICE = (
     "Kratos was not found by the interpreter that ran the deck. Write "
     '{{"python": "<python your Kratos build was made for>", "kratos": "<build '
@@ -596,6 +607,11 @@ def _explain(output: str, lines: int = 30,
                                             python_env=PYTHON_ENV, kratos_env=KRATOS_ENV)
     if any(marker in output for marker in UNLOADABLE_KRATOS):
         return UNLOADABLE_KRATOS_ADVICE.format(settings=SETTINGS_FILE)
+    if NO_GROUT_KRATOS in output:
+        advice = NO_GROUT_KRATOS_ADVICE.format(settings=SETTINGS_FILE)
+        if stage is None:
+            return advice
+        return f"{stage[2]} (stage {stage[0]} of {stage[1]}) failed:\n{advice}"
     # The stage markers are scaffolding, not output. Left in, forty of them would
     # push Kratos' own reason off the end of the message they exist to improve.
     tail = [line for line in output.strip().splitlines()

@@ -3694,6 +3694,8 @@ window.DRAFTS_FIXTURE =
           "prestress": 0.0,
           "head_end": "free",
           "tail_end": "fixed",
+          "grout": null,
+          "grout_length": 0.0,
           "active": true
         }
       ],

@@ -2,6 +2,8 @@
  "anchor list": [
   {
    "active": "boolean",
+   "grout": "null",
+   "grout_length": "number",
    "head": "array",
    "head_end": "string",
    "id": "string",
@@ -225,8 +227,8 @@
    "soil_water": "object",
    "solver_settings": "object",
    "start_time": "number",
-   "structure_section": "object",
    "stress_initialisation": "string",
+   "structure_section": "object",
    "time_integration": "string",
    "time_step": "number",
    "tolerated_error": "number"
@@ -323,8 +325,8 @@
    "soil_water": "object",
    "solver_settings": "object",
    "start_time": "number",
-   "structure_section": "object",
    "stress_initialisation": "string",
+   "structure_section": "object",
    "time_integration": "string",
    "time_step": "number",
    "tolerated_error": "number"

@@ -443,6 +443,63 @@ def test_a_new_anchor_has_a_free_tail_and_tail_end_makes_it_fixed(cli, pit):
     assert "tail fixed" in cli("anchor", pit, "list").out
 
 
+def test_a_grouted_tail_brings_a_default_grout_and_a_third_of_the_anchor(cli, pit):
+    ran = cli("anchor", pit, "add", "tie", "--head", "6", "-2", "--tail", "15", "-2",
+              "--tail-end", "grouted")
+
+    assert ran.code == 0, ran.err
+    assert "with a new grout section (id grout_1" in ran.out
+    project = session.load(pit)
+    anchor = project.anchors[-1]
+    assert (anchor.tail_end, anchor.grout, anchor.grout_length) == ("grouted", "grout_1", 3)
+    assert [s.id for s in project.grout_sections] == ["grout_1"]
+    assert "tail grouted (grout_1, 3 m)" in cli("anchor", pit, "list").out
+
+
+def test_anchor_set_grouts_a_tail_with_the_grout_and_length_given(cli, pit):
+    assert cli("section", pit, "add", "grout", "bulb", "--diameter", "0.2").code == 0
+    assert session.load(pit).grout_sections[0].diameter == 0.2
+
+    ran = cli("anchor", pit, "set", "strut", "--tail", "18", "-8", "--tail-end", "grouted",
+              "--grout", "bulb", "--grout-length", "4.5")
+
+    assert ran.code == 0, ran.err
+    anchor = session.load(pit).anchors[0]
+    assert (anchor.tail_end, anchor.grout, anchor.grout_length) == ("grouted", "bulb", 4.5)
+
+
+def test_a_grout_s_contact_from_the_soil_is_elastic_or_coulomb(cli, pit):
+    assert cli("section", pit, "add", "grout", "bulb", "--contact-law", "coulomb").code == 0
+    assert session.load(pit).grout_sections[0].contact_law == \
+        "GeoInterfaceCoulombLawPlaneStrain"
+    assert cli("section", pit, "set", "bulb", "--contact-law", "elastic").code == 0
+    assert session.load(pit).grout_sections[0].contact_law == \
+        "GeoIncrementalLinearElasticInterfaceLaw"
+    ran = cli("section", pit, "set", "bulb", "--contact-law", "loose")
+    assert ran.code != 0 and "contact law" in ran.err
+    ran = cli("section", pit, "add", "anchor", "rod", "--contact-law", "coulomb")
+    assert ran.code != 0 and "--contact-law is not a field of a anchor section" in ran.err
+
+
+@pytest.mark.parametrize("grout, argv, message", [
+    (True, ["--grout-length", "40"], "The grout length has to be more than 0"),
+    (True, ["--grout", "nope"], "there is no grout section 'nope'"),
+    (False, [], "there is no grout section yet"),
+])
+def test_a_grouted_tail_that_cannot_be_is_refused_without_saving(cli, pit, grout, argv,
+                                                                 message):
+    if grout:
+        assert cli("section", pit, "add", "grout", "bulb").code == 0
+    before = pit.read_bytes()
+
+    ran = cli("anchor", pit, "set", "strut", "--tail", "18", "-8", "--tail-end", "grouted",
+              *argv)
+
+    assert ran.code == 1
+    assert message in ran.err
+    assert pit.read_bytes() == before
+
+
 def test_head_end_fixed_holds_the_head_where_it_is_typed(cli, pit):
     assert cli("anchor", pit, "add", "tie", "--head", "6.4", "-2", "--tail", "20", "-8",
                "--head-end", "fixed").code == 0

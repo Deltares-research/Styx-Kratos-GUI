@@ -178,7 +178,7 @@ def convert_variables(variables: dict, source: str, target: str) -> tuple[dict, 
 # ── Changing the system of a whole project ──────────────────────────────────
 
 _PROPERTY_SETS = ("materials", "beam_sections", "panel_sections", "anchor_sections",
-                  "interface_sections")
+                  "interface_sections", "grout_sections")
 _LOAD_QUANTITY = {"point": FORCE, "line": LINE_FORCE, "surface": STRESS}
 
 

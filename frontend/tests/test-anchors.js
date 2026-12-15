@@ -262,4 +262,116 @@
       });
     });
   });
+  /* ── Grouted anchors ─────────────────────────────────────────────── */
+
+  var GROUT = { id: 'grout_1', name: 'Grout body', diameter: 0.15, interface: null,
+                constitutive_law: 'TrussConstitutiveLaw', tables: {},
+                variables: { YOUNG_MODULUS: 3.0e10, DENSITY: 0 } };
+
+  function grouted(extra) {
+    return Object.assign({ id: 'anchor_1', name: 'Anchor 1', kind: 'anchor',
+                           section: 'tendon_1', head: [12, -2], tail: [20, -8],
+                           prestress: 0, head_end: 'free', tail_end: 'grouted',
+                           grout: 'grout_1', grout_length: 4, active: true }, extra || {});
+  }
+
+  test('a grout\'s contact is derived from the soil, elastic or Coulomb, or an interface '
+       + 'material', function () {
+    var skins = [{ id: 'skin', name: 'Skin' }];
+    T.eq(App.Anchors.groutContacts(skins).map(function (each) { return each.text; }),
+         ['Elastic, from the soil', 'Coulomb, from the soil', 'Skin']);
+    var grout = Object.assign({}, GROUT, { contact_law: 'GeoIncrementalLinearElasticInterfaceLaw' });
+    T.eq(App.Anchors.groutContact(grout), '');
+    var coulomb = App.Anchors.groutContacts(skins)[1].value;
+    App.Anchors.setGroutContact(grout, coulomb);
+    T.eq([grout.interface, grout.contact_law], [null, 'GeoInterfaceCoulombLawPlaneStrain']);
+    T.eq(App.Anchors.groutContact(grout), coulomb);
+    T.eq(App.Anchors.groutContactName(grout, skins), 'Coulomb, from the soil');
+    App.Anchors.setGroutContact(grout, 'skin');
+    T.eq([grout.interface, App.Anchors.groutContactName(grout, skins)], ['skin', 'Skin']);
+    App.Anchors.setGroutContact(grout, '');
+    T.eq([grout.interface, grout.contact_law],
+         [null, 'GeoIncrementalLinearElasticInterfaceLaw']);
+    T.eq(App.Anchors.groutContact({ interface: null,
+                                    contact_law: 'GeoInterfaceCoulombWithTensionCutOff' }),
+         coulomb, 'the name older Kratos builds register');
+    T.eq(App.Anchors.defaultGroutSection().contact_law,
+         'GeoIncrementalLinearElasticInterfaceLaw');
+  });
+
+  test('only a 2D anchor\'s tail may be grouted', function () {
+    T.eq(App.Anchors.endsFor({ kind: 'anchor' }, 'tail_end'), ['free', 'fixed', 'grouted']);
+    T.eq(App.Anchors.endsFor({ kind: 'anchor' }, 'head_end'), ['free', 'fixed']);
+    T.eq(App.Anchors.endsFor({ kind: 'anchor3d' }, 'tail_end'), ['free', 'fixed']);
+    T.ok(App.Anchors.groutProblem(solid(), grouted({ kind: 'anchor3d',
+      head: [12, -2, 10], tail: [20, -8, 10] })), 'a space anchor is refused');
+  });
+
+  test('a grouted anchor needs a grout and a grout length that leaves a free length',
+    function () {
+      var project = section({ grout_sections: [GROUT] });
+      T.eq(App.Anchors.validate(grouted(), project), null);
+      T.ok(App.Anchors.validate(grouted({ grout: null }), project), 'no grout');
+      T.ok(App.Anchors.validate(grouted({ grout_length: 0 }), project), 'no length');
+      T.ok(App.Anchors.validate(grouted({ grout_length: 10 }), project),
+           'the 10 m anchor would have no free length');
+      T.ok(App.Anchors.validate(grouted({ grout_length: NaN }), project));
+    });
+
+  test('a grout body above the soil is refused: it is tied to the soil', function () {
+    var project = section({ grout_sections: [GROUT] });
+    T.ok(App.Anchors.validate(grouted({ head: [12, 2], tail: [20, 1], head_end: 'fixed' }),
+                              project));
+  });
+
+  test('the grout body starts its length back from the tail', function () {
+    T.eq(App.Anchors.groutStart(grouted({ grout_length: 5 })), [16, -5]);
+  });
+
+  test('grouting a tail gives it the first grout and a third of the anchor', function () {
+    var anchor = grouted({ tail_end: 'free', grout: null, grout_length: 0 });
+    App.Anchors.groutTail(anchor, section({ grout_sections: [GROUT] }));
+    T.eq(anchor.tail_end, 'grouted');
+    T.eq(anchor.grout, 'grout_1');
+    T.eq(anchor.grout_length, 3, 'a third of 10 m, on whole metres');
+  });
+
+  test('saving a grouted anchor sends the grout library, with a default grout made for it',
+    function () {
+      var project = section({ grout_sections: [] });
+      var savedGrouts = App.GROUT_SECTIONS;
+      App.GROUT_SECTIONS = [];
+      return withStubs(project, function (sent) {
+        var anchor = App.Anchors.groutTail(App.Anchors.draft(project), project);
+        return App.Anchors.save(anchor, App.Anchors.sectionsFor(project, anchor))
+          .then(function () {
+            T.eq(sent().body.grout_sections.length, 1);
+            T.eq(sent().body.grout_sections[0].id, anchor.grout);
+            T.eq(sent().body.grout_sections[0].diameter, 0.15);
+            T.eq(sent().body.anchors[0].tail_end, 'grouted');
+          });
+      }).then(function () { App.GROUT_SECTIONS = savedGrouts; },
+              function (e) { App.GROUT_SECTIONS = savedGrouts; throw e; });
+    });
+
+  test('a grout material needs a name and a diameter', function () {
+    T.eq(App.Anchors.validateGroutSection(GROUT), null);
+    T.ok(App.Anchors.validateGroutSection(Object.assign({}, GROUT, { diameter: 0 })));
+    T.ok(App.Anchors.validateGroutSection(Object.assign({}, GROUT, { name: ' ' })));
+    T.ok(App.Anchors.validateGroutSection(Object.assign({}, GROUT, {
+      variables: { DENSITY: 0 } })), 'its truss needs a YOUNG_MODULUS');
+    T.ok(/diameter/.test(App.Anchors.validateGroutSection(Object.assign({}, GROUT, {
+      variables: { YOUNG_MODULUS: 3e10, DENSITY: 0, CROSS_AREA: 0.1 } }))),
+      'its area is that of its diameter');
+  });
+
+  test('a grout body\'s area and perimeter are of its diameter, smeared over the spacing',
+       function () {
+    var grout = Object.assign({}, GROUT, { diameter: 0.2 });
+    T.ok(Math.abs(App.Anchors.groutArea(grout) - Math.PI * 0.01) < 1e-12);
+    T.ok(Math.abs(App.Anchors.groutPerimeter(grout) - Math.PI * 0.2) < 1e-12);
+    var smeared = App.Anchors.groutSmeared(grout, 2);
+    T.ok(Math.abs(smeared.area - Math.PI * 0.005) < 1e-12);
+    T.ok(Math.abs(smeared.perimeter - Math.PI * 0.1) < 1e-12);
+  });
 })();

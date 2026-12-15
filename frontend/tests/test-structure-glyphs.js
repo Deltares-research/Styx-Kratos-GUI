@@ -224,4 +224,15 @@
     T.near(far / near, 4, 1e-9);
   });
 
+  T.test('a grouted anchor draws its grout body from where the grout begins to the tail',
+    function () {
+      var anchor = { head: [12, -2], tail: [20, -8], tail_end: 'grouted', grout_length: 5 };
+      T.eq(G.groutPaths(anchor, 0), [{ points: [[16, -5, 0], [20, -8, 0]] }]);
+      T.eq(G.groutPaths(Object.assign({}, anchor, { tail_end: 'free' }), 0), [],
+           'a tail that is not grouted has no grout body');
+      T.eq(G.groutPaths(Object.assign({}, anchor, { grout_length: 10 }), 0), [],
+           'nor does one with no free length left');
+      T.ok(G.STYLES.grout.width > G.STYLES.anchor.width, 'wider than the tie it is on');
+    });
+
 })();

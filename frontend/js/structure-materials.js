@@ -5,7 +5,8 @@
    library (core/model/schemas.py `Project.section_library`) -- a sheet pile or a member
    a beam material (`beam_sections`), a wall panel a wall material (`panel_sections`),
    an anchor a tendon (`anchor_sections`), an interface a contact
-   (`interface_sections`). A structure takes a material of its own kind only, and a
+   (`interface_sections`), and a grouted anchor's grout body a grout (`grout_sections`).
+   A structure takes a material of its own kind only, and a
    stage can make it of another one from that stage on (`Stage.structure_section`), as
    it does a soil.
 
@@ -31,7 +32,9 @@ App.StructureMaterials = (function () {
     { kind: 'anchor', list: 'anchor_sections', global: 'ANCHOR_SECTIONS', label: 'Anchor',
       help: 'Anchors and struts', dimensions: [2, 3], stem: 'tendon_' },
     { kind: 'interface', list: 'interface_sections', global: 'INTERFACE_SECTIONS',
-      label: 'Interface', help: 'Interfaces', dimensions: [2], stem: 'interfacesection_' }
+      label: 'Interface', help: 'Interfaces', dimensions: [2], stem: 'interfacesection_' },
+    { kind: 'grout', list: 'grout_sections', global: 'GROUT_SECTIONS', label: 'Grout',
+      help: 'The grout bodies of grouted anchors', dimensions: [2], stem: 'grout_' }
   ];
 
   /* The structure kinds that are made of each kind of material (App.Stages.sectionListOf). */
@@ -59,6 +62,7 @@ App.StructureMaterials = (function () {
     if (kind === 'panel') return App.Beams.defaultPanelSection();
     if (kind === 'beam') return App.Beams.defaultSection();
     if (kind === 'anchor') return App.Anchors.defaultSection();
+    if (kind === 'grout') return App.Anchors.defaultGroutSection();
     return App.Interfaces.defaultSection();
   }
 
@@ -75,6 +79,19 @@ App.StructureMaterials = (function () {
      is. */
   function usersOf(project, kind, id) {
     var structures = [], stages = [];
+    // A grout is what the grout body of a grouted anchor is made of, which no stage
+    // changes; an interface material, also what a grout's contact is made of.
+    if (kind === 'grout') {
+      ((project && project.anchors) || []).forEach(function (anchor) {
+        if (anchor.tail_end === 'grouted' && anchor.grout === id) structures.push(anchor.name);
+      });
+      return { structures: structures, stages: stages };
+    }
+    if (kind === 'interface') {
+      ((project && project.grout_sections) || []).forEach(function (grout) {
+        if (grout.interface === id) structures.push('grout ' + (grout.name || grout.id));
+      });
+    }
     var kinds = MADE_OF[kind];
     var names = {};
     ['beams', 'anchors', 'interfaces'].forEach(function (list) {
@@ -101,7 +118,8 @@ App.StructureMaterials = (function () {
   }
 
   /* One row of the property grid -- [label, shown, unit, read-only, editor] -- as the
-     window shows it: its editor's control, which runs `changed` after an edit. */
+     window shows it: its editor's control, which runs `changed` after an edit. The
+     anchor window shows a grout's interface material with it too (App.Anchors.open). */
   function gridRow(row, changed, say) {
     var label = row[0], editor = row[4];
     var key = el('div.pgrid-key', { text: label + (row[2] ? ' [' + row[2] + ']' : '') });
@@ -295,5 +313,5 @@ App.StructureMaterials = (function () {
     return shell;
   }
 
-  return { open: open, KINDS: KINDS, usersOf: usersOf };
+  return { open: open, KINDS: KINDS, usersOf: usersOf, gridRow: gridRow, freeId: freeId };
 })();

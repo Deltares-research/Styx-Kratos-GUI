@@ -704,9 +704,81 @@ class AnchorSection(KratosPropertySet):
     """Left None for a tendon, which takes no compression at all."""
 
 
+class GroutSection(KratosPropertySet):
+    """The grout body of a ground anchor: a reusable material, shared by every grouted
+    anchor installed with it (`Anchor.grout`).
+
+    A grouted anchor is two parts in the deck, as GeoMechanics' own `grouted_anchor`
+    test writes it: the free length, a truss of the anchor's tendon from the head to
+    where the grout begins, bonded to nothing on the way; and the grout body, a truss of
+    this material along the last `Anchor.grout_length` metres, on nodes of its own, tied
+    to the soil around it by a line interface (`core.kratos.writer._grout_bodies`).
+
+    `variables` are the body's truss (`YOUNG_MODULUS`, `DENSITY`, per anchor): the
+    composite stiffness of the tendon and the grout around it. Its `CROSS_AREA` is not
+    one of them: it is always that of the `diameter` (pi d^2 / 4), as the interface's
+    `GEO_CONTACT_SURFACE_PERIMETER` is always pi d, so the two cannot disagree. A
+    stiffer or softer body is a `YOUNG_MODULUS`. In 2D both are smeared over the
+    spacing of the anchor's tendon, as the tendon's own area is.
+
+    `interface` is the contact between the body and the soil, an interface material
+    (`InterfaceSection`). None is a contact derived from the soil the body runs
+    through, as an interface material that leaves its numbers out is, of the law
+    `contact_law`: elastic, its stiffness the soil's, or Coulomb, which slips at the
+    soil's strength reduced by its Rinter as well. A linear elastic soil has no strength
+    to give, so a Coulomb contact through one needs an interface material of its own.
+
+    The perimeter scaling needs a Kratos with `GEO_CONTACT_SURFACE_PERIMETER`
+    (KratosMultiphysics PR 14950); one without it refuses the deck.
+    """
+    id: Ident
+    name: str
+    constitutive_law: str = Field(default="TrussConstitutiveLaw", min_length=1)
+    diameter: float = Field(default=0.15, gt=0)
+    """Metres: the grout body's own diameter, which its area and perimeter are of."""
+    interface: Ident | None = None
+    """The interface material of the contact with the soil, or None for one derived from
+    the soil, of `contact_law`."""
+    contact_law: str = migration.INTERFACE_LAW
+    """The law of the contact derived from the soil: the elastic interface law, or a
+    Coulomb one (`migration.COULOMB_INTERFACE_LAWS`). Not read when `interface` names an
+    interface material, which has a law of its own."""
+
+    @field_validator("contact_law")
+    @classmethod
+    def _an_interface_law(cls, value: str) -> str:
+        laws = (migration.INTERFACE_LAW, *migration.COULOMB_INTERFACE_LAWS)
+        if value not in laws:
+            raise ValueError(f"a grout's contact law is one of {', '.join(laws)}, "
+                             f"not {value!r}")
+        return value
+
+    @model_validator(mode="after")
+    def _area_of_the_diameter(self) -> "GroutSection":
+        if "CROSS_AREA" in self.variables:
+            raise ValueError(
+                f"grout {self.id!r} has a CROSS_AREA; a grout body's area is that of its "
+                f"diameter, which is set instead (a stiffer body is a YOUNG_MODULUS)")
+        return self
+
+    @property
+    def perimeter(self) -> float:
+        """Metres: the grout body's skin per metre of its length, per anchor."""
+        return math.pi * self.diameter
+
+    @property
+    def area(self) -> float:
+        """Square metres: the grout body's section, per anchor."""
+        return math.pi * self.diameter ** 2 / 4.0
+
+
 AnchorEnd = Literal["free", "fixed"]
 """What an anchor end is joined to: the mesh ("free") -- for a head the structure it is
 on, or else the soil; for a tail the soil -- or nothing, held in place ("fixed")."""
+
+TailEnd = Literal["free", "fixed", "grouted"]
+"""What a 2D anchor's tail is joined to: as `AnchorEnd`, or the soil along a grout body
+("grouted", `Anchor.grout_length`)."""
 
 
 class Anchor(Base):
@@ -737,12 +809,19 @@ class Anchor(Base):
     "fixed": the head is in no element and held in place, and is not snapped onto a
     structure. A record that does not say is free, which is what every head was before
     the choice existed."""
-    tail_end: AnchorEnd = "fixed"
+    tail_end: TailEnd = "fixed"
     """"free": the tail is a node of the soil mesh. "fixed": the tail is in no element
-    and held in place. A new anchor is free (`core.model.drafts.anchor`,
-    `App.Anchors.draft`); a record that does not say is fixed, which is what every
-    anchor was before the choice existed, so a project saved then gives the same
-    results."""
+    and held in place. "grouted": the last `grout_length` metres are a grout body of
+    the material `grout`, tied to the soil along its length (`GroutSection`). A new
+    anchor is free (`core.model.drafts.anchor`, `App.Anchors.draft`); a record that does
+    not say is fixed, which is what every anchor was before the choice existed, so a
+    project saved then gives the same results."""
+    grout: Ident | None = None
+    """The grout material (`Project.grout_sections`) of a grouted tail. Kept when the
+    tail is made free or fixed, so switching back finds it again."""
+    grout_length: float = Field(default=0.0, ge=0)
+    """Metres, along the anchor from the tail towards the head: the grout body of a
+    grouted tail. The rest, from the head, is the free length."""
     active: bool = True
 
     @model_validator(mode="after")
@@ -753,7 +832,44 @@ class Anchor(Base):
             raise ValueError(f"anchor {self.id!r} must have a non-zero length")
         if not math.isfinite(self.prestress):
             raise ValueError(f"anchor {self.id!r} has a non-finite prestress")
+        if not math.isfinite(self.grout_length):
+            raise ValueError(f"anchor {self.id!r} has a non-finite grout length")
+        if self.grouted:
+            if self.grout is None:
+                raise ValueError(f"anchor {self.id!r} has a grouted tail but no grout "
+                                 "material")
+            if not 0.0 < self.grout_length < self.length - GROUT_FREE_MINIMUM:
+                raise ValueError(
+                    f"anchor {self.id!r} has a grout length of {self.grout_length:g} m; "
+                    f"it has to be more than 0 and leave a free length of at least "
+                    f"{GROUT_FREE_MINIMUM:g} m of the anchor's {self.length:g} m")
         return self
+
+    @property
+    def grouted(self) -> bool:
+        return self.tail_end == "grouted"
+
+    @property
+    def length(self) -> float:
+        return math.dist(self.head, self.tail)
+
+    @property
+    def grout_start(self) -> tuple[float, float]:
+        """Where the grout body begins: `grout_length` back from the tail towards the
+        head. The free length runs from the head to here."""
+        fraction = self.grout_length / self.length
+        return (self.tail[0] + (self.head[0] - self.tail[0]) * fraction,
+                self.tail[1] + (self.head[1] - self.tail[1]) * fraction)
+
+
+GROUT_FREE_MINIMUM = 0.01
+"""Metres: the shortest free length a grouted anchor may keep, so the free truss from
+the head to the grout body has a length."""
+
+GROUT_SUFFIX = "__grout"
+"""The key of a grouted anchor's grout body, after the anchor's id: the curve the soil
+mesh is given along it (`solid_model._embed_beams`) and the deck's parts of it
+(`core.kratos.writer._grout_bodies`). Not a part key: the anchor is the part."""
 
 
 
@@ -1991,6 +2107,7 @@ class StructuresUpdate(Base):
     beams: list[Beam | Panel | Member] | None = None
     anchor_sections: list[AnchorSection] | None = None
     anchors: list[Anchor | SpaceAnchor] | None = None
+    grout_sections: list[GroutSection] | None = None
     interface_sections: list[InterfaceSection] | None = None
     interfaces: list[Interface] | None = None
     normal_loads: list[NormalLoad] | None = None
@@ -2209,6 +2326,8 @@ class Project(Base):
     beams: list[Beam | Panel | Member] = Field(default_factory=list)
     anchor_sections: list[AnchorSection] = Field(default_factory=list)
     anchors: list[Anchor | SpaceAnchor] = Field(default_factory=list)
+    grout_sections: list[GroutSection] = Field(default_factory=list)
+    """The grout bodies a grouted anchor may be made of (`Anchor.grout`)."""
     # Interfaces are their own collection rather than a flag on the beam: one sheet pile
     # can carry a different contact on each face, and a free interface has no beam at
     # all. `part_keys()` gives each one a key beside the structures, so the tree, the
@@ -2677,6 +2796,7 @@ class Project(Base):
         _reject_duplicates([beam.id for beam in self.beams], "beam")
         _reject_duplicates([s.id for s in self.anchor_sections], "anchor section")
         _reject_duplicates([a.id for a in self.anchors], "anchor")
+        _reject_duplicates([s.id for s in self.grout_sections], "grout section")
 
         occupied = {
             "excavation", "wall", "struts", "anchors", "piles", "water", "wells",
@@ -2773,6 +2893,7 @@ class Project(Base):
                             f"anchor {anchor.id!r} {end} at ({x}, {y}) is joined to the "
                             "soil but lies above it"
                         )
+        self._check_grouted_anchors(extent)
         for anchor in self.space_anchors:
             for point in (anchor.head, anchor.tail):
                 if not extent.contains(*point):
@@ -3169,6 +3290,50 @@ class Project(Base):
     @property
     def space_anchors(self) -> list[SpaceAnchor]:
         return [a for a in self.anchors if isinstance(a, SpaceAnchor)]
+
+    def grout_section(self, section_id: str) -> GroutSection:
+        return next(s for s in self.grout_sections if s.id == section_id)
+
+    def grout_interface(self, grout: GroutSection) -> InterfaceSection:
+        """The interface material of `grout`'s contact with the soil: its own, or one of
+        `grout.contact_law` that takes its numbers from the soil (`GroutSection.interface`)."""
+        if grout.interface is not None:
+            return next(s for s in self.interface_sections if s.id == grout.interface)
+        return InterfaceSection(id=grout.id, name=f"{grout.name} skin",
+                                constitutive_law=grout.contact_law)
+
+    @property
+    def grouted_anchors(self) -> list[Anchor]:
+        """The active 2D anchors with a grouted tail: those with a grout body in the
+        section (`solid_model._embed_beams`) and in the deck."""
+        return [a for a in self.plane_anchors if a.active and a.grouted]
+
+    def _check_grouted_anchors(self, extent) -> None:
+        """A grouted anchor's grout material exists, and so does its contact; and an
+        active one's grout body lies in the soil, which it is tied to along its length.
+        A grout material in use is not deleted, nor the interface material it names."""
+        grouts = {s.id: s for s in self.grout_sections}
+        contacts = {s.id for s in self.interface_sections}
+        for grout in self.grout_sections:
+            if grout.interface is not None and grout.interface not in contacts:
+                raise ValueError(
+                    f"grout section {grout.id!r} references unknown interface section "
+                    f"{grout.interface!r}")
+        for anchor in self.plane_anchors:
+            if anchor.grout is not None and anchor.grout not in grouts:
+                if anchor.grouted:
+                    raise ValueError(
+                        f"anchor {anchor.id} references unknown grout section "
+                        f"{anchor.grout!r}")
+                # A grout kept for a tail that is not grouted now goes with its material.
+                anchor.grout = None
+            if not (anchor.active and anchor.grouted):
+                continue
+            for x, y in (anchor.grout_start, anchor.tail):
+                if y > extent.y_top:
+                    raise ValueError(
+                        f"anchor {anchor.id!r} has a grout body that is above the soil at "
+                        f"({x:g}, {y:g}); it is tied to the soil along its length")
 
     def anchor_on_structure(self, anchor: Anchor | SpaceAnchor) -> bool:
         """Whether the head of `anchor` is on a live structure, whose node it then

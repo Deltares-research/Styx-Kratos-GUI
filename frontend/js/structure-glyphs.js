@@ -12,7 +12,9 @@
    convention a geotechnical engineer reads at a glance:
 
      • sheet pile  a thick dark steel band;
-     • anchor      a thinner green band with a dot at each end;
+     • anchor      a thinner green band with a dot at each end, and over the
+                   last stretch of a grouted one a wide brown band, its grout
+                   body;
      • interface   a dashed purple line. One along a pile runs beside it, on the
                    face or faces it unglues (`side`); one on its own line runs
                    along that line.
@@ -37,7 +39,8 @@ App.StructureGlyphs = (function () {
   var STYLES = {
     pile:      { color: '#2b3442', width: 6, order: 30 },
     interface: { color: '#9b30d9', width: 3, dash: 9, gap: 6, order: 31 },
-    anchor:    { color: '#16804c', width: 3, dot: 3.5, order: 32 }
+    anchor:    { color: '#16804c', width: 3, dot: 3.5, order: 32 },
+    grout:     { color: '#9a6b2f', width: 9, order: 31 }
   };
 
   /* How far an interface's dashes sit from the middle of the pile they run along:
@@ -115,6 +118,20 @@ App.StructureGlyphs = (function () {
     return sides.map(function (side) {
       return { points: points, face: FACE[side], offset: BESIDE_PILE };
     });
+  }
+
+  /* The grout body of a grouted 2D `anchor` (core/model/schemas.py `Anchor`), in model
+     coordinates at depth `z`: from where the grout begins, `grout_length` back from the
+     tail, to the tail. None for an anchor whose tail is not grouted. */
+  function groutPaths(anchor, z) {
+    if (!anchor || anchor.tail_end !== 'grouted' || !anchor.head || !anchor.tail
+        || anchor.head.length !== 2 || !(anchor.grout_length > 0)) return [];
+    var dx = anchor.head[0] - anchor.tail[0], dy = anchor.head[1] - anchor.tail[1];
+    var length = Math.sqrt(dx * dx + dy * dy);
+    if (!(length > anchor.grout_length)) return [];
+    var f = anchor.grout_length / length;
+    return [{ points: [[anchor.tail[0] + dx * f, anchor.tail[1] + dy * f, z],
+                       [anchor.tail[0], anchor.tail[1], z]] }];
   }
 
   /* ── Triangles ── */
@@ -299,6 +316,7 @@ App.StructureGlyphs = (function () {
   return {
     STYLES: STYLES, BESIDE_PILE: BESIDE_PILE, BESIDE_LINE: BESIDE_LINE, MAX_DASHES: MAX_DASHES, FACE: FACE,
     kindOf: kindOf, edgePaths: edgePaths, interfacePaths: interfacePaths,
+    groutPaths: groutPaths,
     dashes: dashes, triangles: triangles, pixelSize: pixelSize, centreOf: centreOf,
     PICK_PX: PICK_PX, screenDistance: screenDistance, nearest: nearest
   };

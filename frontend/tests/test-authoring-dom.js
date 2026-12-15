@@ -644,6 +644,165 @@
     });
   });
 
+  test('the anchor window fills in a grouted tail\'s grout as it creates the anchor',
+       function () {
+    return withEnvironment(anchoredProject(2), function (ctx) {
+      App.Anchors.start();
+      var dialog = latest(ctx);
+      T.eq(field(dialog, 'Grout diameter').style.display, 'none',
+           'hidden while the tail is free');
+      change(field(dialog, 'Tail end'), 'grouted');
+      T.eq(field(dialog, 'Grout diameter').style.display, '');
+      T.eq(field(dialog, 'Grout').value, 'grout_1', 'a default grout for the first one');
+      T.eq(field(dialog, 'Grout diameter').value, '0.15');
+      T.eq(field(dialog, 'Grout contact').value, '', 'elastic, from the soil');
+      T.eq(Array.prototype.slice.call(field(dialog, 'Grout contact').options, 0, 2)
+             .map(function (option) { return option.text; }),
+           ['Elastic, from the soil', 'Coulomb, from the soil']);
+      T.eq(field(dialog, 'Grout CROSS_AREA').textContent, '0.01767 m²', 'of the diameter');
+      T.eq(field(dialog, 'Grout perimeter').textContent, '0.4712 m');
+      T.ok(/^0.007069 m²\/m and 0.1885 m\/m, over a spacing of 2.5 m/
+             .test(field(dialog, 'Per m of wall').textContent));
+      var diameter = field(dialog, 'Grout diameter');
+      diameter.value = '0.3';
+      diameter.dispatchEvent(new Event('input', { bubbles: true }));
+      T.eq(field(dialog, 'Grout CROSS_AREA').textContent, '0.07069 m²',
+           'the area follows the diameter as it is typed');
+      T.eq(field(dialog, 'Grout perimeter').textContent, '0.9425 m');
+      var spacing = field(dialog, 'Spacing');
+      spacing.value = '5';
+      spacing.dispatchEvent(new Event('input', { bubbles: true }));
+      T.ok(/^0.01414 m²\/m and 0.1885 m\/m, over a spacing of 5 m/
+             .test(field(dialog, 'Per m of wall').textContent), 'and the spacing');
+      spacing.value = '2.5';
+      field(dialog, 'Grout length').value = '4';
+      field(dialog, 'Grout name').value = 'Bulb';
+      field(dialog, 'Grout diameter').value = '0.2';
+      field(dialog, 'Grout YOUNG_MODULUS').value = '25000000000';
+      change(field(dialog, 'Grout contact'), '\u0000coulomb');
+      button(dialog, 'Save');
+      return drain().then(function () {
+        T.ok(dialog.closed, dialog.form.textContent);
+        var body = ctx.requests[0].body;
+        T.eq([body.anchors[0].tail_end, body.anchors[0].grout, body.anchors[0].grout_length],
+             ['grouted', 'grout_1', 4]);
+        var grout = body.grout_sections[0];
+        T.eq([body.grout_sections.length, grout.name, grout.diameter,
+              grout.variables.YOUNG_MODULUS, grout.interface],
+             [1, 'Bulb', 0.2, 25000000000, null]);
+        T.eq(grout.contact_law, 'GeoInterfaceCoulombLawPlaneStrain', 'Coulomb, from the soil');
+        T.ok(!('CROSS_AREA' in grout.variables), 'left to the diameter');
+      });
+    });
+  });
+
+  test('the anchor window makes a new grout material, the shared one left as it was',
+       function () {
+    var initial = anchoredProject(2);
+    initial.grout_sections = [{ id: 'grout_1', name: 'Shared grout', diameter: 0.15,
+                                interface: null, constitutive_law: 'TrussConstitutiveLaw',
+                                variables: { YOUNG_MODULUS: 3e10, DENSITY: 0 }, tables: {} }];
+    return withEnvironment(initial, function (ctx) {
+      App.Anchors.start();
+      var dialog = latest(ctx);
+      change(field(dialog, 'Tail end'), 'grouted');
+      T.eq(field(dialog, 'Grout name').value, 'Shared grout');
+      field(dialog, 'Grout diameter').value = '0.5';   // typed, then another grout chosen
+      change(field(dialog, 'Grout'), field(dialog, 'Grout').lastChild.value);
+      T.eq(field(dialog, 'Grout').value, 'grout_2');
+      T.eq(field(dialog, 'Grout diameter').value, '0.15', 'the new grout\'s own');
+      field(dialog, 'Grout diameter').value = '0.3';
+      change(field(dialog, 'Grout'), 'grout_1');
+      T.eq(field(dialog, 'Grout diameter').value, '0.5', 'what was typed for it is kept');
+      field(dialog, 'Grout diameter').value = '0.15';
+      change(field(dialog, 'Grout'), 'grout_2');
+      T.eq(field(dialog, 'Grout diameter').value, '0.3');
+      button(dialog, 'Save');
+      return drain().then(function () {
+        T.ok(dialog.closed, dialog.form.textContent);
+        var body = ctx.requests[0].body;
+        T.eq(body.anchors[0].grout, 'grout_2');
+        T.eq(body.grout_sections.map(function (g) { return [g.id, g.diameter]; }),
+             [['grout_1', 0.15], ['grout_2', 0.3]]);
+      });
+    });
+  });
+
+  test('a grout made in the anchor window and not kept is not saved', function () {
+    return withEnvironment(anchoredProject(2), function (ctx) {
+      App.Anchors.start();
+      var dialog = latest(ctx);
+      change(field(dialog, 'Tail end'), 'grouted');
+      change(field(dialog, 'Grout'), field(dialog, 'Grout').lastChild.value);
+      change(field(dialog, 'Grout'), 'grout_1');
+      button(dialog, 'Save');
+      return drain().then(function () {
+        T.eq(ctx.requests[0].body.grout_sections.map(function (g) { return g.id; }),
+             ['grout_1']);
+      });
+    });
+  });
+
+  test('the anchor window makes an interface material for a grout\'s contact', function () {
+    var real = App.Model;
+    var initial = anchoredProject(2);
+    initial.interface_sections = [Object.assign({ id: 'interfacesection_1' },
+                                                App.Interfaces.defaultSection(),
+                                                { name: 'Wall contact' })];
+    return withEnvironment(initial, function (ctx) {
+      App.Model.materialRows = real.materialRows;
+      App.Anchors.start();
+      var dialog = latest(ctx);
+      change(field(dialog, 'Tail end'), 'grouted');
+      var contact = field(dialog, 'Grout contact');
+      var holder = field(dialog, 'Interface material');
+      T.ok(holder.hidden, 'no numbers of its own for a contact derived from the soil');
+      T.eq(Array.prototype.map.call(contact.options, function (o) { return o.text; }),
+           ['Elastic, from the soil', 'Coulomb, from the soil', 'Wall contact',
+            'New interface material…']);
+      change(contact, contact.lastChild.value);
+      T.eq(contact.value, 'interfacesection_2');
+      T.eq(contact.selectedOptions[0].text, 'Grout body contact');
+      T.ok(!holder.hidden, 'its numbers are shown');
+      change(holder.querySelector('select'), App.Interfaces.COULOMB_LAW);
+      T.ok(/Strength/.test(holder.textContent), 'the rows follow the law');
+      var name = holder.querySelector('input');
+      name.value = 'Bulb skin';
+      name.dispatchEvent(new Event('change', { bubbles: true }));
+      T.eq(contact.selectedOptions[0].text, 'Bulb skin');
+      button(dialog, 'Save');
+      return drain().then(function () {
+        T.ok(dialog.closed, dialog.form.textContent);
+        var body = ctx.requests[0].body;
+        T.eq(body.grout_sections[0].interface, 'interfacesection_2');
+        T.eq(body.interface_sections.map(function (s) { return [s.id, s.name]; }),
+             [['interfacesection_1', 'Wall contact'], ['interfacesection_2', 'Bulb skin']]);
+        T.eq(body.interface_sections[1].constitutive_law, App.Interfaces.COULOMB_LAW);
+      });
+    });
+  });
+
+  test('an interface material made in the anchor window and not kept is not saved',
+       function () {
+    var real = App.Model;
+    return withEnvironment(anchoredProject(2), function (ctx) {
+      App.Model.materialRows = real.materialRows;
+      App.Anchors.start();
+      var dialog = latest(ctx);
+      change(field(dialog, 'Tail end'), 'grouted');
+      var contact = field(dialog, 'Grout contact');
+      change(contact, contact.lastChild.value);
+      change(contact, '');
+      T.ok(field(dialog, 'Interface material').hidden);
+      button(dialog, 'Save');
+      return drain().then(function () {
+        var body = ctx.requests[0].body;
+        T.eq(body.grout_sections[0].interface, null);
+        T.ok(!('interface_sections' in body), 'the interface library is left as it was');
+      });
+    });
+  });
+
   test('the 3D anchor window has a z for each end and no spacing', function () {
     return withEnvironment(anchoredProject(3), function (ctx) {
       App.Anchors.start();

@@ -20,8 +20,8 @@ from collections.abc import Sequence
 from typing import Any
 
 from core.model import polylines, soil_models, units
-from core.model.schemas import (Anchor, AnchorSection, BeamSection, Beam, Interface,
-                                InterfaceSection, Line, LineLoad, Material, Member, NormalLoad,
+from core.model.schemas import (GROUT_FREE_MINIMUM, Anchor, AnchorSection, BeamSection,
+                                Beam, GroutSection, Interface, InterfaceSection, Line, LineLoad, Material, Member, NormalLoad,
                                 Panel,
                                 PanelSection, PointLoad, Project, SoilLayer, SpaceAnchor,
                                 SeepageCondition, SurfaceLoad, WaterPressureCondition,
@@ -269,6 +269,12 @@ SECTION_DEFAULTS_SI: dict[str, dict[str, Any]] = {
                   "permeability": "Neutral",
                   "constitutive_law": "GeoIncrementalLinearElasticInterfaceLaw",
                   "variables": {}},
+    # A 150 mm grout body, its contact elastic and derived from the soil it runs through.
+    # Massless: the body takes the place of soil that already weighs what it does.
+    "grout": {"name": "Grout body", "diameter": 0.15, "interface": None,
+              "contact_law": "GeoIncrementalLinearElasticInterfaceLaw",
+              "constitutive_law": "TrussConstitutiveLaw",
+              "variables": {"YOUNG_MODULUS": 3.0e10, "DENSITY": 0.0}},
 }
 """A new section of each kind, in SI (`App.Beams.defaultSection`, `defaultPanelSection`,
 `App.Anchors.defaultSection`, `App.Interfaces.defaultSection`). The tendon's working
@@ -276,12 +282,14 @@ limit is a force and is stated in the project's force unit; a new interface sect
 takes the soil each stretch runs against."""
 
 SECTION_KINDS = {"beam": BeamSection, "panel": PanelSection, "anchor": AnchorSection,
-                 "interface": InterfaceSection}
+                 "interface": InterfaceSection, "grout": GroutSection}
 SECTION_FIELDS = {"beam": "beam_sections", "panel": "panel_sections",
-                  "anchor": "anchor_sections", "interface": "interface_sections"}
+                  "anchor": "anchor_sections", "interface": "interface_sections",
+                  "grout": "grout_sections"}
 """The project list each kind of section is kept in."""
 
-FIRST_SECTION = {"beam": "beamsection_1", "panel": "panelsection_1", "anchor": "tendon_1"}
+FIRST_SECTION = {"beam": "beamsection_1", "panel": "panelsection_1", "anchor": "tendon_1",
+                 "grout": "grout_1"}
 """The id a structure's section takes when the project has none of its kind yet; an
 interface's is the first free `interfacesection_<n>`."""
 
@@ -589,14 +597,17 @@ def _default_head(project: Project) -> list[float]:
 
 def anchor(project: Project, head=None, tail=None, *, id: str | None = None,
            name: str | None = None, section: str | None = None,
-           prestress: float = 0.0, head_end: str = "free", tail_end: str = "free"):
+           prestress: float = 0.0, head_end: str = "free", tail_end: str = "free",
+           grout: str | None = None, grout_length: float | None = None):
     """A new anchor from `head` to `tail` (`App.Anchors.draft`, `draftFromPoints`). A
     head near a structure is snapped onto it; one further away is a node of the soil
     mesh. Without a head it hangs a quarter of the way down the first structure, or sits
     in the middle of the soil when there is none; without a tail it rakes back and down
     from its head. Both ends are free -- attached to the mesh -- unless `head_end` or
     `tail_end` is "fixed": then that end is held in place, and a fixed head is not
-    snapped."""
+    snapped. A "grouted" tail (2D) is a grout body of the section `grout` -- the first
+    there is, or `FIRST_SECTION["grout"]` -- along the last `grout_length` metres,
+    a third of the anchor when not given (`App.Anchors.defaultGroutLength`)."""
     width = 2 if project.dimension == 2 else 3
     head = _default_head(project) if head is None else list(head)
     tail = _raked(project, head) if tail is None else list(tail)
@@ -614,6 +625,15 @@ def anchor(project: Project, head=None, tail=None, *, id: str | None = None,
     problem = tail_end_problem(project, tail_end, tail)
     if problem:
         raise DraftError(problem)
+    grouted: dict[str, Any] = {}
+    if tail_end == "grouted":
+        length = (default_grout_length(snapped, tail) if grout_length is None
+                  else grout_length)
+        problem = grout_problem(snapped, tail, length)
+        if problem:
+            raise DraftError(problem)
+        grouted = {"grout": grout or _first_section(project, "grout"),
+                   "grout_length": length}
     id, default_name = _named(id, [a.id for a in project.anchors], "anchor_", "Anchor")
     # Any: the one call below builds either, so its kind and coordinates are the
     # width's own -- which mypy cannot follow through the conditional.
@@ -623,11 +643,32 @@ def anchor(project: Project, head=None, tail=None, *, id: str | None = None,
                   section=section or _first_section(project, "anchor"),
                   head=snapped, tail=tuple(_round(value) for value in tail),
                   prestress=prestress, head_end=head_end, tail_end=tail_end,
-                  active=True)
+                  active=True, **grouted)
+
+
+def grout_problem(head, tail, grout_length: float) -> str | None:
+    """Why a grouted tail cannot have `grout_length`, or None (`App.Anchors.groutProblem`):
+    the grout body has a length, and leaves the free truss from the head one too."""
+    whole = math.dist(head, tail)
+    if not (math.isfinite(grout_length) and 0.0 < grout_length < whole - GROUT_FREE_MINIMUM):
+        return (f"The grout length has to be more than 0 and less than the anchor's "
+                f"{whole:.3g} m, leaving it a free length.")
+    return None
+
+
+def default_grout_length(head, tail) -> float:
+    """Metres: the grout body a new grouted tail gets, a third of the anchor in whole
+    metres, or half a very short one (`App.Anchors.defaultGroutLength`)."""
+    whole = math.dist(head, tail)
+    third = max(1, math.floor(whole / 3 + 0.5))
+    return third if third < whole - GROUT_FREE_MINIMUM else math.floor(whole * 500 + 0.5) / 1000
 
 
 ANCHOR_ENDS = ("free", "fixed")
 """What an anchor end is joined to (`schemas.AnchorEnd`)."""
+
+TAIL_ENDS = ("free", "fixed", "grouted")
+"""What a 2D anchor's tail is joined to (`schemas.TailEnd`)."""
 
 
 def head_problem(project: Project, head, head_end: str = "free") -> str | None:
@@ -655,9 +696,10 @@ def tail_end_problem(project: Project, tail_end: str, tail) -> str | None:
     section the model's top is otherwise open, for a fixed strut end in the air above
     the pit. Whether there really is soil at the tail is only known once the model is
     built; the export says so if there is not (`core.kratos.writer._anchor_ties`)."""
-    if tail_end not in ANCHOR_ENDS:
-
-        return "The tail end is free or fixed."
+    if tail_end == "grouted" and project.dimension != 2:
+        return "Only an anchor in a 2D section has a grouted tail; it is free or fixed."
+    if tail_end not in TAIL_ENDS:
+        return "The tail end is free, fixed or grouted."
     if tail_end == "free" and tail[1] > project.extent().y_top:
         return ("A free anchor tail must be in the soil. Move the tail down, "
                 "or make the tail end fixed.")

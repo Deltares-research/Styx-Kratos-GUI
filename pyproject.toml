@@ -69,6 +69,9 @@ filterwarnings = [
     # pytest-base-url is not installed) as an instance method, which pytest 9.2
     # deprecates. Only the browser and e2e tiers request it.
     "ignore:Session-scoped fixtures defined as instance methods are deprecated:pytest.PytestRemovedIn10Warning",
+    # fastapi's telemetry imports opentelemetry._logs, which opentelemetry 1.46 (pulled in
+    # unpinned through fastapi) deprecates for opentelemetry.logs. fastapi's to move.
+    "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning",
 ]
 
 # ── coverage, for `pytest --cov` (plan/alpha-test-plan.md Task 0.5) ─────────
