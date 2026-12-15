@@ -412,9 +412,8 @@
   });
 
   test('the form will not save a load with no magnitude given', function () {
-    /* Blank on a new load rather than pre-filled with nought, so the pressure is
-       something stated rather than something walked past -- and Number('') would
-       read an empty box as a load of zero. */
+    /* Nought on a new load, as a new point or line load's force is. A box cleared by
+       hand is still refused: Number('') would read it as a load of zero. */
     var saved = { Api: App.Api, PROJECT: App.PROJECT, NORMAL_LOADS: App.NORMAL_LOADS,
                   Dialogs: App.Dialogs };
     var spec = null, called = false;
@@ -427,7 +426,8 @@
       var body = document.createElement('div');
       spec.build(body);
       var pressure = body.querySelectorAll('input[data-number]')[4];
-      T.eq(pressure.value, '', 'nothing pre-filled to accept by accident');
+      T.eq(pressure.value, '0', 'nought on a new load');
+      pressure.value = '';
 
       var save = spec.buttons.filter(function (b) { return b.label === 'Save'; })[0];
       save.onClick();
@@ -500,6 +500,9 @@
       domain: { x0: 0, x1: 50, z0: 0, z1: 40, y_top: 0, y_bottom: -25 },
       materials: [], loads: [], beams: [], beam_sections: [],
       water: { y: -3.5, specific_weight: 10.0 },
+      // What a normal load is drawn on: no soil is built here, so the drawn lines.
+      lines: [{ id: 'line_1', name: 'Slope', points: [[4, 0], [9, -3]] },
+              { id: 'line_2', name: 'Step', points: [[0, -2], [5, -2], [5, 0]] }],
       normal_loads: [{ id: 'normalload_1', name: 'Face', kind: 'normal',
                        points: [[10, 0], [10, -6]], fluid_pressure_type: 'Hydrostatic',
                        pressure: 0, active: true }]

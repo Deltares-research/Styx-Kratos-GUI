@@ -386,7 +386,8 @@ def test_a_run_in_progress_is_read_as_far_as_its_complete_lines(runs_root):
     assert running["running"] is True and running["failed_at"] is None
     assert len(running["iterations"]) == 1
     assert finished["running"] is False
-    assert finished["failed_at"] == {"index": 1, "of": 2, "name": "1_Initial"}
+    assert finished["failed_at"] == {"index": 1, "of": 2, "name": "1_Initial",
+                                     "reason": "error"}
 
 
 def test_a_run_with_no_log_has_no_data(runs_root):

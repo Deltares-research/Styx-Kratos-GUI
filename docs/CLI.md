@@ -102,6 +102,7 @@ Genuchten soil.
 | `results fields\|field\|at RUN ... [--stage S]` | What a stage can show, one field (`--csv` for every value), every field at one node |
 | `results members\|profile RUN ...` | The walls and interfaces the run wrote curves for, and one quantity along one, stage by stage (`--csv`) |
 | `results convergence RUN [--stage S]` | How the solver converged, read off the run's log: a row per stage, or per iteration of one stage (`iter.` counts in the stage, `run` over all stages; `--csv`) |
+| `results log RUN [--tail N]` | What Kratos wrote while the run went on: the last N lines of its log (40 by default, `0` for all) |
 | `results get\|archive RUN ...` | A copy of one file of a run, or the whole run as a zip |
 | `picture geometry\|mesh P ...` | Save a picture of the model or its mesh, as the GUI's camera button does. See [Pictures](#pictures). |
 | `picture stage P [--stage S\|all]` | Save a picture of one stage, or of every stage (the default) |
@@ -350,7 +351,7 @@ kratos-cli mesh pit.json --body-size sheet 0.5
 - **Where a new one goes.** A structure given no geometry is put where the GUI's tool
   puts a new one: a sheet pile down the middle of the section to half its depth, a wall
   across the middle of the site, an anchor a quarter of the way down the first pile and
-  raking back 8 m across and 6 m down, with the tail on whole metres, an interface on the first pile, a 20 kN load.
+  raking back 8 m across and 6 m down, with the tail on whole metres, an interface on the first pile, a point or line load of nought and a 20 kN/m2 surface load.
 - **Ids and names.** Other commands and the stages refer to a record by its id. `--name`
   is what the GUI shows and what the Kratos files call it. With no id typed, the name is
   the id too: `load add line --name Heavy` makes a load whose id is `Heavy`. This holds
@@ -798,6 +799,12 @@ kratos-cli results field D:/copied/Pit_A_2026-10-12_09-14 uy   # a run anywhere
 - **`--stage`** takes a stage's number, as `results show` lists it, or words of its name.
   Without it, the last stage that wrote results is read, which is where the GUI's Results
   mode opens a run.
+- **A run that failed.** `results show` marks the stage where the calculation failed as
+  *not converged, not final* (or *failed* or *stopped*), and the stages after it as *not
+  run*. Its last line says where and why. If Kratos wrote steps of that stage before it
+  stopped, `results field` and `results at` read its last converged step and start with a
+  warning that these results are not final. If it wrote none, the stage is marked *no
+  results* and cannot be read.
 - **Pictures.** The command line gives numbers and CSV files. To see a field drawn on the
   mesh, or a profile as a plot, open the run in the GUI's Results mode: start the GUI with
   the same `KRATOS_GUI_RUNS` as the run was made with.
@@ -879,6 +886,8 @@ viewport's. A command can also be typed with a leading `_` in the box (`_mesh`).
 | `results convergence stage S` | `kratos-cli results convergence RUN --stage S` |
 | `results convergence csv` | `kratos-cli results convergence RUN --csv FILE` (with `--stage S` when the window shows one stage alone) |
 | `results convergence svg`, `results convergence png`, `results convergence pdf` | — the viewport's: a picture of the convergence plot |
+| `results log` | `kratos-cli results log RUN` |
+| `results log save` | `kratos-cli results get RUN kratos.log` |
 | `results files` | `kratos-cli results files RUN` |
 | `results get <file>` | `kratos-cli results get RUN FILE` |
 | `results zip`, `results archive` | `kratos-cli results archive RUN` |

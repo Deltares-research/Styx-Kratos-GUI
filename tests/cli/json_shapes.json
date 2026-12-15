@@ -148,7 +148,8 @@
    "thickness": "number",
    "x0": "number",
    "x1": "number",
-   "y": "number"
+   "y": "number",
+   "y1": "null"
   }
  ],
  "material list": [

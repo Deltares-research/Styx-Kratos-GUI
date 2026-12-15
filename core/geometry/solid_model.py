@@ -468,10 +468,17 @@ def _build_display_only(project: Project, dim: int = 3,
         elif load.kind == "line":
             z0, depth = ((d.z0, d.dz) if dim == 2
                          else (project.cut_at() - load.thickness / 2.0, load.thickness))
-            loads[load.id] = [gmsh.model.occ.addBox(
+            # Laid along the loaded line: a box as long as the line, turned up to its
+            # slope about its start.
+            rise = load.end_y - load.y
+            box = gmsh.model.occ.addBox(
                 load.x0, load.y, z0,
-                load.x1 - load.x0, load.thickness, depth,
-            )]
+                math.hypot(load.x1 - load.x0, rise), load.thickness, depth,
+            )
+            if rise:
+                gmsh.model.occ.rotate([(3, box)], load.x0, load.y, z0, 0, 0, 1,
+                                      math.atan2(rise, load.x1 - load.x0))
+            loads[load.id] = [box]
         elif dim == 3 and load.kind == "surface":
             # `ground_y`, not `d.y_top`: the symbol belongs on top of the model, and a
             # drawn embankment puts that above the layer block.
@@ -544,13 +551,17 @@ def _fragment(owners: dict[int, set[str]], dim: int = 3) -> dict[int, set[str]]:
     return rebuilt
 
 
-def _load_footprint_tools(project: Project, dim: int) -> list[tuple[int, int]]:
+def _load_footprint_tools(project: Project, dim: int,
+                          onto: Callable[[float, float], tuple[float, float]] | None = None
+                          ) -> list[tuple[int, int]]:
     """One boundary-coincident entity per active load, in this dimension's coordinates.
 
     A 2D load record is dimension-native `(x, y)`, so the tool is placed at the section
     offset along z -- the same world position `meshing.loaded_elements` reads a point
-    load back at.
+    load back at. `onto` puts a point of a sloping line load onto the soil's line
+    (`_onto_soil`); unchanged when not given.
     """
+    onto = onto or (lambda x, y: (x, y))
     tools: list[tuple[int, int]] = []
     cut = project.cut_at() if dim == 3 else 0.0
 
@@ -566,9 +577,17 @@ def _load_footprint_tools(project: Project, dim: int) -> list[tuple[int, int]]:
         # `meshing.loaded_elements` reads it back the same way in both.
         if load.kind == "point":
             tools.append((0, point(load.x, load.y)))
-        elif load.kind == "line":
+        elif load.kind == "line" and load.level:
             tools.append((1, gmsh.model.occ.addLine(point(load.x0, load.y),
                                                     point(load.x1, load.y))))
+        elif load.kind == "line" and dim == 2:
+            # A sloping line was drawn on the soil's lines as the GUI shows them,
+            # rounded to 4 decimals, so its ends are put back onto the soil's own line
+            # first, or the tool would run beside the edge rather than along it. In a
+            # solid model it applies no force (`writer._load_conditions` says so), and
+            # is not imprinted.
+            (xa, ya), (xb, yb) = onto(load.x0, load.y), onto(load.x1, load.end_y)
+            tools.append((1, gmsh.model.occ.addLine(point(xa, ya), point(xb, yb))))
         elif dim == 3 and load.kind == "surface":
             # A pad lies flat on the ground, so its footprint is in the x-z plane at
             # the load's own elevation. `occ.addRectangle` only builds in x-y, so the
@@ -630,7 +649,9 @@ def _imprint_load_footprints(project: Project, owners: dict[int, set[str]],
     """
     if not owners:
         return owners
-    tools = _load_footprint_tools(project, dim)
+    sloping = dim == 2 and any(load.active and load.kind == "line" and not load.level
+                               for load in project.loads_for(dim))
+    tools = _load_footprint_tools(project, dim, _onto_soil(owners) if sloping else None)
     if not tools:
         return owners
 

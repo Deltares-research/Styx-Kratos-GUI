@@ -310,6 +310,128 @@ def test_a_line_drawn_in_the_section_splits_the_soil(app_page, live_server):
     assert app_page.errors == []
 
 
+def test_an_interface_is_drawn_along_a_line_and_its_direction_picks_the_face(
+        app_page, live_server):
+    """The Create interface tool: each typed point is moved onto a line of the model --
+    here the built boundary between two layers, and a sheet pile -- and the way it is
+    drawn picks the face: the face left of the drawing direction is the positive one."""
+    url = live_server["url"] + "/api/project"
+    project = soil_lines.model(**soil_lines.wall(points=((14.0, 0.0), (14.0, -8.0))))
+    answer = app_page.request.put(url, data=project.model_dump_json(),
+                                  headers={"Content-Type": "application/json"})
+    assert answer.status == 200
+    app_page.evaluate("App.Viewport.refresh()")
+    app_page.wait_for_function("App.Viewport.builtSections() && App.PROJECT.beams.length",
+                               timeout=LONG)
+    app_page.evaluate("App.setMode('structures')")
+
+    def draw(points):
+        app_page.evaluate("App.runAction({action: 'interface'})")
+        for x, y in points:
+            command(app_page, f"{x:g} {y:g}")
+        command(app_page, "")
+        app_page.locator(".dialog .mesh-settings-message").wait_for(state="visible")
+        return app_page.locator(".dialog .mesh-settings-message").inner_text()
+
+    # Along the boundary between Top and Low, toward +x; the first point is typed 0.3 m
+    # off it, and lands on it.
+    note = draw([(2, -3.7), (8, -4)])
+    assert "Drawn to the right: the positive interface, on the face above" in note
+    app_page.locator(".dialog button", has_text="Save").click()
+    held = stored(app_page, url, lambda p: len(p.get("interfaces") or []) == 1)
+    (free,) = held["interfaces"]
+    assert free["structure"] is None and free["side"] == "above"
+    assert free["points"] == [[2.0, -4.0], [8.0, -4.0]]
+
+    # Up the pile from its toe: the negative-going way, so its left face.
+    note = draw([(14, -8), (14, 0)])
+    assert "Drawn upward" in note and "left face of Pile" in note
+    app_page.locator(".dialog button", has_text="Save").click()
+    held = stored(app_page, url, lambda p: len(p.get("interfaces") or []) == 2)
+    on_pile = held["interfaces"][1]
+    assert on_pile["structure"] == "pile" and on_pile["side"] == "left"
+    assert on_pile["stretch"] is None
+
+    # The ground surface is the outer boundary, with soil on one side only: a point
+    # typed on it lands on the nearest line inside the soil instead.
+    app_page.evaluate("App.runAction({action: 'interface'})")
+    command(app_page, "3 0")
+    assert "Placed vertex at 3, -4" in log_text(app_page)
+    app_page.keyboard.press("Escape")
+    assert app_page.errors == []
+
+
+def test_loads_are_drawn_on_the_lines_of_the_model(app_page, live_server):
+    """The three load tools: each typed point is moved onto a line of the model. A point
+    load lands on the boundary between two layers, a line load's second end is held on
+    the line of its first, and a normal load that cuts across the soil is refused."""
+    url = live_server["url"] + "/api/project"
+    project = soil_lines.model(**soil_lines.wall(points=((14.0, 0.0), (14.0, -8.0))))
+    answer = app_page.request.put(url, data=project.model_dump_json(),
+                                  headers={"Content-Type": "application/json"})
+    assert answer.status == 200
+    app_page.evaluate("App.Viewport.refresh()")
+    app_page.wait_for_function("App.Viewport.builtSections() && App.PROJECT.beams.length",
+                               timeout=LONG)
+    app_page.evaluate("App.setMode('structures')")
+
+    def value(label):
+        app_page.locator(".dialog").last.wait_for(state="visible")
+        return app_page.evaluate("""(label) => {
+            const dialogs = document.querySelectorAll('.dialog');
+            const labels = dialogs[dialogs.length - 1].querySelectorAll('label.mesh-setting-label');
+            const found = Array.from(labels).find((node) => node.textContent === label);
+            return found ? found.nextElementSibling.value : null;
+        }""", label)
+
+    # Point load: typed 0.3 m above the boundary between Top and Low, it lands on it.
+    app_page.evaluate("App.runAction({action: 'createPointLoad'})")
+    command(app_page, "5 -3.7")
+    assert (value("x"), value("y")) == ("5", "-4")
+    assert (value("qx"), value("qy")) == ("0", "0"), "no force until one is given"
+    app_page.locator(".dialog").last.locator(
+        "xpath=.//label[normalize-space()='qy']/following-sibling::*[1]").fill("-50")
+    app_page.locator(".dialog button", has_text="Save").click()
+    held = stored(app_page, url, lambda p: len(p.get("loads") or []) == 1)
+    assert (held["loads"][0]["x"], held["loads"][0]["y"]) == (5.0, -4.0)
+    assert held["loads"][0]["components"] == [0.0, -50.0]
+
+    # Line load: the first end lands on the ground; the second, typed nearer the
+    # boundary between the layers, stays on the ground with the first.
+    app_page.evaluate("App.runAction({action: 'createLineLoad'})")
+    command(app_page, "2 -0.5")
+    command(app_page, "8 -3.5")
+    assert (value("x min"), value("x max"), value("y")) == ("2", "8", "0")
+    app_page.locator(".dialog button", has_text="Save").click()
+    held = stored(app_page, url, lambda p: len(p.get("loads") or []) == 2)
+    line = held["loads"][1]
+    assert (line["kind"], line["x0"], line["x1"], line["y"]) == ("line", 2.0, 8.0, 0.0)
+
+    # Normal load: straight down from the ground to the boundary cuts across Top, and is
+    # refused; along the boundary it is made.
+    app_page.evaluate("App.runAction({action: 'createNormalLoad'})")
+    for typed in ("3 0", "3 -4", ""):
+        command(app_page, typed)
+    assert "cuts across the soil" in log_text(app_page)
+    app_page.evaluate("App.runAction({action: 'createNormalLoad'})")
+    for typed in ("3 -3.8", "9 -4.2", ""):
+        command(app_page, typed)
+    rows = app_page.locator(".dialog .line-point")
+    rows.first.wait_for(state="visible")
+    assert [[rows.nth(i).locator("input").nth(k).input_value() for k in (0, 1)]
+            for i in range(rows.count())] == [["3", "-4"], ["9", "-4"]]
+    app_page.evaluate("""() => {
+        const dialogs = document.querySelectorAll('.dialog');
+        const labels = dialogs[dialogs.length - 1].querySelectorAll('label.mesh-setting-label');
+        Array.from(labels).find((node) => node.textContent === 'Pressure')
+          .nextElementSibling.value = '10';
+    }""")
+    app_page.locator(".dialog button", has_text="Save").click()
+    held = stored(app_page, url, lambda p: len(p.get("normal_loads") or []) == 1)
+    assert held["normal_loads"][0]["points"] == [[3.0, -4.0], [9.0, -4.0]]
+    assert app_page.errors == []
+
+
 def test_a_soil_surface_drawn_in_the_section_opens_its_window_on_the_corners(
         app_page, live_server):
     """Soil > Create soil surface… in 2D: three clicks and Enter draw the outline, and the
@@ -540,7 +662,7 @@ def test_a_saved_line_and_a_renamed_part_are_undone_and_redone(app_page, live_se
     url = live_server["url"]
     open_project(app_page, url, soil_lines.model())
     app_page.evaluate("App.setMode('structures');"
-                      " App.runAction({action: 'createLineByCoordinates'})")
+                      " App.Lines.typed()")
     rows = app_page.locator(".dialog .line-point")
     rows.first.wait_for(state="visible")
     for row, (x, y) in zip((rows.nth(0), rows.nth(1)), ((5, 0), (5, -4))):

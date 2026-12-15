@@ -191,6 +191,7 @@ window.EDITS_FIXTURE =
           "x0": 6.0,
           "x1": 60.0,
           "y": 0.0,
+          "y1": null,
           "thickness": 0.15,
           "components": [
             0.0,
@@ -753,6 +754,7 @@ window.EDITS_FIXTURE =
           "x0": 6.0,
           "x1": 60.0,
           "y": 0.0,
+          "y1": null,
           "thickness": 0.15,
           "components": [
             0.0,
@@ -1371,6 +1373,7 @@ window.EDITS_FIXTURE =
           "x0": 6.0,
           "x1": 60.0,
           "y": 0.0,
+          "y1": null,
           "thickness": 0.15,
           "components": [
             0.0,
@@ -1933,6 +1936,7 @@ window.EDITS_FIXTURE =
           "x0": 6.0,
           "x1": 60.0,
           "y": 0.0,
+          "y1": null,
           "thickness": 0.15,
           "components": [
             0.0,
@@ -2460,6 +2464,7 @@ window.EDITS_FIXTURE =
           "x0": 6.0,
           "x1": 60.0,
           "y": 0.0,
+          "y1": null,
           "thickness": 0.15,
           "components": [
             0.0,
@@ -3045,6 +3050,7 @@ window.EDITS_FIXTURE =
             "x0": 6.0,
             "x1": 60.0,
             "y": 0.0,
+            "y1": null,
             "thickness": 0.15,
             "components": [
               0.0,
@@ -3090,6 +3096,7 @@ window.EDITS_FIXTURE =
             "x0": 6.0,
             "x1": 60.0,
             "y": 0.0,
+            "y1": null,
             "thickness": 0.15,
             "components": [
               0.0,
@@ -3132,6 +3139,7 @@ window.EDITS_FIXTURE =
             "x0": 6.0,
             "x1": 60.0,
             "y": 0.0,
+            "y1": null,
             "thickness": 0.15,
             "components": [
               0.0,
@@ -3215,6 +3223,7 @@ window.EDITS_FIXTURE =
             "x0": 6.0,
             "x1": 60.0,
             "y": 0.0,
+            "y1": null,
             "thickness": 0.15,
             "components": [
               0.0,
@@ -3767,6 +3776,7 @@ window.EDITS_FIXTURE =
             "x0": 6.0,
             "x1": 60.0,
             "y": 0.0,
+            "y1": null,
             "thickness": 0.15,
             "components": [
               0.0,
@@ -3813,6 +3823,7 @@ window.EDITS_FIXTURE =
             "x0": 6.0,
             "x1": 60.0,
             "y": 0.0,
+            "y1": null,
             "thickness": 0.15,
             "components": [
               0.0,
