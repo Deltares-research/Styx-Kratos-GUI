@@ -16,6 +16,7 @@ of its own, or removes it and leaves a void (`Project.split_soil`).
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 from cli.terminal.files import add_project, add_writing, read, written
 from cli.terminal.output import Answer, CommandError
@@ -54,9 +55,14 @@ def register(commands, common: argparse.ArgumentParser) -> None:
             help="the soil models (--model), each with its parameters and defaults in "
                  "the project's units")
     action(material, common, "udsm", list_udsm, writes=False,
-           help="the UDSM models (--udsm) in the libraries that come with Styx, each with "
-                "its parameters: the KEY=VALUE words a UDSM soil takes, and their start "
-                "values in the project's units")
+           help="the UDSM models (--udsm) in the libraries that come with Styx and those "
+                "you added, each with its parameters: the KEY=VALUE words a UDSM soil "
+                "takes, and their start values in the project's units")
+    udsm_add = action(material, common, "udsm-add", add_udsm, writes=False,
+                      help="add a UDSM library (.dll) of your own, for every project on "
+                           "this computer, and list its models as `udsm` does; one added "
+                           "before under the same name is replaced")
+    udsm_add.add_argument("file", help="the library, a .dll file")
     add = action(material, common, "add", add_material, variables=True,
                   help="a soil: the blank soil Create soil makes, or a library preset, of a "
                        "soil model, then NAME=VALUE variables of its own")
@@ -270,11 +276,13 @@ def _udsm_name(variables: dict) -> str:
     return f" {model.name} ({model.id})" if model is not None else ""
 
 
-def list_udsm(args: argparse.Namespace) -> Answer:
-    system = read(args).unit_system
+def _udsm_lines(models: list[udsm.Model], system: str) -> list[str]:
+    """Each model with its KEY=VALUE words and start values, as `material udsm` lists
+    them."""
     lines = []
-    for model in udsm.models():
-        lines.append(f"{model.id}  {model.name}  ({model.file}, UDSM_NUMBER {model.number})")
+    for model in models:
+        lines.append(f"{model.id}  {model.name}  ({model.file}, UDSM_NUMBER {model.number}"
+                     + (", added by you)" if model.own else ")"))
         for i, p in enumerate(model.parameters):
             unit = udsm.unit_label(p, system)
             value = soil_models.udsm_default(model, i, system)
@@ -282,8 +290,28 @@ def list_udsm(args: argparse.Namespace) -> Answer:
                          + f"  ({p.label})")
         if not model.known:
             lines.append("  No start values are known for this model: give every value.")
+    return lines
+
+
+def list_udsm(args: argparse.Namespace) -> Answer:
+    lines = _udsm_lines(udsm.models(), read(args).unit_system)
     lines += [f"Left out: {problem}" for problem in udsm.problems()]
     return Answer(data=udsm.table(), lines=lines or ["No UDSM models on this system."])
+
+
+def add_udsm(args: argparse.Namespace) -> Answer:
+    """Keep the library `args.file` with those the user added (`udsm.add`), as the
+    material window's list does, and list its models."""
+    system = read(args).unit_system
+    path = Path(args.file).expanduser()
+    if not path.is_file():
+        raise CommandError(f"there is no file {args.file}")
+    added = udsm.add(path.name, path.read_bytes())
+    if added.problem:
+        raise CommandError(added.problem)
+    return Answer(data={**udsm.table(), "added": [m.id for m in added.models]},
+                  lines=[f"Added {path.name}, for every project on this computer:"]
+                  + _udsm_lines(added.models, system))
 
 
 def list_models(args: argparse.Namespace) -> Answer:

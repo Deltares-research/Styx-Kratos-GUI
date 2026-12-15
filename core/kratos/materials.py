@@ -314,7 +314,7 @@ def _udsm_variables(material: Material, variables: dict, k0: bool, derived: list
         warnings.append(
             f"{label}: UDSM_NAME {material.variables.get('UDSM_NAME')!r} with UDSM_NUMBER "
             f"{material.variables.get('UDSM_NUMBER')!r} is not a library that comes with "
-            "Styx; it is written as given, and Kratos opens it from the folder the deck "
+            "Styx or that you added; it is written as given, and Kratos opens it from the folder the deck "
             "runs in.")
     else:
         variables["UDSM_NAME"] = f"{udsm.DECK_FOLDER}/{model.file}"

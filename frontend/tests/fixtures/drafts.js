@@ -1124,7 +1124,7 @@ window.DRAFTS_FIXTURE =
           "SATURATED_SATURATION": 1.0,
           "RESIDUAL_SATURATION": 1e-10
         },
-        "note": "Filled in from the User-defined (UDSM) defaults: UDSM_NAME, UDSM_NUMBER, IS_FORTRAN_UDSM, UMAT_PARAMETERS, INDEX_OF_UMAT_C_PARAMETER, INDEX_OF_UMAT_PHI_PARAMETER, GEO_DRAINAGE_TYPE, DENSITY_SOLID, POROSITY, RETENTION_LAW, SATURATED_SATURATION, RESIDUAL_SATURATION."
+        "note": "Filled in from the User-defined defaults: UDSM_NAME, UDSM_NUMBER, IS_FORTRAN_UDSM, UMAT_PARAMETERS, INDEX_OF_UMAT_C_PARAMETER, INDEX_OF_UMAT_PHI_PARAMETER, GEO_DRAINAGE_TYPE, DENSITY_SOLID, POROSITY, RETENTION_LAW, SATURATED_SATURATION, RESIDUAL_SATURATION."
       },
       {
         "title": "a Mohr-Coulomb soil made UDSM",
@@ -1184,7 +1184,7 @@ window.DRAFTS_FIXTURE =
           "INDEX_OF_UMAT_C_PARAMETER": 3,
           "INDEX_OF_UMAT_PHI_PARAMETER": 4
         },
-        "note": "Filled in from the User-defined (UDSM) defaults: UDSM_NAME, UDSM_NUMBER, IS_FORTRAN_UDSM, UMAT_PARAMETERS, INDEX_OF_UMAT_C_PARAMETER, INDEX_OF_UMAT_PHI_PARAMETER."
+        "note": "Filled in from the User-defined defaults: UDSM_NAME, UDSM_NUMBER, IS_FORTRAN_UDSM, UMAT_PARAMETERS, INDEX_OF_UMAT_C_PARAMETER, INDEX_OF_UMAT_PHI_PARAMETER."
       },
       {
         "title": "a UDSM soil without parameters gets its own model's",
@@ -1231,7 +1231,7 @@ window.DRAFTS_FIXTURE =
             0.0
           ]
         },
-        "note": "Filled in from the User-defined (UDSM) defaults: UDSM_NAME, UDSM_NUMBER, IS_FORTRAN_UDSM, UMAT_PARAMETERS."
+        "note": "Filled in from the User-defined defaults: UDSM_NAME, UDSM_NUMBER, IS_FORTRAN_UDSM, UMAT_PARAMETERS."
       },
       {
         "title": "a UDSM soil's parameters left out on purpose",
@@ -2317,6 +2317,7 @@ window.DRAFTS_FIXTURE =
             1.0,
             0.0
           ],
+          "own": false,
           "roles": {
             "YOUNG_MODULUS": 1,
             "POISSON_RATIO": 2,
@@ -2395,6 +2396,7 @@ window.DRAFTS_FIXTURE =
             0.0,
             0.0
           ],
+          "own": false,
           "roles": {},
           "parameters": [
             {

@@ -36,3 +36,23 @@ def unknown() -> udsm.Model:
                                        "parameters": [{"name": "1. @l#*", "unit": "-"},
                                                       {"name": "2. p_ref", "unit": "F/L^2#"},
                                                       {"name": "3. t_ref", "unit": "T"}]})
+
+
+EMPTY = b"no models"
+BROKEN = b"broken"
+
+
+def read_as_mohr_coulomb(monkeypatch, own_folder) -> None:
+    """Any library reads as the Mohr-Coulomb one, on any system, and one added is kept in
+    `own_folder`: for a test of adding a library of one's own (`udsm.add`). A library whose
+    bytes are `BROKEN` cannot be read, and one whose bytes are `EMPTY` holds no model."""
+    monkeypatch.setenv(udsm.OWN_ENV, str(own_folder))
+    monkeypatch.setattr(udsm, "loadable", lambda path: path)
+
+    def read(path):
+        data = path.read_bytes()
+        if data == BROKEN:
+            raise udsm.LibraryError(f"{path.name} cannot be read: no getmodelcount")
+        return {"models": [] if data == EMPTY else [MOHR_COULOMB_READ]}
+
+    monkeypatch.setattr(udsm, "read", read)

@@ -12,6 +12,8 @@ import json
 import math
 import sys
 
+from pathlib import Path
+
 import pytest
 
 from core import session
@@ -175,6 +177,105 @@ def test_a_failure_is_said_in_our_own_words(monkeypatch, tmp_path, failure, said
     assert udsm.scan() == ([], [said])
 
 
+# ── A library of the user's own ─────────────────────────────────────────────
+
+@pytest.fixture
+def own(monkeypatch, tmp_path):
+    """The folder a library the user adds is kept in; any library reads as Mohr-Coulomb."""
+    folder = tmp_path / "own"
+    fakes.read_as_mohr_coulomb(monkeypatch, folder)
+    return folder
+
+
+def test_a_library_of_one_s_own_is_kept_and_listed_with_those_of_styx(own):
+    added = udsm.add("Own.dll", b"library")
+
+    assert added.problem is None
+    assert [(m.id, m.file, m.own) for m in added.models] == [("Own:1", "Own.dll", True)]
+    assert (own / "Own.dll").read_bytes() == b"library"
+    assert [p.name for p in own.iterdir()] == ["Own.dll"], "nothing else is left behind"
+    found, problems = udsm.scan()
+    assert [(m.id, m.own) for m in found] == [("MohrCoulomb64:1", False), ("Own:1", True)]
+    assert problems == []
+    assert udsm.table(found, problems)["models"][1]["own"] is True
+
+
+def test_a_deck_takes_a_library_of_one_s_own_from_where_it_is_kept(own):
+    model = udsm.add("Own.dll", b"library").models[0]
+
+    assert udsm.path(model) == own / "Own.dll"
+    assert udsm.deck_files(model) == {"udsm/Own.dll": str(own / "Own.dll")}
+
+
+def test_a_library_of_one_s_own_starts_at_zeros(own):
+    model = udsm.add("Own.dll", b"library").models[0]
+
+    assert not model.known and model.roles == {}
+    assert model.defaults == (0.0,) * 8
+
+
+def test_a_library_added_again_replaces_the_one_before(own):
+    udsm.add("Own.dll", b"one")
+    assert udsm.add("Own.dll", b"two").problem is None
+    assert (own / "Own.dll").read_bytes() == b"two"
+
+
+def test_a_library_that_cannot_be_read_is_not_kept_and_replaces_nothing(own):
+    udsm.add("Own.dll", b"one")
+
+    assert udsm.add("Bad.dll", fakes.BROKEN).problem == "Bad.dll cannot be read"
+    assert udsm.add("Own.dll", fakes.BROKEN).problem == "Own.dll cannot be read"
+    assert [p.name for p in own.iterdir()] == ["Own.dll"]
+    assert (own / "Own.dll").read_bytes() == b"one"
+
+
+@pytest.mark.parametrize("name, said", [
+    ("notes.txt", "notes.txt is not a UDSM library: choose a .dll file"),
+    ("", "The file is not a UDSM library: choose a .dll file"),
+    (".hidden.dll", ".hidden.dll is not a UDSM library: choose a .dll file"),
+    ("mohrcoulomb64.DLL", "mohrcoulomb64.DLL comes with Styx already: rename your library to add it"),
+])
+def test_a_file_that_is_no_library_to_add_is_refused(own, name, said):
+    assert udsm.add(name, b"library") == udsm.Added([], said)
+    assert not own.exists() or list(own.iterdir()) == []
+
+
+def test_a_library_is_kept_under_its_own_name_only(own):
+    assert udsm.add("C:\\Users\\me\\..\\Own.dll", b"library").problem is None
+    assert [p.name for p in own.iterdir()] == ["Own.dll"]
+
+
+def test_a_library_with_no_soil_model_is_not_kept(own):
+    assert udsm.add("Empty.dll", fakes.EMPTY).problem == "Empty.dll holds no soil model"
+    assert list(own.iterdir()) == []
+
+
+def test_a_library_of_one_s_own_by_a_name_of_styx_is_left_out(own):
+    own.mkdir()
+    (own / "MohrCoulomb64.dll").write_bytes(b"library")
+    assert [m.own for m in udsm.scan()[0]] == [False]
+
+
+def test_the_libraries_of_one_s_own_are_in_the_home_folder_unless_set(monkeypatch):
+    monkeypatch.delenv(udsm.OWN_ENV)
+    assert udsm.own_folder() == Path.home() / "KratosGUI" / "udsm"
+
+
+@windows
+def test_a_real_library_of_one_s_own_is_read_before_it_is_kept(monkeypatch, tmp_path):
+    monkeypatch.setenv(udsm.OWN_ENV, str(tmp_path))
+    data = (udsm.FOLDER / "MohrCoulomb64.dll").read_bytes()
+
+    added = udsm.add("MyMohrCoulomb.dll", data)
+    junk = udsm.add("Junk.dll", b"not a library")
+
+    assert added.problem is None
+    assert [(m.id, m.name, len(m.parameters), m.own) for m in added.models] == \
+        [("MyMohrCoulomb:1", "Mohr-Coulomb", 8, True)]
+    assert junk == udsm.Added([], "Junk.dll cannot be read")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["MyMohrCoulomb.dll"]
+
+
 @windows
 def test_the_library_says_what_the_fake_says():
     """`tests/fakes/udsm.py` is what the library itself answers."""
@@ -292,7 +393,7 @@ def test_a_soil_made_a_udsm_model_takes_its_start_values_and_the_keys_given():
     assert material.constitutive_law == UDSM_2D
     assert material.variables["UMAT_PARAMETERS"][2] == 5000.0
     assert "YOUNG_MODULUS" not in material.variables
-    assert notes[0].startswith("Filled in from the User-defined (UDSM) defaults: UDSM_NAME")
+    assert notes[0].startswith("Filled in from the User-defined defaults: UDSM_NAME")
 
 
 def test_a_udsm_model_with_another_law_is_refused():

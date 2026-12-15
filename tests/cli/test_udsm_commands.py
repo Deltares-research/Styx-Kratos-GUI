@@ -1,6 +1,6 @@
-"""`material udsm`, and `material add|set --udsm` with a UDSM model's KEY=VALUE words:
-the UDSM models of the libraries that come with Styx, in the terminal as in the material
-window. The models come from `tests/fakes/udsm.py`, so these run on every system."""
+"""`material udsm`, `material udsm-add`, and `material add|set --udsm` with a UDSM model's
+KEY=VALUE words: the UDSM models of the libraries that come with Styx and those the user
+added, in the terminal as in the material window. The models come from `tests/fakes/udsm.py`, so these run on every system."""
 
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ def test_material_add_of_a_udsm_model_with_its_parameters(cli, site):
     assert clay.variables["UMAT_PARAMETERS"] == [3.0e7, 0.3, 1000.0, 33.0, 0.0, 1000.0, 1.0,
                                                  0.0]
     assert "Still to fill in" not in ran.out
-    assert ("clay  clay  User-defined (UDSM) Mohr-Coulomb (MohrCoulomb64:1) "
+    assert ("clay  clay  User-defined Mohr-Coulomb (MohrCoulomb64:1) "
             "(SmallStrainUDSM2DPlaneStrainLaw)") in cli("material", site, "list").out
 
 
@@ -79,3 +79,35 @@ def test_material_set_refuses_an_unknown_udsm_model_and_a_value_that_is_no_numbe
 
     assert unknown.code != 0 and "there is no UDSM model 'Creep:1'" in unknown.err
     assert text.code != 0 and "c must be a number" in text.err
+
+
+def test_material_udsm_add_keeps_a_library_and_lists_its_models(cli, site, monkeypatch,
+                                                                tmp_path):
+    from tests.fakes import udsm as fakes_
+    fakes_.read_as_mohr_coulomb(monkeypatch, tmp_path / "own")
+    library = tmp_path / "Own.dll"
+    library.write_bytes(b"library")
+
+    ran = cli("material", site, "udsm-add", library)
+
+    assert ran.code == 0, ran.err
+    assert "Added Own.dll, for every project on this computer:" in ran.out
+    assert "Own:1  Mohr-Coulomb  (Own.dll, UDSM_NUMBER 1, added by you)" in ran.out
+    assert "  E = 0 Pa  (E)" in ran.out
+    assert "No start values are known for this model: give every value." in ran.out
+    assert (tmp_path / "own" / "Own.dll").read_bytes() == b"library"
+
+
+def test_material_udsm_add_refuses_as_the_window_does(cli, site, monkeypatch, tmp_path):
+    """The same words as POST /api/udsm/libraries: both are `udsm.add`'s."""
+    from tests.fakes import udsm as fakes_
+    fakes_.read_as_mohr_coulomb(monkeypatch, tmp_path / "own")
+    library = tmp_path / "Bad.dll"
+    library.write_bytes(fakes_.BROKEN)
+
+    ran = cli("material", site, "udsm-add", library)
+    missing = cli("material", site, "udsm-add", tmp_path / "None.dll")
+
+    assert ran.code != 0 and "Bad.dll cannot be read" in ran.err
+    assert udsm.add("Bad.dll", fakes_.BROKEN).problem == "Bad.dll cannot be read"
+    assert missing.code != 0 and "there is no file" in missing.err

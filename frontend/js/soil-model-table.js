@@ -600,7 +600,7 @@ App.SOIL_MODEL_TABLE =
       ]
     },
     "udsm": {
-      "label": "User-defined (UDSM)",
+      "label": "User-defined",
       "laws": {
         "2": "SmallStrainUDSM2DPlaneStrainLaw",
         "3": "SmallStrainUDSM3DLaw"

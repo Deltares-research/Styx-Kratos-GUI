@@ -342,7 +342,7 @@ MODELS: dict[str, SoilModel] = {
             ("Initial stresses", _initial_stresses()),
         )),
     UDSM: SoilModel(
-        id=UDSM, label="User-defined (UDSM)",
+        id=UDSM, label="User-defined",
         laws={2: "SmallStrainUDSM2DPlaneStrainLaw", 3: "SmallStrainUDSM3DLaw"},
         old_laws={},
         # No stiffness and no strength: the library holds those, in UMAT_PARAMETERS.
