@@ -229,8 +229,14 @@ def scan() -> tuple[list[Model], list[str]]:
             continue
         try:
             answer = read(target)
-        except (LibraryError, OSError, ValueError) as failure:
+        except LibraryError as failure:
             problems.append(str(failure))
+            continue
+        except OSError:
+            problems.append(f"{target.name} cannot be opened")
+            continue
+        except ValueError:
+            problems.append(f"{target.name} gave an answer that cannot be read")
             continue
         found.extend(model(path.name, entry) for entry in answer["models"])
     return found, problems

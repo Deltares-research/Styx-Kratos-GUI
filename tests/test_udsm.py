@@ -131,6 +131,25 @@ def test_a_library_that_cannot_be_read_is_said(monkeypatch, tmp_path):
     assert problems[0].startswith("Broken.dll cannot be read: ")
 
 
+@pytest.mark.parametrize("failure, said", [
+    (PermissionError(13, "Access is denied", "C:/secret/Broken.dll"),
+     "Broken.dll cannot be opened"),
+    (ValueError("Expecting value: line 1 column 1 (char 0)"),
+     "Broken.dll gave an answer that cannot be read"),
+])
+def test_a_failure_is_said_in_our_own_words(monkeypatch, tmp_path, failure, said):
+    """The list goes to the browser and the CLI: no system error text in it."""
+    (tmp_path / "Broken.dll").write_bytes(b"")
+    monkeypatch.setattr(udsm, "FOLDER", tmp_path)
+    monkeypatch.setattr(udsm.sys, "platform", "win32")
+
+    def fail(_path):
+        raise failure
+
+    monkeypatch.setattr(udsm, "read", fail)
+    assert udsm.scan() == ([], [said])
+
+
 @windows
 def test_the_library_says_what_the_fake_says():
     """`tests/fakes/udsm.py` is what the library itself answers."""
