@@ -335,12 +335,14 @@ SLOW_RESIDUALS = (
     "print('[kratos-gui] stage begin 1/1 1_Flow', flush=True)\n"
     "print('GeoMechanics Analysis: Analysis -START-', flush=True)\n"
     "for n in range(3):\n"
+    "    time.sleep(0.4)\n"
     "    print(f'RESIDUAL CRITERION:  :: [ Obtained ratio = {10.0 ** -n:g}; Expected ratio"
     " = 0.01; Absolute norm = 1; Expected norm =  1e-09]', flush=True)\n"
-    "    time.sleep(0.4)\n"
     "print('RESIDUAL CRITERION: Convergence is achieved', flush=True)\n"
     "print('[kratos-gui] stage end 1/1 1_Flow', flush=True)\n")
-"""A stand-in that prints three residuals, 0.4 s apart, in one stage."""
+"""A stand-in that solves three iterations, 0.4 s each, in one stage. As Kratos does, it
+says the last one converged on the line right after its residuals: `Follower` waits one
+look for that line, not for a pause between the two."""
 
 
 def test_follow_prints_each_iteration_on_stderr_and_keeps_stdout_the_answer(
