@@ -60,6 +60,9 @@ App.Calculate = (function () {
          and no solid -- and so is the first sentence, so the GUI, `kratos-cli check`
          and the server's 422 say it the same way. What follows it is the GUI's own
          way to fix it, where the CLI names `layer add`.
+     *   soil with no material yet, by the names the server publishes
+         (`Project.soil_without_material`), in the words of `core.model.drafts.no_material`
+         (`noMaterial`), and then the GUI's own way to give one.
      *   a stage tree with no single order (`App.Stages.branchProblem`).
 
      A deck case is always worth a try: the server runs its files as they are, and
@@ -80,6 +83,22 @@ App.Calculate = (function () {
          + 'add a layer with Modify soil layers…, or create a soil ' + noun + '.';
   }
 
+  /* Why the model cannot be calculated yet, or null: soil with no material, named as
+     the Model explorer names it. The words of `core.model.drafts.no_material`, which
+     the export, the server and `kratos-cli check` give (tests/test_draft_parity.py
+     holds the two to the same text). */
+  function noMaterial(project) {
+    var names = (project && project.soil_without_material) || [];
+    if (!names.length) return null;
+    var listed = names.length === 1 ? names[0]
+      : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+    return listed + (names.length === 1 ? ' has' : ' have') + ' no material yet: every '
+         + 'soil needs one before the model is exported or calculated.';
+  }
+
+  var GIVE_A_MATERIAL = ' Select it in the Model explorer and choose its Material in the '
+                      + 'Selection explorer, or in Modify soil layers….';
+
   function state(project, running) {
     if (running) return { ok: false, running: true, reason: RUNNING };
     if (!project) return { ok: false, running: false, reason: 'Loading the project…' };
@@ -87,6 +106,8 @@ App.Calculate = (function () {
     if (!(project.soil_body_keys || []).length && !(project.custom_parts || []).length) {
       return { ok: false, running: false, reason: nothingToMesh(project) };
     }
+    var missing = noMaterial(project);
+    if (missing) return { ok: false, running: false, reason: missing + GIVE_A_MATERIAL };
     var branched = App.Stages && App.Stages.branchProblem
       ? App.Stages.branchProblem(project) : null;
     if (branched) return { ok: false, running: false, reason: branched };
@@ -361,7 +382,7 @@ App.Calculate = (function () {
   }
 
   return { run: run, request: request, results: results, meshed: meshed, noMesh: noMesh,
-           state: state, running: running, onChange: onChange,
+           noMaterial: noMaterial, state: state, running: running, onChange: onChange,
            stop: stop, askStop: askStop, stopping: isStopping, onStop: onStop,
            STOP_TIP: STOP_TIP };
 })();

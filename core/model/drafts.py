@@ -39,6 +39,10 @@ Kratos' reference, so the soil weighs DENSITY_SOLID g -- 17 kN/m3 -- above and b
 water alike. What the GUI gives a layer that has no soil to be of; a soil the user
 creates starts blank (`soil`)."""
 
+NO_MATERIAL = "no material yet"
+"""What a layer or a soil surface with no material is said to have, in the lists of
+kratos-cli and the GUI's windows and explorers (`App.NO_MATERIAL`)."""
+
 LAYER_THICKNESS = 5.0
 """How thick the soil dialog's Add makes a new layer, in metres."""
 
@@ -205,11 +209,11 @@ def reads_flow(project: Project) -> bool:
         return False
 
 
-def layer(project: Project, id: str, material: str, *, name: str | None = None,
+def layer(project: Project, id: str, material: str | None, *, name: str | None = None,
           bottom: float | None = None, thickness: float | None = None) -> SoilLayer:
     """A new layer under the stack: its top is the last layer's bottom -- the top of the
     domain for the first -- and its bottom is `bottom`, or `thickness` below its top
-    (5 m, as the soil dialog's Add makes it)."""
+    (5 m, as the soil dialog's Add makes it). With no `material`, it has none yet."""
     top = project.layers[-1].bottom if project.layers else project.domain.y_top
     if bottom is None:
         bottom = top - (LAYER_THICKNESS if thickness is None else thickness)
@@ -680,6 +684,25 @@ def anchor_soil_warning(project: Project, anchor) -> str | None:
            else "or make those ends fixed")
     return (f"The free {names} of anchor {anchor.id} {'is' if one else 'are'} {where}. "
             f"Before you calculate, add soil{' there' if soil else ''}, {fix}.")
+
+
+def no_material(project: Project) -> str | None:
+    """Why `project` cannot be exported or calculated yet, or None: soil that has no
+    material (`Project.soil_without_material`). A layer or a soil surface may be drawn
+    before there is a material, and is meshed and shown in grey, but Kratos needs the
+    properties of every soil.
+
+    One rule for every way in, as `core.session.nothing_to_mesh` is: the export
+    (`core.kratos.writer`), `POST /api/export/mdpa` and `/api/calculate`, `kratos-cli
+    check`, `export` and `calculate`, and the GUI's Calculate button, which reads the
+    same published list (`App.Calculate.state`). Each adds its own hint on how to give a
+    material."""
+    names = project.soil_without_material
+    if not names:
+        return None
+    listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    return (f"{listed} {'has' if len(names) == 1 else 'have'} no material yet: every soil "
+            "needs one before the model is exported or calculated.")
 
 
 # Interfaces and normal loads -- plane strain only

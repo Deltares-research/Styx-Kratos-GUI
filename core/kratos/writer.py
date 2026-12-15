@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 
 import gmsh
 
-from core.model import polylines, stages
+from core.model import drafts, polylines, stages
 from core.geometry import solid_model, meshing
 from core.kratos import condition_checks
 from core.kratos import deck_files, interfaces
@@ -253,8 +253,9 @@ def export_project(project: Project, settings: MeshRequest | None = None,
 
 
 def _export(project: Project, settings: MeshRequest, include_materials: bool) -> dict:
-    # Before meshing: a flow project that cannot run says so without the wait.
-    refused = condition_checks.flow_refusal(project)
+    # Before meshing: soil with no material yet, and a flow project that cannot run, say
+    # so without the wait.
+    refused = drafts.no_material(project) or condition_checks.flow_refusal(project)
     if refused:
         raise ExportError(refused)
     # A groundwater flow deck is the soil alone, of water pressure elements: no
@@ -2958,7 +2959,7 @@ def _water_by_stage(project: Project, dim: int, resolved: list[Resolved],
     lines = {line.id: line for line in project.water_lines()}
     soil_nodes = set().union(*body_nodes.values()) if body_nodes else set()
     bodies = [key for key in [key for key, *_ in project.soil_bodies()]
-              + [part.key for part in project.custom_parts if part.mat is not None]
+              + [part.key for part in project.custom_parts if part.soil]
               if key in body_nodes]
 
     entries: list[Entry] = []

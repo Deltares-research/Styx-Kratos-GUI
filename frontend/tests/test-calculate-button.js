@@ -47,6 +47,20 @@
          'a section draws a soil surface, not a volume');
   });
 
+  test('calculate state: soil with no material yet is refused by name, in the CLI\'s words', function () {
+    var one = project({ soil_without_material: ['Soil_1'] });
+    var two = project({ soil_without_material: ['Soil_1', 'Bank', 'Peat'] });
+    // core.model.drafts.no_material; tests/test_draft_parity.py holds the two together.
+    T.eq(App.Calculate.noMaterial(one), 'Soil_1 has no material yet: every soil needs one '
+         + 'before the model is exported or calculated.');
+    T.ok(App.Calculate.noMaterial(two).indexOf('Soil_1, Bank and Peat have no material') === 0);
+    T.eq(App.Calculate.noMaterial(project({})), null);
+    var now = App.Calculate.state(one, false);
+    T.eq([now.ok, now.running], [false, false]);
+    T.ok(now.reason.indexOf(App.Calculate.noMaterial(one)) === 0, now.reason);
+    T.ok(/Selection explorer/.test(now.reason), 'and how to give one: ' + now.reason);
+  });
+
   test('calculate state: a solid of its own is something to mesh', function () {
     var drawn = project({ soil_body_keys: [], custom_parts: [{ key: 'drawn_0' }] });
     T.eq(App.Calculate.state(drawn, false).ok, true);

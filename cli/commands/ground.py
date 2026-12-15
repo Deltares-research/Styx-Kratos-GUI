@@ -23,6 +23,7 @@ from cli.terminal.words import (NAME_HELP, action, assignments, coordinates, edi
                                 file_of, id_help, named_ids, noun)
 from core import session
 from core.model import drafts, soil_models, units
+from core.model.drafts import NO_MATERIAL
 from core.model.schemas import Project
 
 
@@ -74,7 +75,9 @@ def register(commands, common: argparse.ArgumentParser) -> None:
                   help="a layer under the stack, down to --bottom or --thickness below "
                        "the last one (default 5 m)")
     add.add_argument("id", nargs="?", help=id_help())
-    add.add_argument("--material", required=True)
+    add.add_argument("--material", help="its material; without one the layer has no "
+                     "material yet, and `layer set --material` gives it one before you "
+                     "calculate")
     add.add_argument("--name", help=NAME_HELP)
     depth = add.add_mutually_exclusive_group()
     depth.add_argument("--bottom", type=float, help="its bottom")
@@ -216,7 +219,8 @@ def list_bodies(args: argparse.Namespace) -> Answer:
     rows = [{"key": key, "label": project.soil_body_labels[key],
              "material": materials[key]} for key in project.soil_body_keys]
     return Answer(data=rows, lines=[
-        f"{row['key']}  {row['label']}  ·  {project.material(row['material']).name}"
+        f"{row['key']}  {row['label']}  ·  "
+        f"{project.material(row['material']).name if row['material'] else NO_MATERIAL}"
         for row in rows] or ["No soil bodies yet."])
 
 
@@ -382,7 +386,8 @@ def list_layers(args: argparse.Namespace) -> Answer:
     project = read(args)
     lines = []
     for layer in project.layers:
-        lines.append(f"{layer.id}  {layer.name}  of {layer.mat}: "
+        lines.append(f"{layer.id}  {layer.name}  "
+                     f"{f'of {layer.mat}' if layer.mat else NO_MATERIAL}: "
                      f"{layer.top:g} .. {layer.bottom:g}")
     return Answer(data=[layer.model_dump(mode="json") for layer in project.layers],
                   lines=lines or ["No layers yet."])
@@ -392,7 +397,8 @@ def list_layers(args: argparse.Namespace) -> Answer:
 def add_layer(args: argparse.Namespace) -> Answer:
     project = session.add_layer(read(args), args.id, args.material,
                                 name=args.name, bottom=args.bottom, thickness=args.thickness)
-    return edited(args, project, f"added layer {args.id}")
+    return edited(args, project, f"added layer {args.id}"
+                  + ("" if args.material else f", with {NO_MATERIAL}"))
 
 
 def update_layer(args: argparse.Namespace) -> Answer:
@@ -422,8 +428,8 @@ def list_parts(args: argparse.Namespace) -> Answer:
     project = read(args)
     labels = session.part_names(project)
     for part in project.custom_parts:
-        if part.mat:
-            labels[part.key] += f" (soil of {part.mat})"
+        if part.soil:
+            labels[part.key] += f" (soil of {part.mat})" if part.mat else f" (soil, {NO_MATERIAL})"
     stageable = project.stageable_keys()
     keys = list(dict.fromkeys([*project.part_keys(), *stageable]))
     rows = [{"key": key, "label": labels.get(key, key), "stageable": key in stageable}

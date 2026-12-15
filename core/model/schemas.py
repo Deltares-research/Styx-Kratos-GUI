@@ -45,6 +45,9 @@ GIVEN_BODY_NAME = re.compile(r"Part \d+")
 says its layer's or soil surface's name before it (`soil_body_labels`); a body the user
 renamed is called by its new name alone."""
 
+NO_MATERIAL_COLOR = "#b4b4b4"
+"""The grey of a soil that has no material yet (`App.NO_MATERIAL`)."""
+
 ATTACHMENT_TOLERANCE = 1e-6
 """Metres. How close an anchor head must be to a sheet pile to count as on it."""
 
@@ -65,8 +68,15 @@ class CustomPart(Base):
     reads it again when the part's .brep is gone (`core.scripting.with_solids`)."""
     # A drawn or imported solid becomes *soil* once it is given a material: it then
     # carries the same strength/stiffness/permeability set as a stack layer and is
-    # meshed as a soil body. Left unset, the part stays plain display geometry.
+    # meshed as a soil body. Left unset, the part stays plain display geometry, unless
+    # it was drawn as soil (`soil`).
     mat: Ident | None = None
+    soil: bool = False
+    """Whether the part is soil: meshed as a soil body, cut by lines, listed under Soil.
+    A part with a material always is. A soil surface drawn before there is a material
+    is soil with no material yet (`Project.soil_without_material`): it is drawn and
+    meshed, and the export refuses it until it has one. A part with neither stays plain
+    display geometry, as a `volume add` with no `--material` makes it."""
     bbox: tuple[float, float, float, float, float, float] | None = None
     """Where this part is, as (xmin, ymin, zmin, xmax, ymax, zmax) in metres.
 
@@ -75,15 +85,23 @@ class CustomPart(Base):
     reopening every .brep. Optional: a project saved before this was recorded still
     loads, and simply contributes nothing to the extent."""
 
+    @model_validator(mode="before")
+    @classmethod
+    def _a_material_makes_soil(cls, value: object) -> object:
+        """A part with a material is soil, also in a file written before `soil` existed."""
+        if isinstance(value, dict) and value.get("mat") is not None and not value.get("soil"):
+            return {**value, "soil": True}
+        return value
+
     def section_outline(self) -> tuple[tuple[tuple[float, float], ...], float, float] | None:
         """Its outline in the x-y section and the z range it spans, when a line can cut it,
         else None.
 
-        A line cuts soil, so the part needs a material, and it cuts across z, so the part
+        A line cuts soil, so the part must be soil (`soil`), and it cuts across z, so the part
         has to be a prism along z: a `polygon_extrude` swept along z from corners at one z,
         which every 2D soil surface is (`drafts.section_prism`), or a `box`. An imported
         solid, a cylinder or a prism swept another way is left whole."""
-        if self.mat is None or not self.recipe:
+        if not self.soil or not self.recipe:
             return None
         recipe = self.recipe
         try:
@@ -242,7 +260,9 @@ class Material(KratosPropertySet):
 class SoilLayer(Base):
     id: Ident
     name: str
-    mat: Ident
+    mat: Ident | None = None
+    """The material it is made of. None: no material yet. The layer is still soil, drawn
+    and meshed, and the export refuses it until it has one (`Project.soil_without_material`)."""
     top: float       # level (y) of the layer's top, m
     bottom: float    # level (y) of the layer's bottom, m
 
@@ -377,11 +397,25 @@ class SoilPiece(NamedTuple):
         return self.part.label
 
     @property
-    def owner_mat(self) -> str:
+    def owner_mat(self) -> str | None:
         if self.layer is not None:
             return self.layer.mat
-        assert self.part is not None and self.part.mat is not None
+        assert self.part is not None
         return self.part.mat
+
+
+def _piece_label(piece: SoilPiece) -> str:
+    """What the Model explorer calls a soil body (`Project.soil_body_labels`)."""
+    if piece.body is None:
+        return piece.owner_name
+    if GIVEN_BODY_NAME.fullmatch(piece.body.name):
+        return f"{piece.owner_name} · {piece.body.name}"
+    return piece.body.name
+
+
+def _piece_material(piece: SoilPiece) -> str | None:
+    """The material of a soil body: its own, or its layer's or surface's."""
+    return piece.body.mat if piece.body and piece.body.mat else piece.owner_mat
 
 
 class Excavation(Base):
@@ -2274,6 +2308,7 @@ class Project(Base):
         `extra: forbid` would refuse it over values the server itself produced.
         """
         derived = ("soil_body_keys", "soil_body_labels", "soil_body_materials",
+                   "soil_without_material",
                    "stageable_parts", "model_strategies", "flow_strategies")
         if not isinstance(value, dict) or not any(k in value for k in derived):
             return value
@@ -2452,7 +2487,7 @@ class Project(Base):
         or `INTERPOLATE`: a body's own entry, else its layer's. The bodies are the keys
         `soil_bodies` and the custom soil parts have, which the deck writes."""
         bodies = [key for key, *_ in self.soil_bodies()]
-        bodies += [part.key for part in self.custom_parts if part.mat is not None]
+        bodies += [part.key for part in self.custom_parts if part.soil]
         out = {}
         for key in bodies:
             water = self.soil_water.get(key, self.soil_water.get(key.partition("__")[0]))
@@ -2664,7 +2699,7 @@ class Project(Base):
 
         known = {m.id for m in self.materials}
         for layer in self.layers:
-            if layer.mat not in known:
+            if layer.mat is not None and layer.mat not in known:
                 raise ValueError(f"layer {layer.id} references unknown material {layer.mat!r}")
         for part in self.custom_parts:
             if part.mat is not None and part.mat not in known:
@@ -3078,9 +3113,10 @@ class Project(Base):
                    for beam in self.sheet_piles if beam.active)
 
     def has_soil(self) -> bool:
-        """Whether there is any soil yet: a layer, or a drawn or imported part with a
-        material. A project with neither is the empty site a new project opens on."""
-        return bool(self.layers) or any(part.mat is not None for part in self.custom_parts)
+        """Whether there is any soil yet: a layer, or a soil surface or volume, with a
+        material or not yet (`CustomPart.soil`). A project with neither is the empty site
+        a new project opens on."""
+        return bool(self.layers) or any(part.soil for part in self.custom_parts)
 
     def anchor_soil_ends(self, anchor: Anchor | SpaceAnchor
                          ) -> list[tuple[str, tuple[float, ...]]]:
@@ -3246,24 +3282,32 @@ class Project(Base):
         Published beside `soil_body_keys` rather than derived in the browser, for the same
         reason: the split is this class's to describe.
         """
-        def label(piece: SoilPiece) -> str:
-            if piece.body is None:
-                return piece.owner_name
-            if GIVEN_BODY_NAME.fullmatch(piece.body.name):
-                return f"{piece.owner_name} · {piece.body.name}"
-            return piece.body.name
-
-        return {piece.key: label(piece) for piece in self.split_soil()}
+        return {piece.key: _piece_label(piece) for piece in self.split_soil()}
 
     @computed_field  # type: ignore[prop-decorator]
     @property
-    def soil_body_materials(self) -> dict[str, str]:
+    def soil_body_materials(self) -> dict[str, str | None]:
         """The material of each soil body, keyed by part key: its own, or its layer's.
+        None for a body with no material yet (`soil_without_material`).
 
         Published beside `soil_body_labels`, for the Model explorer's rows."""
-        return {piece.key: (piece.body.mat if piece.body and piece.body.mat
-                            else piece.owner_mat)
-                for piece in self.split_soil()}
+        return {piece.key: _piece_material(piece) for piece in self.split_soil()}
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def soil_without_material(self) -> list[str]:
+        """The soil that has no material yet, by the names the Model explorer shows: a
+        layer or a soil surface, or each piece of one that a line cut. Kratos needs a
+        material for every soil, so the export and Calculate refuse while this is not
+        empty (`core.model.drafts.no_material`).
+
+        Published, so the GUI's Calculate button names the same soil the server and
+        `kratos-cli check` do, without working out the split itself."""
+        pieces = self.split_soil()
+        names = [_piece_label(piece) for piece in pieces if _piece_material(piece) is None]
+        cut = {piece.part.key for piece in pieces if piece.part is not None}
+        return names + [part.label for part in self.custom_parts
+                        if part.soil and part.mat is None and part.key not in cut]
 
     def _soil_cutters(self) -> tuple[regions.Polyline, ...]:
         """What cuts the layers: the lines and the sheet piles, a pile that is switched off
@@ -3369,11 +3413,11 @@ class Project(Base):
 
     def soil_part_keys(self) -> list[str]:
         """What a condition on a soil part may name: each layer, each body cut off a
-        layer, and each custom part that has a material -- the soil a user can
+        layer, and each custom part that is soil -- the soil a user can
         pick in the explorer, the viewport or the Mesh properties dialog."""
         keys = [f"soil_{layer.id}" for layer in self.layers]
         keys += [key for key, *_ in self.soil_bodies() if key not in keys]
-        return keys + [part.key for part in self.custom_parts if part.mat is not None]
+        return keys + [part.key for part in self.custom_parts if part.soil]
 
     def expand_body_keys(self, keys: list[str]) -> list[str]:
         """Turn a list that may name soil *layers* into one naming soil *bodies*.

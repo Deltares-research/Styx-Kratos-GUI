@@ -67,8 +67,16 @@ def projects() -> dict:
     # A new project's empty site: no soil yet, in a section and in the solid model.
     blank = blank_project()
     solid_blank, _ = session.set_dimension(blank, DimensionUpdate(dimension=3))
+    # Soil drawn before there is a material: the first layer, and then every layer.
+    def without_material(count: int):
+        return section.model_copy(update={"layers": [
+            layer.model_copy(update={"mat": None}) if index < count else layer
+            for index, layer in enumerate(section.layers)]})
+
     return {
         "section": section,
+        "one_without_material": without_material(1),
+        "none_with_material": without_material(len(section.layers)),
         "section_kn": section_kn,
         "dry": dry,
         # One water line drawn already: the next is a head line.
@@ -90,7 +98,8 @@ def projects() -> dict:
 PROJECT_FIELDS = {"name", "dimension", "unit_system", "section_offset", "domain",
                   "materials", "layers", "custom_parts", "beams", "beam_sections", "panel_sections",
                   "anchors", "anchor_sections", "interfaces", "interface_sections", "loads",
-                  "normal_loads", "lines", "water", "boundary_conditions"}
+                  "normal_loads", "lines", "water", "boundary_conditions",
+                  "soil_without_material"}
 """What the draft functions read of a project, which is all the fixture carries of one."""
 
 
@@ -208,6 +217,11 @@ def calls(models: dict) -> list[dict]:
     record = record.model_copy(update={"active": False})
     call("no warning for an anchor that is switched off", "Anchors.soilWarning", "blank",
          [_record(record)], lambda p: drafts.anchor_soil_warning(p, record))
+
+    for title, project in (("every soil has a material", "section"),
+                           ("a layer with no material yet", "one_without_material"),
+                           ("layers with no material yet", "none_with_material")):
+        call(title, "Calculate.noMaterial", project, [], drafts.no_material)
 
     call("an anchor on a wall", "Anchors.draft", "solid_wall", [], drafts.anchor)
     call("an anchor on a member", "Anchors.draft", "solid_member", [], drafts.anchor)
@@ -591,7 +605,7 @@ def test_every_structure_tool_is_called():
     assert called >= {"Beams.draft", "Beams.draftFromPoints", "Beams.draftPanel",
                       "Beams.draftMember", "Beams.sectionsFor", "Anchors.draft",
                       "Anchors.draftFromPoints", "Anchors.sectionsFor",
-                      "Anchors.soilWarning", "Interfaces.draft",
+                      "Anchors.soilWarning", "Calculate.noMaterial", "Interfaces.draft",
                       "Interfaces.sectionsFor", "NormalLoads.draft", "Lines.draft",
                       "Loads.draftPoint",
                       "Loads.draftFromPoints", "Loads.draftSurface",

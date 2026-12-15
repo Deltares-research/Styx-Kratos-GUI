@@ -21,6 +21,7 @@ from cli.terminal.output import Answer, CommandError
 from cli.terminal.words import action, coordinates, noun
 from core import gmsh_worker, session
 from core.model import drafts
+from core.model.drafts import NO_MATERIAL
 from core.model.schemas import CustomPart, Project
 
 DEFAULT_LABEL = "Soil surface"
@@ -36,7 +37,9 @@ def register(commands, common: argparse.ArgumentParser) -> None:
                  help="draw a soil surface: its corners and its material")
     add.add_argument("--points", nargs="+", metavar="N", required=True,
                      help="the corners, x y ... in order, or @file with one point per line")
-    add.add_argument("--material", required=True, help="the material it is made of")
+    add.add_argument("--material", help="the material it is made of; without one it has no "
+                     "material yet, and `surface set --material` gives it one before you "
+                     "calculate")
     add.add_argument("--label", help=f"what to call it (default: {DEFAULT_LABEL})")
     change = action(surface, common, "set", update_surface,
                     help="change the corners, the material or the name of a soil surface")
@@ -64,9 +67,9 @@ def _two_dimensional(project: Project) -> None:
 
 
 def _is_surface(part: CustomPart) -> bool:
-    """A part the Create soil surface… window draws and edits: an outline swept along z
-    with a material."""
-    return (part.mat is not None and part.section_outline() is not None
+    """A part the Create soil surface… window draws and edits: an outline of soil swept
+    along z, with a material or none yet."""
+    return (part.soil and part.section_outline() is not None
             and part.recipe is not None and part.recipe.get("kind") == "polygon_extrude")
 
 
@@ -97,7 +100,7 @@ def list_surfaces(args: argparse.Namespace) -> Answer:
         rows.append({"key": part.key, "label": part.label, "material": part.mat,
                      "points": [list(point) for point in outline[0]],
                      "bodies": pieces.get(part.key, [])})
-        lines.append(f"{part.key}  {part.label}  ·  {project.material(str(part.mat)).name}: "
+        lines.append(f"{part.key}  {part.label}  ·  {_material_name(project, part)}: "
                      + " .. ".join(f"{x:g},{y:g}" for x, y in outline[0])
                      + (f"  (cut into {', '.join(pieces[part.key])})"
                         if part.key in pieces else ""))
@@ -110,6 +113,7 @@ def add_surface(args: argparse.Namespace) -> Answer:
     recipe = drafts.section_prism(project, coordinates(args.points, 2))
     recipe["label"] = args.label if args.label is not None else DEFAULT_LABEL
     recipe["material"] = args.material
+    recipe["soil"] = True
     project, part = _built(project, recipe)
     return _answer(args, project, part.key, "added")
 
@@ -124,6 +128,7 @@ def update_surface(args: argparse.Namespace) -> Answer:
     recipe = drafts.section_prism(project, points)
     recipe["label"] = args.label if args.label is not None else part.label
     recipe["material"] = args.material if args.material is not None else part.mat
+    recipe["soil"] = True
     recipe["replace"] = part.key
     project, part = _built(project, recipe)
     return _answer(args, project, part.key, "changed")
@@ -181,4 +186,8 @@ def _answer(args: argparse.Namespace, project: Project, key: str, done: str) -> 
     return Answer(data={"file": str(target) if target else None,
                         "part": part.model_dump(mode="json"), "notes": notes},
                   lines=[f"{done} soil surface {key} ({part.label}, "
-                         f"{project.material(str(part.mat)).name}); {where}", *notes])
+                         f"{_material_name(project, part)}); {where}", *notes])
+
+
+def _material_name(project: Project, part: CustomPart) -> str:
+    return project.material(part.mat).name if part.mat else NO_MATERIAL

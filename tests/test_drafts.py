@@ -312,19 +312,23 @@ def test_an_anchor_saved_without_a_tail_end_keeps_its_fixed_tail():
     assert old.tail_end == "fixed"
 
 
-def test_a_drawn_part_with_a_material_is_soil_for_the_anchor_warning():
+def test_a_drawn_part_that_is_soil_is_soil_for_the_anchor_warning():
     """A project whose only soil is a drawn part is not the empty site: an anchor in it
-    is not warned about, and the same part with no material is no soil."""
+    is not warned about, with the part's material or with none yet (issue #197). A part
+    that is plain geometry is no soil."""
     from core.model.schemas import CustomPart
 
     blank = blank_project()
     tie = drafts.anchor(blank, (5, -2), (10, -5), tail_end="free")
     fill = CustomPart(key="fill", label="Fill", source="gui", mat="clay")
-    drawn = blank.model_copy(update={"custom_parts": [fill]})
-    shape = blank.model_copy(update={"custom_parts": [fill.model_copy(update={"mat": None})]})
+    unmade = CustomPart(key="fill", label="Fill", source="gui", soil=True)
+    plain = CustomPart(key="fill", label="Fill", source="gui")
+    drawn, waiting, shape = (blank.model_copy(update={"custom_parts": [part]})
+                             for part in (fill, unmade, plain))
 
-    assert drawn.has_soil() and not shape.has_soil()
+    assert drawn.has_soil() and waiting.has_soil() and not shape.has_soil()
     assert drafts.anchor_soil_warning(drawn, tie) is None
+    assert drafts.anchor_soil_warning(waiting, tie) is None
     assert "no soil yet" in drafts.anchor_soil_warning(shape, tie)
 
 

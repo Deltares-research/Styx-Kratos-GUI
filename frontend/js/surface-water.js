@@ -55,7 +55,8 @@ App.SurfaceWater = (function () {
       ? project.soil_body_keys.slice()
       : (project.layers || []).map(function (layer) { return 'soil_' + layer.id; });
     (project.custom_parts || []).forEach(function (part) {
-      if (part.mat && keys.indexOf(part.key) < 0) keys.push(part.key);
+      // Soil, with a material or none yet (CustomPart.soil).
+      if ((part.soil || part.mat) && keys.indexOf(part.key) < 0) keys.push(part.key);
     });
     return keys;
   }

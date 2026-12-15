@@ -127,6 +127,7 @@ bottom of the model.
    the last one. The first layer starts at the top of the domain. **Insert** splits the
    selected layer in two.
 3. Type the name, the top, the bottom or the thickness, and select a material for each layer.
+   With no soil materials yet, a new layer has **No material yet**: see below.
 4. Click **OK** to save the layers and make the geometry again. Click **Cancel** to go back to
    the layers that you had before.
 
@@ -138,6 +139,15 @@ and the bottom (**y min**) of a layer in the Selection explorer. This is the sam
 `kratos-cli layer set`.
 
 For a layer that is not horizontal, draw a soil surface or a soil volume (see below).
+
+You can draw the soil before you make its materials. A layer, soil surface or soil volume
+with no material shows **No material yet** in the Model explorer and in its Material list.
+It is drawn grey, lines cut it, and it is meshed as usual. Select its material later in the
+**Soil layers** window, in the window of the surface, or in the Selection explorer. Until
+every soil has a material, **Calculate** is greyed out and its tip names the soil that has
+none, and Export refuses the model with the same names. In a terminal, `kratos-cli layer
+add` and `surface add` without `--material` make soil with no material yet, and `kratos-cli
+check` names it.
 
 ### Soil materials
 
@@ -214,7 +224,7 @@ The preset values are only a start. Check them for your soil.
 is not a layer, for example an embankment or a lens. In 2D, click the corners of its outline
 in the viewport, then right-click or press Enter: the window opens on the corners that you
 clicked, and you can type over any of them. In 3D, type the corners in the window. Then
-select its material. In a terminal, `kratos-cli surface add` makes the same soil surface.
+select its material, or keep **No material yet** (see Soil layers). In a terminal, `kratos-cli surface add` makes the same soil surface.
 
 A line splits a soil surface in the same way as a layer (see below). Each part then has its
 own row in the Model explorer, for example *Embankment · Part 1*. Select a part and click

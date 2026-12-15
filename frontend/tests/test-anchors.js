@@ -36,14 +36,17 @@
     }, extra || {});
   }
 
-  /* Soil drawn as a part with a material counts as soil, as a layer does; the same
-     part with no material is only a shape (core/model/drafts.py `anchor_soil_warning`). */
-  test('the soil warning counts a drawn part with a material as soil', function () {
+  /* Soil drawn as a part counts as soil, as a layer does, with a material or with none
+     yet; a part that is not soil is only a shape (core/model/drafts.py
+     `anchor_soil_warning`, CustomPart.soil). */
+  test('the soil warning counts a drawn part that is soil as soil', function () {
     var tie = { id: 'tie', kind: 'anchor', head: [30, -2], tail: [40, -5],
                 head_end: 'free', tail_end: 'free', active: true };
     var drawn = section({ layers: [], custom_parts: [{ key: 'fill', mat: 'clay' }] });
+    var waiting = section({ layers: [], custom_parts: [{ key: 'fill', mat: null, soil: true }] });
     var shape = section({ layers: [], custom_parts: [{ key: 'fill', mat: null }] });
     T.eq(App.Anchors.soilWarning(drawn, tie), null, 'in the drawn soil: nothing to say');
+    T.eq(App.Anchors.soilWarning(waiting, tie), null, 'soil with no material yet is soil');
     T.ok(/no soil yet/.test(App.Anchors.soilWarning(shape, tie)), 'a shape is no soil');
   });
 

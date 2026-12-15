@@ -23,6 +23,7 @@ from cli.terminal.words import coordinates
 from core import gmsh_worker, session
 from core.geometry.cad_import import CAD_EXTENSIONS, MESH_EXTENSIONS
 from core.model import drafts
+from core.model.drafts import NO_MATERIAL
 from core.model.schemas import Project
 
 IMPORTABLE = sorted(CAD_EXTENSIONS) + sorted(MESH_EXTENSIONS)
@@ -75,13 +76,18 @@ def register(commands, common: argparse.ArgumentParser) -> None:
 def _part_fields(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--label", help="what to call it")
     parser.add_argument("--material", help="make it soil of this material")
+    parser.add_argument("--soil", action="store_true",
+                        help="make it soil with no material yet, as the GUI's soil volume "
+                             "window does; give it one with `--material` before you "
+                             "calculate")
 
 
 def list_volumes(args: argparse.Namespace) -> Answer:
     project = read(args)
     rows = [part.model_dump(mode="json") for part in project.custom_parts]
     lines = [f"{part.key}  {part.label}  "
-             + (f"soil of {part.mat}" if part.mat else "display only")
+             + (f"soil of {part.mat}" if part.mat
+                else f"soil, {NO_MATERIAL}" if part.soil else "display only")
              + f"  ({part.recipe['kind'] if part.recipe else 'imported'})"
              for part in project.custom_parts]
     return Answer(data=rows, lines=lines or ["No drawn or imported solids."])
@@ -117,6 +123,8 @@ def import_volume(args: argparse.Namespace) -> Answer:
         project = session.with_value(project, f"custom_parts[{part.key}].label", args.label)
     if args.material is not None:
         project = session.assign_part_material(project, part.key, args.material)
+    elif args.soil:
+        project = session.with_value(project, f"custom_parts[{part.key}].soil", True)
     return _added(args, project, part.key)
 
 
@@ -141,7 +149,9 @@ def _added(args: argparse.Namespace, project: Project, key: str) -> Answer:
     return Answer(data={"file": str(target) if target else None,
                         "part": part.model_dump(mode="json")},
                   lines=[f"added {key} ({part.label}"
-                         + (f", soil of {part.mat}" if part.mat else "") + f"); {where}"])
+                         + (f", soil of {part.mat}" if part.mat
+                            else f", soil, {NO_MATERIAL}" if part.soil else "")
+                         + f"); {where}"])
 
 
 def _recipe(project: Project, args: argparse.Namespace) -> dict:
@@ -170,6 +180,8 @@ def _recipe(project: Project, args: argparse.Namespace) -> dict:
         recipe["label"] = args.label
     if args.material is not None:
         recipe["material"] = args.material
+    if args.soil:
+        recipe["soil"] = True
     return recipe
 
 

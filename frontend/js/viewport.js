@@ -1434,7 +1434,7 @@ App.Viewport = (function () {
   function addConditionGlyphs(sections) {
     var soil = soilKeysOf(App.PROJECT, App.LAYERS).concat(
       ((App.PROJECT && App.PROJECT.custom_parts) || []).filter(function (part) {
-        return part.mat;
+        return part.soil || part.mat;   // CustomPart.soil
       }).map(function (part) { return part.key; }));
     // No soil, no face: the export has none either, and a support drawn round an
     // empty site would hold nothing.
@@ -3077,7 +3077,9 @@ App.Viewport = (function () {
      the viewport says which colour is which. */
   function soilWaterKeys() {
     return soilKeys.concat(((App.PROJECT && App.PROJECT.custom_parts) || [])
-      .filter(function (part) { return part.mat && soilKeys.indexOf(part.key) < 0; })
+      .filter(function (part) {
+        return (part.soil || part.mat) && soilKeys.indexOf(part.key) < 0;   // CustomPart.soil
+      })
       .map(function (part) { return part.key; }));
   }
 

@@ -37,7 +37,7 @@ from core import scripting
 from core.kratos import materials
 from core.model import drafts, migration, regions, soil_models, stages, units
 from core.model.load_translation import translate as translate_loads
-from core.model.schemas import (DRY, INTERPOLATE, PHREATIC, SOIL_WATERS, STAGE_VALUES, ConditionsUpdate, CustomPart, DimensionUpdate,
+from core.model.schemas import (DRY, INTERPOLATE, NO_MATERIAL_COLOR, PHREATIC, SOIL_WATERS, STAGE_VALUES, ConditionsUpdate, CustomPart, DimensionUpdate,
                                 LayersUpdate,
                                 Line, LinesUpdate,
                                 MaterialsUpdate, MeshRequest, Panel, StagesUpdate, Project,
@@ -514,7 +514,7 @@ def set_units(project: Project, update: UnitsUpdate) -> tuple[Project, list[str]
 
 # ── Custom parts ────────────────────────────────────────────────────────────
 
-RECIPE_OPTIONS = ("label", "material", "replace", "insert_before")
+RECIPE_OPTIONS = ("label", "material", "soil", "replace", "insert_before")
 """The keys of a creation recipe that say what to do with the solid, not what it is."""
 
 
@@ -555,7 +555,10 @@ def with_created_part(project: Project, recipe: dict,
     box the solid fills. `replace` rebuilds an existing part in place, keeping its key
     -- so its mesh size, tree position and any selection survive a change of shape;
     `insert_before` puts the new part ahead of another. A `material` turns the solid
-    into soil: it takes that material's colour and is meshed as a soil body.
+    into soil: it takes that material's colour and is meshed as a soil body. `soil`
+    makes it soil with no material yet, as a soil surface drawn before there is one: it
+    is drawn grey, and the export refuses it until it has a material
+    (`drafts.no_material`).
     """
     check_recipe(project, recipe)
     edited = project.model_copy(deep=True)
@@ -573,6 +576,7 @@ def with_created_part(project: Project, recipe: dict,
         key = f"drawn_{index}"
 
     material = recipe.get("material")
+    soil = material is not None or bool(recipe.get("soil"))
     part = CustomPart(
         key=key,
         label=recipe.get("label", key),
@@ -580,7 +584,9 @@ def with_created_part(project: Project, recipe: dict,
         source_file=built["brep_path"],
         recipe=recipe,
         mat=material,
-        color=edited.material(material).color if material is not None else "#888888",
+        soil=soil,
+        color=(edited.material(material).color if material is not None
+               else NO_MATERIAL_COLOR if soil else "#888888"),
         bbox=tuple(built["bbox"]),
     )
     if replace is not None:
@@ -705,7 +711,8 @@ def intersection_plan(project: Project, key: str, other: str) -> IntersectionPla
                replace: str | None) -> dict:
         made = {"kind": "polygon_extrude",
                 "vertices": [[x, y, z0] for x, y in piece.outline],
-                "extrusion": [0, 0, z1 - z0], "label": label, "material": material}
+                "extrusion": [0, 0, z1 - z0], "label": label, "material": material,
+                "soil": True}
         return made | ({"replace": replace} if replace is not None else {})
 
     # Replacements first: a new piece built while its surface still has its old shape
@@ -792,6 +799,7 @@ def nothing_to_mesh(project: Project) -> str | None:
     if project.soil_bodies() or project.custom_parts:
         return None
     return "the model has nothing to mesh: no soil layer and no solid."
+
 
 
 def require_parametric(project: Project, what: str) -> None:
@@ -1046,7 +1054,7 @@ def set_domain(project: Project, *, x: tuple[float, float] | None = None,
     return _edited(project, payload), notes
 
 
-def add_layer(project: Project, id: str, material: str, *, name: str | None = None,
+def add_layer(project: Project, id: str, material: str | None, *, name: str | None = None,
               bottom: float | None = None, thickness: float | None = None) -> Project:
     """A layer under the stack (`drafts.layer`): from the last layer's bottom -- the
     ground, for the first -- down to `bottom`, or `thickness` below that."""

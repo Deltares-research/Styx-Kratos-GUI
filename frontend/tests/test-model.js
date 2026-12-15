@@ -831,6 +831,59 @@
      Worse, the default project has layered_soil: true, which collapses every mode's
      tree down to just the Soil node, discarding anything else that isn't re-added. */
 
+  /* ── Soil with no material yet (issue #197) ─────────────────────── */
+
+  function treeChild(tree, obj) {
+    var found = null;
+    (function walk(nodes) {
+      (nodes || []).forEach(function (n) {
+        if (n.obj === obj) found = n;
+        walk(n.children);
+      });
+    })(tree);
+    return found;
+  }
+
+  test('no material is called No material yet, in grey, and only offered while there is none', function () {
+    withProject(project(TWO), function () {
+      T.eq(App.matById(null), App.NO_MATERIAL);
+      T.eq([App.NO_MATERIAL.name, App.NO_MATERIAL.color], ['No material yet', '#b4b4b4']);
+      T.eq(App.matById('m4').name, 'Clay, stiff', 'a material is still found by its id');
+      T.eq(App.materialChoices(null).map(function (c) { return c.value; }), ['', 'm2', 'm4']);
+      T.eq(App.materialChoices('m2').map(function (c) { return c.value; }), ['m2', 'm4']);
+    });
+  });
+
+  test('a layer with no material yet is listed and edited as having none', function () {
+    var layers = [{ id: 'L1', name: 'Soil_1', mat: null, top: 0, bottom: -8 }];
+    withProject(project(layers, [], true), function () {
+      var row = App.OBJECT_PROPS.soil_L1.groups.General[0];
+      T.eq(row[1], 'No material yet');
+      var editor = row[4];
+      T.eq(editor.get(), '');
+      T.eq(editor.options()[0], { value: '', text: 'No material yet' });
+      T.eq(editor.set('m4'), null);
+      T.eq(App.LAYERS[0].mat, 'm4');
+      T.eq(editor.options().map(function (c) { return c.value; }), ['m2', 'm4']);
+    });
+  });
+
+  test('a soil surface with no material yet is soil, under Soil, with a Material row', function () {
+    var bank = { key: 'drawn_1', label: 'Bank', color: '#b4b4b4', source: 'gui',
+                 soil: true, mat: null };
+    withProject(project(TWO, [bank], true), function () {
+      T.ok(App.Model.isSoilPart(bank) && !App.Model.isSoilPart(PART));
+      T.ok(!customGeometryNode(App.TREES.soil), 'not plain geometry');
+      T.eq(treeChild(App.TREES.soil, 'drawn_1').label, 'Bank  ·  No material yet');
+      var material = App.OBJECT_PROPS.drawn_1.groups.General[0];
+      T.eq([material[0], material[1]], ['Material', 'No material yet']);
+      T.eq(material[4].get(), '');
+      material[4].set('m2');
+      var live = App.PROJECT.custom_parts[0];
+      T.eq([live.mat, live.color], ['m2', '#c4a86a']);
+    });
+  });
+
   var PART = { key: 'drawn_0', label: 'Box_1', color: '#4b6ea8', source: 'gui' };
   var PART2 = { key: 'imported_0', label: 'my_model.step', color: '#888888', source: 'import' };
 

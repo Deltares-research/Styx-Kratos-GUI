@@ -336,12 +336,12 @@ App.Anchors = (function () {
     });
   }
 
-  /* Whether there is any soil yet: a layer, or a part with a material
-     (`Project.has_soil`). */
+  /* Whether there is any soil yet: a layer, or a part that is soil, with a material
+     or none yet (`Project.has_soil`, `CustomPart.soil`). */
   function hasSoil(project) {
     return ((project && project.layers) || []).length > 0
       || ((project && project.custom_parts) || []).some(function (part) {
-        return part.mat !== undefined && part.mat !== null;
+        return !!(part.soil || part.mat);
       });
   }
 

@@ -208,7 +208,7 @@
     });
   });
 
-  test('Cancel and Esc drop the edits, and an added material set with them', function () {
+  test('Cancel and Esc drop the edits', function () {
     var layers = stack();
     return withWindow(layers, function (ui) {
       ui.click('Delete'); ui.click('Delete');
@@ -217,21 +217,48 @@
       T.eq(App.LAYERS, layers);
       T.eq(levels(App.LAYERS), levels(stack()));
 
+      D.open();
+      ui.click('Add');
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      T.eq(ui.host.querySelectorAll('.dialog').length, 0);
+      T.eq(ui.sent, []);
+    });
+  });
+
+  test('with no material yet, Add makes a layer of none and makes no material', function () {
+    return withWindow([], function (ui) {
       App.MATERIALS = [];
       var addMaterial = App.addMaterial;
-      App.addMaterial = function () {
-        var m = { id: 'm9', name: 'New', color: '#000000' };
-        App.MATERIALS.push(m);
-        return m;
-      };
+      App.addMaterial = function () { throw new Error('no material is made for a layer'); };
       try {
-        D.open();
         ui.click('Add');
-        T.eq(App.MATERIALS.length, 1, 'Add needs a material set and makes one');
-        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-        T.eq(App.MATERIALS, [], 'Esc puts the library back');
-        T.eq(ui.host.querySelectorAll('.dialog').length, 0);
+        var select = ui.host.querySelector('.lay-table-wrap tbody tr select');
+        T.eq(select.value, '');
+        T.eq(select.options[0].textContent, 'No material yet');
+        T.eq(App.MATERIALS, []);
+        ui.click('OK');
       } finally { App.addMaterial = addMaterial; }
+      return Promise.resolve().then(function () {
+        T.eq(ui.sent[0][1].layers.map(function (l) { return l.mat; }), [null]);
+        T.eq(ui.sent[0][1].materials, []);
+      });
+    });
+  });
+
+  test('a layer with no material yet is given one, and the list then drops No material yet',
+       function () {
+    var layers = stack();
+    layers[0].mat = null;
+    return withWindow(layers, function (ui) {
+      var select = ui.host.querySelector('.lay-table-wrap tbody tr select');
+      T.eq([].map.call(select.options, function (o) { return o.textContent; }),
+           ['No material yet', 'Sand', 'Clay']);
+      select.value = 'm4';
+      select.dispatchEvent(new Event('change'));
+      ui.click('OK');
+      return Promise.resolve().then(function () {
+        T.eq(ui.sent[0][1].layers[0].mat, 'm4');
+      });
     });
   });
 

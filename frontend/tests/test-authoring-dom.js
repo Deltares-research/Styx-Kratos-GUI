@@ -342,7 +342,7 @@
       return drain().then(function () {
         T.eq(ctx.requests[0].path, '/api/geometry/create');
         T.eq(ctx.requests[0].body, { kind: 'polygon_extrude', label: 'Fill', material: 'soil',
-          vertices: [[0, 0, 0], [6, 0, 0], [0, 3, 0]], extrusion: [0, 0, 3],
+          soil: true, vertices: [[0, 0, 0], [6, 0, 0], [0, 3, 0]], extrusion: [0, 0, 3],
           replace: 'fill', insert_before: 'soil_L2' });
         T.eq([ctx.loaded, ctx.refreshed, saved], [1, 1, 1]);
         T.ok(!document.getElementById('soil-volume-dialog'));
@@ -364,6 +364,23 @@
       return drain().then(function () {
         T.eq(ctx.requests[0].body.vertices, [[0, 0, 0], [3, 3, 0], [9, 3, 0], [12, 0, 0]]);
         T.eq(ctx.requests[0].body.extrusion, [0, 0, 30]);
+      });
+    });
+  });
+
+  test('a soil volume can be drawn before there is a material, and has none yet', function () {
+    return withEnvironment(project(3), function (ctx) {
+      App.MATERIALS = [];
+      App.SoilVolumeDialog.open();
+      var dialog = document.getElementById('soil-volume-dialog');
+      var select = dialog.querySelector('select.mesh-setting-control');
+      T.eq(select.value, '');
+      T.eq(select.options[0].textContent, 'No material yet');
+      realButton(dialog, 'Create').click();
+      return drain().then(function () {
+        T.eq([ctx.requests[0].body.material, ctx.requests[0].body.soil], [null, true]);
+        T.ok(/with no material yet\.$/.test(ctx.logs[ctx.logs.length - 1][1]),
+             ctx.logs[ctx.logs.length - 1][1]);
       });
     });
   });

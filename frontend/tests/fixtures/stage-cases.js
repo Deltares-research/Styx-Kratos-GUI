@@ -7071,6 +7071,7 @@ window.STAGE_FIXTURE =
       "soil_L3__pit": "m2",
       "soil_L3__outside": "m2"
     },
+    "soil_without_material": [],
     "stageable_parts": [
       "soil_L1__lift1",
       "soil_L1__outside",

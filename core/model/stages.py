@@ -243,7 +243,7 @@ class StageWater:
 
 def _of_bodies(project: Project, chosen: dict[str, str]) -> dict[str, str]:
     bodies = [key for key, *_ in project.soil_bodies()]
-    bodies += [part.key for part in project.custom_parts if part.mat is not None]
+    bodies += [part.key for part in project.custom_parts if part.soil]
     out = {}
     for key in bodies:
         water = chosen.get(key, chosen.get(key.partition("__")[0]))
@@ -362,7 +362,7 @@ def model_strategy(project: Project, stage: Stage | str) -> str | None:
     material_of.update({part.key: part.mat for part in project.custom_parts if part.mat})
     known = {material.id: material for material in project.materials}
     for key in active:
-        material = known.get(material_of.get(key, ""))
+        material = known.get(material_of.get(key) or "")
         if material and material.variables.get("RETENTION_LAW", SATURATED) != SATURATED:
             return "newton_raphson"
     return "linear"

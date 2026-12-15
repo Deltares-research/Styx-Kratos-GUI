@@ -74,11 +74,11 @@ Genuchten soil.
 | `fluid P [--bulk-modulus K] [--viscosity MU] [--unset FIELD ...]` | Show or set the water in every soil's pores, one for the whole project: `BULK_MODULUS_FLUID` and `DYNAMIC_VISCOSITY`. Unset, each is water's at 20 °C |
 | `domain P [--x FROM TO] [--y BOTTOM TOP] [--z FROM TO]` | Show or set the model's extents. `--y` is the bottom and the ground level; with layers, it moves the top of the first layer and the bottom of the last. In the GUI: **File** > **Project properties…** |
 | `material P list\|presets\|models\|add\|set\|remove ...` | Soils as Kratos property sets: `add ID [--preset clay_shallow] [--model mohr-coulomb] [NAME=VALUE ...]`, `set ID [--model M] NAME=VALUE ... [--unset NAME]`; `models` lists each soil model with its parameters and defaults |
-| `layer P list\|add\|set\|split\|remove ...` | The soil stack: `add ID --material M [--bottom Y \| --thickness T]`, `set ID [--top Y] [--bottom Y]` |
+| `layer P list\|add\|set\|split\|remove ...` | The soil stack: `add ID [--material M] [--bottom Y \| --thickness T]`, `set ID [--material M] [--top Y] [--bottom Y]` |
 | `line P list\|add\|set\|remove ...` | The lines that split the soil: `add ID --points X Y X Y ...` |
 | `body P list\|set\|remove ...` | The soil bodies by their keys: `set KEY [--name NAME] [--material M]`; `remove KEY` deletes one body and leaves a void |
-| `surface P list\|add\|set\|remove\|intersect ...` | The soil surfaces of a 2D model, as Soil > Create soil surface… draws them: `add --points X Y X Y ... --material M [--label L]`; `intersect KEY OTHER` splits two that overlap |
-| `volume P list\|add\|import\|remove\|clear ...` | Solids drawn or imported into the model; with `--material` they are soil |
+| `surface P list\|add\|set\|remove\|intersect ...` | The soil surfaces of a 2D model, as Soil > Create soil surface… draws them: `add --points X Y X Y ... [--material M] [--label L]`; `intersect KEY OTHER` splits two that overlap |
+| `volume P list\|add\|import\|remove\|clear ...` | Solids drawn or imported into the model; with `--material` they are soil, and with `--soil` they are soil with no material yet |
 | `section P list\|add\|set\|remove ...` | The sections structures are built with: `add beam\|panel\|anchor\|interface ID [NAME=VALUE ...]` |
 | `beam P list\|add\|set\|remove ...` | Sheet piles, in 2D: `add [ID] [--points x y ...] [--section S]` |
 | `wall P list\|add\|set\|remove ...` | Walls, in 3D: `add [ID] [--footprint x z ...] [--top Y] [--toe Y]` |
@@ -294,6 +294,11 @@ kratos-cli parts pit.json                                 # soil_top, ... for th
   right-click > **Intersect with** in the viewport does. `surface list` shows each surface
   with its corners, and the pieces a line cut it into. A soil surface is the same record
   that `volume add polygon` makes in 2D, so `volume list` shows it too. A 3D model has soil volumes, not surfaces: use `volume`.
+- **Soil with no material yet**: `layer add` and `surface add` without `--material`, and
+  `volume add --soil`, make soil that has no material yet, as the GUI does when there is no
+  soil material. It is listed as *no material yet*, lines cut it, and `mesh` meshes it.
+  `check`, `export` and `calculate` refuse the model and name that soil, until `layer set`,
+  `surface set` or `body set` with `--material` gives it one.
 - **Names of layers and soil surfaces** are unique. A name that is already in use, given
   with `layer add`, `layer set`, `surface add` or `surface set`, gets a number: a second
   *Embankment* becomes *Embankment_2*, and a note says so. Names that differ only in case
@@ -308,7 +313,9 @@ kratos-cli parts pit.json                                 # soil_top, ... for th
   section plane, swept across the whole model, the same as `surface add`. In 3D, `polygon` takes `x y z` points and
   `--extrude dx dy dz`, and there are `box` (`--origin`, `--size`) and `cylinder`
   (`--center`, `--axis`, `--radius`). `volume import FILE` reads .step, .iges, .brep, .stl
-  or .obj. With `--material`, a volume is soil.
+  or .obj. With `--material`, a volume is soil. With `--soil` and no `--material`, it is soil
+  with no material yet. With neither, it is display only: it is drawn, and the mesh leaves
+  it out.
 - **The water level** fixes no pressure by itself. A water pressure condition does
   (`boundary`, below): `boundary add --domain --water-pressure Hydrostatic` gives the
   soil hydrostatic pore pressures about the water level, and keeps that level as its own.
