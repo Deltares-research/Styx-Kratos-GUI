@@ -260,10 +260,147 @@
           UDSM_NAME: 'C:/own/x.dll', UDSM_NUMBER: 1, IS_FORTRAN_UDSM: true,
           UMAT_PARAMETERS: [1, 2] };
         openProperties(host);
-        T.ok(field(host, 'udsm-model').options[0].text.indexOf('not a library of Styx') >= 0);
+        T.ok(field(host, 'udsm-model').options[0].text.indexOf('not on this computer') >= 0);
         T.ok(variableInput(host, 'UMAT_PARAMETERS'), 'typed as one list');
         T.ok(!host.querySelector('[data-unread]'), 'its UDSM variables are read, not set aside');
       });
+    });
+  });
+
+  /* ── A library of the user's own ─────────────────────────────────────
+     Added from the window: the file goes to the server (POST /api/udsm/libraries), which
+     reads it and answers every model there is now. The window, open as withDialog opens
+     it, is left open across the answer and closed after. */
+  function until(check, ms) {
+    var deadline = Date.now() + (ms || 2000);
+    return new Promise(function (resolve, reject) {
+      (function poll() {
+        var value = check();
+        if (value) return resolve(value);
+        if (Date.now() > deadline) return reject(new Error('timed out waiting'));
+        setTimeout(poll, 5);
+      })();
+    });
+  }
+
+  function withUpload(answer, run) {
+    var saved = { materials: App.MATERIALS, layers: App.LAYERS, project: App.PROJECT,
+                  fluid: App.FLUID, library: App.UDSM_LIBRARY, fetch: window.fetch };
+    var host = document.createElement('div'); host.id = 'modal-layer'; document.body.appendChild(host);
+    var tree = document.createElement('div'); tree.id = 'tree-model'; document.body.appendChild(tree);
+    var posts = [];
+    App.MATERIALS = [sand()]; App.LAYERS = [];
+    App.FLUID = { specific_weight: null, bulk_modulus: null, dynamic_viscosity: null };
+    App.PROJECT = Object.assign({}, App.PROJECT || {}, { unit_system: 'kN', dimension: 2 });
+    App.UDSM_LIBRARY = LIBRARY;
+    window.fetch = function (url, options) {
+      posts.push({ url: url, file: options.body.get('file') });
+      return Promise.resolve(answer);
+    };
+    function restore() {
+      Array.prototype.slice.call(host.querySelectorAll('.dlg-x')).reverse().forEach(function (x) { x.click(); });
+      host.remove(); tree.remove();
+      App.MATERIALS = saved.materials; App.LAYERS = saved.layers; App.PROJECT = saved.project;
+      App.FLUID = saved.fluid; App.UDSM_LIBRARY = saved.library; window.fetch = saved.fetch;
+    }
+    App.MaterialSets.open();
+    openProperties(host);
+    choose(field(host, 'soil-model'), 'udsm');
+    return Promise.resolve().then(function () { return run(host, posts); })
+      .then(restore, function (e) { restore(); throw e; });
+  }
+
+  function pick(host, name) {
+    var chooser = field(host, 'udsm-library');
+    var transfer = new DataTransfer();
+    transfer.items.add(new File(['library'], name));
+    chooser.files = transfer.files;
+    chooser.dispatchEvent(new Event('change'));
+  }
+
+  var OWN = { id: 'Own:1', file: 'Own.dll', number: 1, name: 'Own clay', known: false,
+              source: '', defaults: [0.0, 0.0], roles: {}, own: true,
+              parameters: [
+                { name: 'E_ref', label: 'E_ref', key: 'E_ref', unit: 'F/L^2#', quantity: 'stress' },
+                { name: '@l#*', label: 'λ*', key: 'lambda', unit: '-', quantity: 'dimensionless' }] };
+
+  T.test('a library of one\'s own is added from the window, and its parameters are shown to be typed', function () {
+    var answer = { ok: true, status: 200, json: function () {
+      return Promise.resolve({ models: LIBRARY.models.concat([OWN]), problems: [], added: ['Own:1'] });
+    } };
+    return withUpload(answer, function (host, posts) {
+      var chooser = field(host, 'udsm-library'), opened = 0;
+      chooser.click = function () { opened += 1; };
+      var list = field(host, 'udsm-model');
+      T.eq(list.closest('.pgrid-row').querySelector('.pgrid-key').textContent, 'User-defined model');
+      T.eq(list.options[list.options.length - 1].text, 'Add your own library (.dll)…');
+      choose(list, 'add-library');
+      T.eq(opened, 1, 'the last choice opens the file chooser');
+      T.eq(list.value, 'MohrCoulomb64:1', 'and the soil keeps its model until a file is read');
+      T.eq(App.MATERIALS[0].variables.UDSM_NAME, 'MohrCoulomb64.dll');
+      T.eq(chooser.getAttribute('accept'), '.dll');
+      pick(host, 'Own.dll');
+      return until(function () { return App.MATERIALS[0].variables.UDSM_NAME === 'Own.dll'; })
+        .then(function () {
+          T.eq(posts.length, 1);
+          T.ok(/\/api\/udsm\/libraries$/.test(posts[0].url), posts[0].url);
+          T.eq(posts[0].file.name, 'Own.dll');
+          var v = App.MATERIALS[0].variables;
+          T.eq([v.UDSM_NUMBER, v.UMAT_PARAMETERS], [1, [0, 0]]);
+          T.eq(field(host, 'udsm-model').value, 'Own:1');
+          var option = field(host, 'udsm-model').selectedOptions[0];
+          T.eq(option.text, 'Own clay (Own.dll, added by you)');
+          T.eq(udsmInput(host, 'E_ref').closest('.pgrid-row').querySelector('.unit').textContent, 'kPa');
+          T.ok(udsmInput(host, 'lambda'), 'each parameter has its row');
+          T.ok(hint(host).textContent.indexOf('Added Own.dll, for every project on this computer: 1 model.') === 0,
+               hint(host).textContent);
+          type(udsmInput(host, 'E_ref'), '50000');
+          T.eq(App.MATERIALS[0].variables.UMAT_PARAMETERS, [50000, 0]);
+          pick(host, 'Own.dll');
+          return until(function () { return hint(host).textContent.indexOf('Read Own.dll again') === 0; });
+        }).then(function () {
+          T.eq(App.MATERIALS[0].variables.UMAT_PARAMETERS, [50000, 0],
+               'a library added again keeps the values typed');
+        });
+    });
+  });
+
+  T.test('a library read after another soil model was chosen is only listed', function () {
+    var answer = { ok: true, status: 200, json: function () {
+      return Promise.resolve({ models: LIBRARY.models.concat([OWN]), problems: [], added: ['Own:1'] });
+    } };
+    return withUpload(answer, function (host) {
+      pick(host, 'Own.dll');
+      choose(field(host, 'soil-model'), 'linear_elastic');
+      return until(function () { return App.UDSM_LIBRARY !== LIBRARY; }).then(function () {
+        T.eq(App.MATERIALS[0].constitutive_law, 'GeoLinearElasticPlaneStrain2DLaw');
+        T.ok(!('UDSM_NAME' in App.MATERIALS[0].variables));
+      });
+    });
+  });
+
+  T.test('a library that cannot be used is said, and the soil keeps its model', function () {
+    var answer = { ok: false, status: 422, json: function () {
+      return Promise.resolve({ detail: 'Bad.dll cannot be read' });
+    } };
+    return withUpload(answer, function (host) {
+      pick(host, 'Bad.dll');
+      return until(function () { return hint(host).textContent.indexOf('Bad.dll cannot be read') >= 0; })
+        .then(function () {
+          T.ok(hint(host).classList.contains('invalid'), 'said as a refusal');
+          T.eq(App.MATERIALS[0].variables.UDSM_NAME, 'MohrCoulomb64.dll');
+          T.eq(App.UDSM_LIBRARY, LIBRARY, 'the list is as it was');
+        });
+    });
+  });
+
+  T.test('a refusal without a sentence names the file', function () {
+    var answer = { ok: false, status: 422, json: function () {
+      return Promise.resolve({ detail: [{ loc: ['body', 'file'], msg: 'Field required' }] });
+    } };
+    return withUpload(answer, function (host) {
+      pick(host, 'Odd.dll');
+      return until(function () { return hint(host).textContent.indexOf('Odd.dll cannot be added.') >= 0; });
     });
   });
 
