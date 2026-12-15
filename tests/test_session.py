@@ -567,6 +567,22 @@ def test_deletion_of_what_nothing_else_needs_says_nothing_more():
     assert (said["losses"], said["carried"]) == ([], [])
 
 
+def test_the_water_level_goes_as_water_off_takes_it_and_takes_nothing_more():
+    """The Delete of the Model explorer's water level row: `water off`, which no stage
+    has a say in."""
+    project = excavation_project(staged=True)
+    assert project.water is not None
+
+    said = session.deletion(project, "water", "water")
+
+    assert (said["losses"], said["carried"]) == ([], [])
+    gone = session.remove_object(project, "water", "water")
+    assert gone == session.set_water_level(project, None)
+    assert gone.water is None and gone.stages == project.stages
+    with pytest.raises(session.UnknownPart, match="no water level"):
+        session.deletion(gone, "water", "water")
+
+
 def test_deletion_refuses_as_the_remove_refuses():
     with pytest.raises(session.EditRefused, match="cannot delete a borehole"):
         session.deletion(excavation_project(staged=True), "borehole", "b1")

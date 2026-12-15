@@ -208,7 +208,8 @@
     /* The Delete that takes more than the record (patches.js `deleteObject`, as the
        Model explorer, the Selection explorer and the Delete key call it): a part out of
        the stages, or a record with it. OK in the window that asks, and the record goes
-       as the server said. A layer by its id. */
+       as the server said. A layer by its id. A Delete that takes nothing more, as the
+       water level's, asks nothing. */
     'LivePatches.deleteObject': function (c) {
       var asked = [];
       App.Dialogs.open = function (opts) {
@@ -217,10 +218,14 @@
         if (opts.onClose) opts.onClose();
         return { close: function () {} };
       };
-      var key = c.kind === 'layer' ? 'soil_' + c.target : c.target;
+      var key = c.kind === 'layer' ? 'soil_' + c.target
+        : c.kind === 'water' ? 'water' : c.target;
+      var more = c.deletion.losses.length + c.deletion.carried.length > 0;
       T.eq(App.LivePatches.objectKind(key), c.kind, 'the Model explorer knows the kind');
       return App.LivePatches.deleteObject(c.kind, key)
-        .then(function () { T.eq(asked.length, 1, 'one window asks first'); });
+        .then(function () {
+          T.eq(asked.length, more ? 1 : 0, more ? 'one window asks first' : 'nothing asks');
+        });
     },
     /* The command box: `cleargeometry`. */
     'Command.run': function () { return App.Command.run('cleargeometry'); }

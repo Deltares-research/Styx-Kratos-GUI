@@ -318,6 +318,7 @@ kratos-cli parts pit.json                                 # soil_top, ... for th
 - **The water level** fixes no pressure by itself. A water pressure condition does
   (`boundary`, below): `boundary add --domain --water-pressure Hydrostatic` gives the
   soil hydrostatic pore pressures about the water level, and keeps that level as its own.
+  `water P off` removes the level, as the GUI's **Delete** on it does.
 - **The water in the pores** is the project's, not each soil's: every soil is written
   with the same `DENSITY_WATER`, `BULK_MODULUS_FLUID` and `DYNAMIC_VISCOSITY`. `fluid`
   without a value says what they are. `--unit-weight` (a specific weight),

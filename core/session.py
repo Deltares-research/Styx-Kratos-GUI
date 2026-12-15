@@ -1797,9 +1797,10 @@ def remove_condition(project: Project, id: str, *, from_stages: bool = False) ->
 # so the two cannot differ: `deletion` runs it and says what changed.
 
 DELETE_KINDS = ("beam", "anchor", "interface", "normal_load", "load", "line", "condition",
-                "layer", "part")
+                "layer", "part", "water")
 """What the GUI deletes, by the name its Model explorer gives the kind (`objectKind` in
-frontend/js/patches.js). A layer goes by its part key, `soil_<id>`."""
+frontend/js/patches.js). A layer goes by its part key, `soil_<id>`, and the water level,
+of which a project has one at most, by the key `water`."""
 
 CARRIED_NOUNS = {"interface": "interface", "point": "point load", "line": "line load",
                  "surface": "surface load"}
@@ -1819,6 +1820,12 @@ def remove_object(project: Project, kind: str, key: str, *,
         return remove_layer(project, key.removeprefix("soil_"), from_stages=from_stages)
     if kind == "part":
         return without_custom_part(project, key, from_stages=from_stages)
+    if kind == "water":
+        # `water off`. No stage switches the water level, so there is nothing to take
+        # out of the stages.
+        if key != "water" or project.water is None:
+            raise UnknownPart("this project has no water level")
+        return set_water_level(project, None)
     raise EditRefused(f"cannot delete a {kind}; the kinds are: {', '.join(DELETE_KINDS)}")
 
 

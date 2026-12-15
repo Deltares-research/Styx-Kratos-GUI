@@ -435,6 +435,10 @@
               else if (label === 'Stiffness' || label === 'Limit' || label === 'Strength') {
                 expected = { method: 'commitSelectionEdit', args: [key] };
               }
+              // The water level is no record of a module: it goes by its own key.
+              else if (key === 'water' && label === 'Delete') {
+                expected = { method: 'LivePatches.deleteObject', args: ['water', 'water'] };
+              }
               else {
                 T.ok(module, where + ': no expected object family');
                 T.ok(label === 'Edit' || label === 'Delete', where + ': no expected button action');

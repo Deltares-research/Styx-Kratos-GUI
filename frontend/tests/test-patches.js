@@ -619,6 +619,59 @@
     });
   });
 
+  /* The water level selected, with App.Api.put, App.Model, App.Viewport and
+     App.Explorer recording what the Delete does. */
+  function withWaterLevel(seen, run) {
+    var saved = { model: App.Model, explorer: App.Explorer };
+    seen.puts = [];
+    App.PROJECT.water = { y: -1.5, margin: 3, thickness: 0.06 };
+    App.state.selection = 'water';
+    App.state.mode = 'flow';
+    App.Api.put = function (path, body) {
+      seen.puts.push([path, JSON.parse(JSON.stringify(body))]);
+      return Promise.resolve({ project: { water: null } });
+    };
+    App.Model = { apply: function (project) { App.PROJECT.water = project.water; } };
+    App.Viewport.refresh = function () { return Promise.resolve(); };
+    App.Explorer = { mountTree: function () {} };
+    function restore() { App.Model = saved.model; App.Explorer = saved.explorer; }
+    return Promise.resolve().then(run)
+      .then(restore, function (error) { restore(); throw error; });
+  }
+
+  test('Delete on the water level sends what `water off` sends, and asks nothing', function () {
+    return withCutSoil(function (seen) {
+      return withWaterLevel(seen, function () {
+        T.eq(App.LivePatches.objectKind('water'), 'water');
+        T.eq(App.LivePatches.deleteRefusal(), null);
+        return App.LivePatches.deleteSelection().then(function () {
+          T.eq(seen.gets, ['/api/project/deletion/water/water']);
+          T.eq(seen.asked, [], 'no stage switches it: no window');
+          T.eq(seen.puts, [['/api/project/water', App.WaterCommand.command('water off', {
+            water: { y: -1.5 } }).body]]);
+          T.eq(seen.selected, [null], 'the selection goes with it');
+          T.eq(seen.lines, ['ok:Water level removed.']);
+          T.eq(App.LivePatches.objectKind('water'), null, 'nothing left to delete');
+          // Deleted again, from a Delete button still on screen: nothing to send.
+          return App.LivePatches.deleteObject('water', 'water');
+        }).then(function () {
+          T.eq(seen.puts.length, 1);
+        });
+      });
+    });
+  });
+
+  test('the water level row offers Delete in the Model explorer, and no Rename', function () {
+    return withCutSoil(function (seen) {
+      return withWaterLevel(seen, function () {
+        var items = menuOf('water');
+        T.ok(items.some(function (it) { return it[0] === 'Delete' && !it[1]; }), 'Delete');
+        T.ok(items.some(function (it) { return it[0] === 'Rename…' && it[1]; }),
+             'Rename… greyed out');
+      });
+    });
+  });
+
   test('Delete on an object stages switch asks first, then takes it out of them too',
        function () {
     return withCutSoil(function (seen) {

@@ -318,6 +318,8 @@ App.LivePatches = (function () {
   }
 
   function objectKind(key) {
+    // The Model explorer's "Global water level" row (model.js `ensureWaterLevelNode`).
+    if (key === 'water') return App.PROJECT && App.PROJECT.water ? 'water' : null;
     if (isDeletableCustomPart(key)) return 'part';
     if (App.Beams && App.Beams.isBeamKey(key)) return 'beam';
     if (App.Anchors && App.Anchors.isAnchorKey(key)) return 'anchor';
@@ -367,6 +369,7 @@ App.LivePatches = (function () {
   }
 
   function objectName(kind, key) {
+    if (kind === 'water') return 'the water level';
     var obj = kind === 'part' ? partByKey(key)
       : kind === 'beam' ? beamByKey(key)
       : kind === 'anchor' ? anchorByKey(key)
@@ -571,6 +574,21 @@ App.LivePatches = (function () {
     if (kind === 'load') return removing(App.Loads.remove);
     if (kind === 'condition') return removing(App.BoundaryConditions.remove);
     if (kind === 'layer') return deleteLayer(key, stages);
+    if (kind === 'water') return deleteWater();
+  }
+
+  /* The Delete of the water level: what `water off` sends (`App.WaterCommand.remove`,
+     as `kratos-cli water P off`). No stage switches it, so nothing else goes. */
+  function deleteWater() {
+    var answer = App.WaterCommand.remove(App.PROJECT && App.PROJECT.water);
+    if (!answer.body) {
+      if (App.Command && App.Command.note) App.Command.note(answer.message);
+      return Promise.resolve(false);
+    }
+    if (App.state && App.state.selection === 'water' && App.selectObject) {
+      App.selectObject(null);
+    }
+    return sendWater(answer);
   }
 
   /* The frozen Delete of a layer, kept as it was: the stack closes the gap
@@ -707,7 +725,8 @@ App.LivePatches = (function () {
   /* ── The Delete key and Edit > Delete ────────────────────────────────────
      The selected object goes, as with Delete on its row in the Model explorer: a soil
      layer, a soil surface or volume, a line, a sheet pile or wall, an anchor, an
-     interface, a load or a boundary condition. A part of a cut layer or soil surface
+     interface, a load, a boundary condition (a drawn water line is one) or the water
+     level. A part of a cut layer or soil surface
      asks first, as Delete part does; the last part left is the whole layer or surface,
      so that one goes. Undo brings any of them back.
 
@@ -1290,7 +1309,14 @@ App.LivePatches = (function () {
     if (App.Command.write) App.Command.write('echo', '> ' + String(text).trim());
     if (!answer.ok) { App.Command.err(answer.message); return true; }
     if (!answer.body) { App.Command.note(answer.message); return true; }
-    App.Api.put('/api/project/water', answer.body)
+    sendWater(answer);
+    return true;
+  }
+
+  /* An `App.WaterCommand` answer with a body, sent: the level set or removed, the model
+     drawn again, and the answer's message in the log. */
+  function sendWater(answer) {
+    return App.Api.put('/api/project/water', answer.body)
       .then(function (result) {
         App.Model.apply(result.project);
         return App.Viewport.refresh();
@@ -1300,7 +1326,6 @@ App.LivePatches = (function () {
         App.Command.ok(answer.message);
       })
       .catch(function (error) { App.Command.err(error.message); });
-    return true;
   }
 
   /* `units` / `units <system>`, typed: show the project's unit system, or convert the
@@ -1384,12 +1409,17 @@ App.LivePatches = (function () {
   }
 
   /* `fromStages`: take the part out of the stages that switch it too (the route's
-     `from_stages`, as `kratos-cli volume remove --from-stages`). */
+     `from_stages`, as `kratos-cli volume remove --from-stages`). The project the route
+     answers with goes through App.Model.apply, as `deleteBody`'s does, so that Undo
+     (js/history.js) has the step: App.Model.load would skip it. */
   function deleteCustomPart(key, fromStages) {
     if (App.Command && App.Command.note) App.Command.note('Deleting ' + key + '…');
     return deleteRequest('/api/geometry/parts/' + encodeURIComponent(key)
                          + (fromStages ? '?from_stages=true' : ''), 'Delete failed')
-      .then(function () { return App.Model.load(); })
+      .then(function (reply) {
+        if (reply && reply.project) return App.Model.apply(reply.project);
+        return App.Model.load();
+      })
       .then(function () { return App.Viewport.refresh(); })
       .then(function () {
         if (App.state && App.state.selection === key) App.selectObject(null, 'tree');
@@ -1443,7 +1473,8 @@ App.LivePatches = (function () {
         disabled: !otherParts(key).length },
       { label: 'Delete ' + owner.noun, icon: 'delete', action: 'deleteOwner' }
     ] : [
-      { label: 'Rename…', action: 'renameObject' },
+      // The water level has no name of its own to change.
+      { label: 'Rename…', action: 'renameObject', disabled: kind === 'water' },
       { label: 'Delete', icon: 'delete', action: 'deleteObject', disabled: kind === 'body' }
     ];
     App.Menu.openAt([

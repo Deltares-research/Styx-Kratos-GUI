@@ -10023,6 +10023,23 @@ window.EDITS_FIXTURE =
       }
     },
     {
+      "title": "the water level",
+      "call": "LivePatches.deleteObject",
+      "target": "off",
+      "method": "PUT",
+      "route": "/api/project/water",
+      "project": "pit",
+      "body": {
+        "water": null
+      },
+      "kind": "water",
+      "deletion": {
+        "stages": [],
+        "losses": [],
+        "carried": []
+      }
+    },
+    {
       "title": "a soil layer whose removal joins a lift to the soil next to it",
       "call": "LivePatches.deleteObject",
       "target": "L_mid",

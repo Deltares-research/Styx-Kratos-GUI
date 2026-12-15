@@ -978,7 +978,9 @@ App.Model = (function () {
           ['Level', fixed(water.y), 'm', false, waterLevelEditor()],
           // Said here because it is the question the panel invites next, and the
           // answer is not obvious from a level alone.
-          ['Depth below ground', fixed(extentOf(App.PROJECT).y_top - water.y), 'm', true]
+          ['Depth below ground', fixed(extentOf(App.PROJECT).y_top - water.y), 'm', true],
+          ['Delete', '', '', false, { kind: 'button', text: 'Delete water level',
+            run: function () { deleted('water', 'water'); } }]
         ],
         'Conditions': [
           ['Distribution', 'Hydrostatic', '', true],

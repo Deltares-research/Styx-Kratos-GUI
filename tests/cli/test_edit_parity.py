@@ -170,8 +170,9 @@ def _deletion(project: dict, kind: str, key: str) -> dict:
 
 
 def _key(kind: str, id: str) -> str:
-    """The key the GUI deletes by: a layer's part key, else the record's id."""
-    return f"soil_{id}" if kind == "layer" else id
+    """The key the GUI deletes by: a layer's part key, `water` for the water level, else
+    the record's id."""
+    return f"soil_{id}" if kind == "layer" else "water" if kind == "water" else id
 
 
 def _unstaged(body: Callable[[dict, str], dict], kind: str) -> Callable[[dict, str], dict]:
@@ -191,6 +192,12 @@ def _pile_and_its_interface(project: dict, id: str) -> dict:
                                  beam_sections=project["beam_sections"],
                                  interfaces=[i for i in project["interfaces"]
                                              if i["structure"] != id])
+
+
+def _no_water(project: dict, id: str) -> dict:
+    """`App.WaterCommand.remove`, which the Delete of the water level and `water off`
+    send."""
+    return {"water": None}
 
 
 def _materials(project: dict, id: str) -> dict:
@@ -325,6 +332,11 @@ CASES = [
          ("line", "remove", "--from-stages", "floor_2"), "App.Lines.remove",
          "LivePatches.deleteObject", "/api/project/lines", _unstaged(_lines, "line"),
          project="staged pit", kind="line"),
+    # The water level: the Model explorer's row, the Delete key or the Selection
+    # explorer's button. No stage switches it, so no window asks.
+    Case("the water level", ("water", "off"), "App.WaterCommand.remove",
+         "LivePatches.deleteObject", "/api/project/water", _no_water, method="PUT",
+         kind="water"),
     Case("a soil layer whose removal joins a lift to the soil next to it",
          ("layer", "remove", "--from-stages", "L_mid"), "App.SoilLayersDialog.removeById",
          "LivePatches.deleteObject", "/api/project/layers",

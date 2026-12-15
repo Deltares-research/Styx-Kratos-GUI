@@ -109,10 +109,11 @@ type the new name and click **OK**, or press <kbd>Enter</kbd>.
 
 To delete an object, select it in the viewport or in the Model explorer and press
 <kbd>Delete</kbd>, or click **Edit** → **Delete**. This works for soil layers, soil surfaces
-and volumes, lines, sheet piles and walls, anchors, interfaces, loads and boundary
-conditions, in Soil, Structures and Flow conditions mode. A part of a layer or soil surface
-that a line cut opens a window to ask first. If it is the last part, the whole layer or
-soil surface is deleted. Undo (<kbd>Ctrl</kbd>+<kbd>Z</kbd>) brings a deleted object back.
+and volumes, lines, sheet piles and walls, anchors, interfaces, loads, boundary
+conditions (a drawn water line is one) and the water level, in Soil, Structures and Flow
+conditions mode. Deleting the water level does what `water off` does. A part of a layer
+or soil surface that a line cut opens a window to ask first. If it is the last part, the
+whole layer or soil surface is deleted. Undo (<kbd>Ctrl</kbd>+<kbd>Z</kbd>) brings a deleted object back.
 Some objects take more with them. A sheet pile takes the interfaces that follow it, and
 a point load above the ground on it. An anchor on the pile stays. A soil part that a line,
 a sheet pile or a layer cut off goes when that line, pile or layer goes, because it then
