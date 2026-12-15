@@ -1848,8 +1848,8 @@ def deletion(project: Project, kind: str, key: str) -> dict:
     it.
 
     `stages` is the construction sequence after it, for the GUI to send with its Delete,
-    and `losses` and `carried` are what `removal` says. The GUI asks first when either
-    is not empty.
+    and `losses`, `carried` and `settings` are what `removal` says. The GUI asks first
+    when any of them is not empty.
     """
     after = remove_object(project, kind, key, from_stages=True)
     return {"stages": [stage.model_dump(mode="json") for stage in after.stages],
@@ -1858,8 +1858,9 @@ def deletion(project: Project, kind: str, key: str) -> dict:
 
 def removal(before: Project, after: Project, key: str) -> dict:
     """What the remove of `key` that made `after` took with it: in `losses` the parts each
-    stage no longer switches, with their labels, and in `carried` the records that went
-    too (`carried_by`)."""
+    stage no longer switches, with their labels, in `carried` the records that went too
+    (`carried_by`), and in `settings` the water settings that named what went
+    (`lost_settings`)."""
     kept = {stage.id: set(stage.activate + stage.deactivate) for stage in after.stages}
     losses = []
     for stage in before.stages:
@@ -1872,7 +1873,48 @@ def removal(before: Project, after: Project, key: str) -> dict:
     carried = [{"id": r.id, "name": r.name or r.id, "noun": CARRIED_NOUNS.get(r.kind, r.kind)}
                for field in STRUCTURES for r in getattr(before, field)
                if r.id != key and r.id not in left]
-    return {"losses": losses, "carried": carried}
+    return {"losses": losses, "carried": carried, "settings": lost_settings(before, after)}
+
+
+AS_BUILT = "the model as built"
+"""Where `lost_settings` says a setting of the project itself was, not one of a stage."""
+
+
+def lost_settings(before: Project, after: Project) -> list[dict]:
+    """The water settings `before` has that `after` lost with what a remove took away: a
+    stage's phreatic line (`Stage.phreatic_line`), the water a soil takes in a stage or
+    in the model as built (`Stage.soil_water`, `Project.soil_water`), and a condition's
+    values in a stage (`Stage.condition_values`). The project lets go of a setting whose
+    line, soil or condition is gone, so nothing refuses the remove for it; this says
+    what went.
+
+    One entry for each stage that lost some, `id` None and `name` `AS_BUILT` for the
+    project's own, and in `said` each setting in the words the GUI's Delete window and
+    the command line's answer both show."""
+    kept = {stage.id: stage for stage in after.stages}
+    entries = []
+
+    def entry(id: str | None, name: str, said: list[str]) -> None:
+        if said:
+            entries.append({"id": id, "name": name, "said": said})
+
+    def waters(was: dict[str, str], now: dict[str, str]) -> list[str]:
+        return [f"the water of {part_label(before, soil)}"
+                for soil, water in was.items() if now.get(soil) != water]
+
+    entry(None, AS_BUILT, waters(before.soil_water, after.soil_water))
+    for stage in before.stages:
+        now = kept.get(stage.id)
+        said = []
+        if stage.phreatic_line is not None and (now is None
+                                                or now.phreatic_line != stage.phreatic_line):
+            said.append(f"the phreatic line {part_label(before, stage.phreatic_line)}")
+        said += waters(stage.soil_water, now.soil_water if now else {})
+        said += [f"the values of {part_label(before, condition)}"
+                 for condition in stage.condition_values
+                 if now is None or condition not in now.condition_values]
+        entry(stage.id, stage.name or stage.id, said)
+    return entries
 
 
 # ── Stages, one at a time ───────────────────────────────────────────────────

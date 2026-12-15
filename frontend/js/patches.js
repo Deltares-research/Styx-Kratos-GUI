@@ -471,10 +471,11 @@ App.LivePatches = (function () {
     return App.Api.get('/api/project/deletion/' + kind + '/' + encodeURIComponent(key));
   }
 
-  /* Whether the Delete takes more than the object: a record with it, or a part out of
-     a stage. Then the user is asked first. */
+  /* Whether the Delete takes more than the object: a record with it, a part out of a
+     stage, or a water setting that names what goes. Then the user is asked first. */
   function takesMore(plan) {
-    return !!(plan && ((plan.losses || []).length || (plan.carried || []).length));
+    return !!(plan && ((plan.losses || []).length || (plan.carried || []).length
+                       || (plan.settings || []).length));
   }
 
   /* The window that asks before a Delete that takes more than the object (`plan`, from
@@ -507,6 +508,19 @@ App.LivePatches = (function () {
     if (joined) {
       blocks.push(['A soil part goes when the line, layer or sheet pile that cut it off '
         + 'goes: it joins the soil next to it.', null]);
+    }
+    // The water settings that name what goes (`session.lost_settings`), in the words
+    // the command line's answer uses too.
+    var settings = (plan && plan.settings) || [];
+    if (settings.length) {
+      blocks.push(['These water settings name what this Delete takes away, and go with '
+        + 'it:', settings.map(function (lost) {
+          return lost.name.charAt(0).toUpperCase() + lost.name.slice(1) + ': '
+            + lost.said.join(', ');
+        })]);
+      blocks.push(['A stage without them takes the phreatic line and the water of the '
+        + 'stage before it. In the model as built, a soil without its water takes the '
+        + 'phreatic line.', null]);
     }
     var lines = blocks.reduce(function (n, block) {
       return n + 1 + (block[1] ? block[1].length : 0);

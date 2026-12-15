@@ -103,6 +103,19 @@ def _staged_with_a_short_pile() -> Project:
                                     points=[(6.0, 0.0), (6.0, -8.0)])
 
 
+def _staged_with_a_lower_phreatic_line() -> Project:
+    """The staged pit with two water lines, the lower one the phreatic line from the
+    second dig on (`Stage.phreatic_line`), as for a pit pumped dry."""
+    from core.model import drafts
+
+    project = _pit(staged=True)
+    x0, x1 = project.domain.x0, project.domain.x1
+    for id, y in (("high", -1.0), ("low", -6.0)):
+        project = session.add_condition(project, drafts.water_line(
+            project, [[x0, y], [x1, y]], id=id))
+    return session.set_stage_phreatic(project, "dig_2", "low")
+
+
 PROJECTS: dict[str, Callable[[], Project]] = {
     "pit": _pit,
     "pit without strut or contact": lambda: _pit("strut", "wall_contact"),
@@ -113,6 +126,7 @@ PROJECTS: dict[str, Callable[[], Project]] = {
         lambda: _switched_in_a_stage(_pit(staged=True), "roller_front"),
     "staged pit with a drawn box a stage switches": _staged_with_a_drawn_box,
     "staged pit with a short pile": _staged_with_a_short_pile,
+    "staged pit with a lower phreatic line": _staged_with_a_lower_phreatic_line,
 }
 
 
@@ -332,6 +346,12 @@ CASES = [
          ("line", "remove", "--from-stages", "floor_2"), "App.Lines.remove",
          "LivePatches.deleteObject", "/api/project/lines", _unstaged(_lines, "line"),
          project="staged pit", kind="line"),
+    # A water line a stage makes its phreatic line: the window lists that setting, which
+    # goes with the line, and the GUI sends the conditions alone, as no stage switches it.
+    Case("a water line a stage makes its phreatic line", ("boundary", "remove", "low"),
+         "App.BoundaryConditions.remove", "LivePatches.deleteObject",
+         "/api/project/conditions", _conditions,
+         project="staged pit with a lower phreatic line", kind="condition"),
     # The water level: the Model explorer's row, the Delete key or the Selection
     # explorer's button. No stage switches it, so no window asks.
     Case("the water level", ("water", "off"), "App.WaterCommand.remove",

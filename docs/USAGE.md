@@ -120,7 +120,11 @@ a sheet pile or a layer cut off goes when that line, pile or layer goes, because
 joins the soil next to it. If the Delete takes more than the object, or a stage switches
 something it takes away, a window says what goes and names the stages first. Click **OK**
 to delete and take those parts out of the stages too, or **Cancel** to keep everything.
-The **Delete** command in the Model explorer and the **Delete** buttons in the Selection
+The window also lists the water settings that name what goes: a stage's phreatic line, the
+water a soil takes in a stage or in the model as built, and a condition's values in a
+stage. They go with it. A stage without them takes the phreatic line and the water of the
+stage before it, and in the model as built a soil without its water takes the phreatic
+line. The **Delete** command in the Model explorer and the **Delete** buttons in the Selection
 explorer do the same.
 
 Each soil layer and soil surface has a name of its own. If you give one a name that is

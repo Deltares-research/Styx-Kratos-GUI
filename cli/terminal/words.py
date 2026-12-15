@@ -63,8 +63,9 @@ def from_stages(parser: argparse.ArgumentParser) -> None:
 
 def unstaged(before: Project, after: Project, key: str) -> str:
     """What the remove of `key` took with it, as the end of the answer: the records that
-    went too, and the stages it took parts out of (`session.removal`):
-    `"; interface wall_contact went with it; taken out of stages initial, dig_1"`, or
+    went too, the stages it took parts out of, and the water settings that went with it,
+    in the GUI's words (`session.removal`): `"; interface wall_contact went with it;
+    taken out of stages initial, dig_1; stage dig_2 loses the phreatic line Low"`, or
     nothing."""
     took = removal(before, after, key)
     said = ""
@@ -73,6 +74,9 @@ def unstaged(before: Project, after: Project, key: str) -> str:
         said += f"; {went} went with it"
     if took["losses"]:
         said += "; taken out of stages " + ", ".join(s["id"] for s in took["losses"])
+    for lost in took["settings"]:
+        where = lost["name"] if lost["id"] is None else f"stage {lost['id']}"
+        said += f"; {where} loses {', '.join(lost['said'])}"
     return said
 
 

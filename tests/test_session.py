@@ -583,6 +583,31 @@ def test_the_water_level_goes_as_water_off_takes_it_and_takes_nothing_more():
         session.deletion(gone, "water", "water")
 
 
+def test_deletion_names_the_water_settings_that_go_with_a_water_line():
+    """A stage's phreatic line, a soil's water in a stage or in the model as built, and a
+    condition's stage values go with the water line they name: the Delete window and the
+    command line's answer list them, as nothing refuses the remove for them."""
+    from tests.test_kratos_soil_water import HEAD, PHREATIC
+    from tests.test_stage_water import staged
+
+    def said(project, kind="condition", key="head"):
+        return session.deletion(project, kind, key)["settings"]
+
+    assert said(staged((PHREATIC, HEAD), None, {"phreatic_line": "head"})) == [
+        {"id": "s2", "name": "Stage 2", "said": ["the phreatic line Aquifer head"]}]
+    assert said(staged((PHREATIC, HEAD), None, {"soil_water": {"soil_L2": "head"},
+                                                "condition_values": {"head": {
+                                                    "y_coordinates": [-2.0, -2.0]}}})) == [
+        {"id": "s2", "name": "Stage 2",
+         "said": ["the water of Clay", "the values of Aquifer head"]}]
+    as_built = staged((PHREATIC, HEAD), {"soil_L2": "head"})
+    assert said(as_built) == [{"id": None, "name": session.AS_BUILT,
+                               "said": ["the water of Clay"]}]
+    # Not only a water line: the soil a setting names can go too.
+    assert said(as_built, "layer", "soil_L2") == said(as_built)
+    assert said(staged((PHREATIC, HEAD)), "condition", "head") == []
+
+
 def test_deletion_refuses_as_the_remove_refuses():
     with pytest.raises(session.EditRefused, match="cannot delete a borehole"):
         session.deletion(excavation_project(staged=True), "borehole", "b1")

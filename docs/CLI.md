@@ -512,8 +512,10 @@ kratos-cli boundary dike.json add rain --face top --flux 1e-7   # 1e-7 m/s into 
   that couples the water pressure to the deformation the pressure is then free, and the
   export warns about it. A condition a stage names is not removed: take it out of those
   stages first, or use `boundary P remove ID --from-stages`, which does that too. A
-  support is switched per stage the same way, and is on in every stage until one switches
-  it off.
+  stage's phreatic line, a soil's water and a condition's stage values that name the
+  condition go with it, and the answer lists them, as the GUI's **Delete** window does:
+  `; stage dig_2 loses the phreatic line low`. A support is switched per stage the same
+  way, and is on in every stage until one switches it off.
 - **Seepage face.** `--seepage` makes a seepage face, where water may leave the soil in a
   groundwater flow calculation: on `--face F`, or on `--line X Y X Y ...` along the soil's
   outer boundary. It takes no other option. Kratos' seepage strategy decides, node by node
