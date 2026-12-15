@@ -69,11 +69,17 @@ App.ResultsView = (function () {
 
   /* ── Drawing ──────────────────────────────────────────────────────────── */
 
-  /* `payload` is what `App.Results.present` assembles: {mesh, field, options, stage}. */
+  /* `payload` is what `App.Results.present` assembles: {mesh, field, options, stage}.
+
+     Only in Results mode. A run opened from another mode (the run a calculation just
+     wrote) is read at once, but its contour waits for Results mode: entering it
+     redraws the open result (js/patches.js). Over the geometry of another mode it
+     would look like part of the model. */
   function draw(payload) {
     var host = scene();
     if (!host || !payload || !payload.mesh || !payload.field) return;
     if (typeof THREE === 'undefined') return;
+    if (App.state && App.state.mode !== 'results') return;
 
     clear();
     shown = payload;

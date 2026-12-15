@@ -133,7 +133,10 @@ App.Picture = (function () {
     if (inResults()) {
       var index = App.Results.stage();
       var found = resultStages().filter(function (stage) { return stage.index === index; })[0];
-      return 'Stage ' + index + (found && found.stage ? ': ' + found.stage : '');
+      // The stage a run ended in says so, as the red box over the model does.
+      var partial = found && found.partial && App.Results.stageState
+        ? ' (' + App.Results.stageState(found) + ')' : '';
+      return 'Stage ' + index + (found && found.stage ? ': ' + found.stage : '') + partial;
     }
     if (!inStaged()) return null;
     var stage = currentStage();

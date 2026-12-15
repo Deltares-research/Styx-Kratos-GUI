@@ -214,6 +214,7 @@ input.mesh-setting-control[type="checkbox"] { width: 16px; height: 16px; justify
 #viewport.rulers-on #vp-hud-topleft { top: 28px; left: 30px; }
 #viewport.rulers-on #vp-viewcube    { top: 28px; right: 30px; }
 #viewport.rulers-on #vp-triad       { left: 26px; bottom: 26px; }
+#viewport.rulers-on #vp-stage-warning { top: 28px; }
 
 /* ── ID labels ─────────────────────────────────────────────────
    One canvas over the whole viewport, painted by frontend/js/mesh-labels.js from the
@@ -374,6 +375,62 @@ input.mesh-setting-control[type="checkbox"] { width: 16px; height: 16px; justify
 /* A grid item stretches to its column by default, which on a checkbox leaves a wide
    dead strip that still toggles when clicked. */
 .res-row input[type="checkbox"] { justify-self: start; width: auto; margin: 0; }
+
+/* At the top centre of the model view, where the eye already is: the stage on
+   screen is the one a run failed or was stopped in, so it shows the last step Kratos
+   wrote. It stays clear of the mode label (top left) and the view buttons (top
+   right) by its width. */
+.vp-stage-warning {
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: max(240px, min(520px, calc(100% - 460px)));
+  text-align: center;
+  padding: 4px 9px;
+  background: #fdecec;
+  border: 1px solid #d64545;
+  border-radius: var(--radius);
+  color: #b03030;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.vp-stage-warning[hidden] { display: none; }
+
+/* The Calculation log window (calculation-log.js): Kratos' output, newest at the bottom. */
+.clog-window {
+  display: flex; flex-direction: column; flex: 1 1 auto;
+  min-width: 0; min-height: 0; gap: 6px; padding: 8px;
+}
+.clog-head { font-size: 11px; color: var(--c-ink-soft); }
+.clog-text {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 6px 8px;
+  overflow: auto;
+  font-family: var(--font-mono, Consolas, monospace);
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: pre;
+  background: #fff;
+  border: 1px solid var(--c-border);
+}
+.clog-alarm { color: #b03030; font-weight: 600; }
+
+/* Above the controls of a run that failed or was stopped in a stage. */
+.res-ended {
+  margin: 6px 8px 0;
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #b03030;
+  background: #fdecec;
+  border: 1px solid #d64545;
+  border-left-width: 4px;
+  border-radius: var(--radius);
+}
 
 .res-run {
   font-size: 10px;
