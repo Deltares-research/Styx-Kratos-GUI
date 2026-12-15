@@ -3233,8 +3233,8 @@ App.LivePatches = (function () {
     selectStage(value);
   }
 
-  /* Put the list in the tab bar, after the group that holds Flow conditions: Soil,
-     Structures, Flow conditions | Stage | Mesh, Calculation settings, Results. The
+  /* Put the list in the tab bar, after the Calculation group: Soil, Structures,
+     Flow conditions | Mesh, Calculation settings, Results | Stage. The
      frozen toolbar draws the bar afresh on every `mountModes`, so this runs after
      each (installStageTabs). */
   function mountStagePicker() {
@@ -3262,8 +3262,8 @@ App.LivePatches = (function () {
     holder.appendChild(button);
     group.appendChild(holder);
     var divider = el('span.mode-group-divider');
-    var flow = bar.querySelector('.mode-tab[data-mode="flow"]');
-    var after = flow && flow.closest ? flow.closest('.mode-group') : null;
+    var calculation = bar.querySelector('.mode-tab[data-mode="staged"]');
+    var after = calculation && calculation.closest ? calculation.closest('.mode-group') : null;
     if (after && after.parentNode === bar) {
       bar.insertBefore(group, after.nextSibling);
       bar.insertBefore(divider, group);

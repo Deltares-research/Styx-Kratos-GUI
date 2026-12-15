@@ -1319,7 +1319,7 @@
     return document.getElementById('modetabs');
   }
 
-  test('stage list: beside Soil, Structures and Flow conditions, one row per stage', function () {
+  test('stage list: to the right of the Calculation group, one row per stage', function () {
     var ctx = rig(model());
     try {
       var bar = mountTabs();
@@ -1327,9 +1327,9 @@
       T.ok(select, 'the stage list is in the tab bar');
       var group = select.closest('.mode-group');
       var before = group.previousElementSibling.previousElementSibling;
-      T.ok(before.querySelector('.mode-tab[data-mode="flow"]'),
-           'it follows the group that holds Flow conditions');
-      T.ok(group.nextElementSibling, 'the Calculation group comes after it');
+      T.ok(before.querySelector('.mode-tab[data-mode="staged"]'),
+           'it follows the Calculation group');
+      T.ok(!group.nextElementSibling, 'it is the last group in the bar');
       T.eq(listRows().length, model().stages.length);
       T.ok(document.querySelector('#menu-layer .stage-picker-menu .stage-picker-add'),
            'the open list ends in "+ New stage"');
