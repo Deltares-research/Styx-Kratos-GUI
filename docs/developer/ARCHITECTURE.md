@@ -15,7 +15,7 @@ the tests).
 
 | Part | What |
 |---|---|
-| Web framework | FastAPI 0.162.5 (Python 3.10) or 0.162.6 (Python 3.11 and newer), and Uvicorn 0.34.0 |
+| Web framework | FastAPI 0.162.5 (Python 3.10, with opentelemetry-api below 1.46) or 0.165.2 (Python 3.11 and newer), and Uvicorn 0.34.0 |
 | Validation | Pydantic 2.14.3. `Project` in `core/model/schemas.py` is the one description of a model. |
 | Geometry and mesh | Gmsh 4.13.1 (OpenCASCADE kernel) |
 | Numerics | NumPy 2.2.6 (Python 3.10), 2.3.5 (Python 3.11 to 3.14) or 2.5.4 (Python 3.15 and newer) |
