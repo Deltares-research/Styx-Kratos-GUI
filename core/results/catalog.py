@@ -179,19 +179,25 @@ def run_directory(run_id: str) -> Path:
     A run id is one directory name directly under the runs root and nothing else, so
     both separators are refused outright -- the same rule `file_path` applies, for the
     same reason. Without one it is a single component, and ending in a timestamp it
-    cannot be `..` itself, so a deck called `model..v2` keeps its runs. The resolved
-    directory is checked against the runs root afterwards anyway.
+    cannot be `..` itself, so a deck called `model..v2` keeps its runs.
+
+    The directory returned is then the runs root's own entry of that name, never a path
+    built from `run_id`: what a request names only picks among the runs that are there.
+    That is also what lets CodeQL see the path does not depend on the request
+    (`py/path-injection`). An entry that resolves outside the runs root, such as a link,
+    is still refused.
     """
     if (not RUN_NAME.match(run_id or "")
             or "/" in run_id or "\\" in run_id
             or PureWindowsPath(run_id).drive):
         raise UnknownRun(f"{run_id!r} is not a run.")
     root = calculation.runs_root()
-    directory = root / run_id
+    directory = next((entry for entry in (root.iterdir() if root.is_dir() else ())
+                      if entry.name == run_id), None)
+    if directory is None or not directory.is_dir():
+        raise UnknownRun(f"There is no run called {run_id!r}.")
     if directory.resolve().parent != root.resolve():
         raise UnknownRun(f"{run_id!r} is not a run.")
-    if not directory.is_dir():
-        raise UnknownRun(f"There is no run called {run_id!r}.")
     return directory
 
 def directory_of(run: Run) -> Path:
