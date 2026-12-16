@@ -21,11 +21,12 @@ import pytest
 
 from core import session
 from core.geometry import solid_model
-from core.kratos import parameters, writer
+from core.kratos import deck_files, parameters, writer
 from core.model import drafts, script_writer, units
-from core.model.schemas import MeshRequest, Project
+from core.model.schemas import MeshRequest, Project, Stage
 from core.model.templates import blank_project, seed_project
 from tests import mdpa
+from tests.models import muskat as muskat_model
 
 MESH = MeshRequest(element_size=3.0, order=1)
 
@@ -453,9 +454,151 @@ def test_each_stage_writes_the_water_conditions_its_stage_has_on(gmsh_session):
     export = writer.export_project(_sequenced(
         [condition("high", reference_coordinate=0.0),
          condition("low", reference_coordinate=-5.0)], HIGH_THEN_LOW), MESH)
-    levels = [[p["reference_coordinate"] for p in water_processes(export, stage)]
+    levels = [[p["reference_coordinate"] for p in water_processes(export, stage)
+               if p["is_fixed"]]
               for stage in ("1_High_water", "2_Low_water", "3_Dry")]
     assert levels == [[0.0], [-5.0], []]
+
+
+def test_a_fixed_condition_a_stage_switches_off_is_freed_in_that_stage(gmsh_session):
+    """Kratos' Hydrostatic process has no `ExecuteFinalize`, so it would hold its nodes
+    in the stages after its own. The stage that switches it off writes it again, not
+    fixed: that frees the nodes at the values they have (`parameters._freed`). Not
+    where the stage fixes the whole soil anyway, as the low water does the high's."""
+    export = writer.export_project(_sequenced(
+        [condition("high", reference_coordinate=0.0),
+         condition("low", reference_coordinate=-5.0)], HIGH_THEN_LOW), MESH)
+    written = [[(p["reference_coordinate"], p["is_fixed"])
+                for p in water_processes(export, stage)]
+               for stage in ("1_High_water", "2_Low_water", "3_Dry")]
+    assert written == [[(0.0, True)], [(-5.0, True)], [(-5.0, False)]]
+    fixed, freed = water_processes(export, "2_Low_water")[0], \
+        water_processes(export, "3_Dry")[0]
+    assert freed == {**fixed, "is_fixed": False}
+
+
+def _pressure(part: str | None, key: str, fluid_pressure_type: str = "Hydrostatic",
+              is_fixed: bool = True) -> parameters.WaterPressure:
+    return parameters.WaterPressure(
+        part=part, fluid_pressure_type=fluid_pressure_type, is_fixed=is_fixed, value=0.0,
+        reference_coordinate=0.0, x_coordinates=(), y_coordinates=(), z_coordinates=(),
+        pressure_tension_cut_off=0.0, specific_weight=1e4, condition=key)
+
+
+def _second_stage_water(pressures: list[parameters.WaterPressure], first: set[str],
+                        second: set[str], active: frozenset[str] | None = None
+                        ) -> list[tuple[str, bool | str]]:
+    """(part, is_fixed) of each water pressure process of the second of two stages,
+    the first having the keys `first` on and the second `second`; "freed" for the deck's
+    own process that frees a part's nodes and sets nothing."""
+    stages = [parameters.Stage(name="1_First", conditions=frozenset(first)),
+              parameters.Stage(name="2_Second", conditions=frozenset(second),
+                               active=active)]
+    doc = json.loads(parameters.project_parameters([], [], stages,
+                                                   water_pressures=pressures))
+    listed = doc["stages"]["2_Second"]["stage_settings"]["processes"]
+    return [(p["Parameters"]["model_part_name"],
+             "freed" if p["python_module"] == deck_files.FREE_VARIABLE_MODULE
+             else p["Parameters"]["is_fixed"])
+            for p in listed["constraints_process_list"]
+            if p["Parameters"].get("variable_name") == "WATER_PRESSURE"]
+
+
+DRAIN = _pressure("Left", "drain")
+"""A fixed pressure the second stage of `_second_stage_water` switches on."""
+
+
+@pytest.mark.parametrize("river, first, second, active, expected", [
+    (_pressure("Right", "river"), {"river"}, {"drain"}, None,
+     [("PorousDomain.Right", False), ("PorousDomain.Left", True)]),
+    (_pressure("Right", "river", "Phreatic_Multi_Line"), {"river"}, {"drain"}, None,
+     [("PorousDomain.Right", False), ("PorousDomain.Left", True)]),
+    # Kratos frees a Uniform one's nodes when its stage ends.
+    (_pressure("Right", "river", "Uniform"), {"river"}, {"drain"}, None,
+     [("PorousDomain.Left", True)]),
+    # Start values hold nothing.
+    (_pressure("Right", "river", is_fixed=False), {"river"}, {"drain"}, None,
+     [("PorousDomain.Left", True)]),
+    # The part is gone from the stage: nothing names it there.
+    (_pressure("Right", "river"), {"river"}, {"drain"}, frozenset({"Left"}),
+     [("PorousDomain.Left", True)]),
+    # Written again, it would act after the stage's own pressures: the deck's own
+    # process frees its nodes, and sets nothing (`parameters._freed_soils`).
+    (_pressure("Right", "interpolated", parameters.INTERPOLATE_LINE),
+     {"interpolated", "drain"}, {"drain"}, None,
+     [("PorousDomain.Right", "freed"), ("PorousDomain.Left", True)]),
+    # A fixed pressure on the same part fixes its nodes again anyway.
+    (_pressure("Left", "interpolated", parameters.INTERPOLATE_LINE),
+     {"interpolated", "drain"}, {"drain"}, None,
+     [("PorousDomain.Left", True)]),
+], ids=["hydrostatic", "phreatic", "uniform", "start values", "part gone", "interpolated",
+        "interpolated, fixed again"])
+def test_which_pressure_a_stage_that_switches_it_off_frees(river, first, second, active,
+                                                           expected):
+    assert _second_stage_water([river, DRAIN], first, second, active) == expected
+
+
+def test_the_start_values_a_stage_writes_are_its_own_new_ones():
+    """A water line's start values in the stage it comes on, or comes on with other
+    values (another key); any other start value in every stage it is on in; never a
+    fixed pressure, nor the writer's own, which have no condition."""
+    from dataclasses import replace
+    line = replace(_pressure(None, "line", is_fixed=False), initial=True, name="Line")
+    lowered = replace(line, condition="line#1")
+    face = replace(_pressure("Left", "face", is_fixed=False), name="Face")
+    river = replace(_pressure("Right", "river"), name="River")
+    dried = _pressure("Dried", "", is_fixed=False)
+    stages = [parameters.Stage(name=f"{number}_S", conditions=frozenset(on))
+              for number, on in enumerate([{"line", "face", "river"},
+                                           {"line", "face", "river"},
+                                           {"line#1", "face"}], start=1)]
+    written = parameters.start_values_written([line, lowered, face, river, dried], stages)
+    assert [[p.name for p in each] for each in written] == [
+        ["Line", "Face"], ["Face"], ["Line", "Face"]]
+
+
+def test_start_values_a_coupled_stage_writes_again_are_warned_about():
+    """They set the water pressure back to their own values, and the excess pore
+    pressure of the stages before is lost (`condition_checks.start_values_again`). Not
+    in the first stage, where the water starts, and not in a drained soil, whose
+    pressure only a lowered line changes."""
+    from core.kratos import condition_checks
+    project = _sequenced([condition("high", reference_coordinate=0.0, is_fixed=False),
+                          condition("low", reference_coordinate=-5.0, is_fixed=False)],
+                         HIGH_THEN_LOW)
+    written = [["High"], ["Low"], ["Low"]]
+    drained = project.model_dump()
+    for material in drained["materials"]:
+        material["variables"]["GEO_DRAINAGE_TYPE"] = "CONSTANT_PW_FIELD"
+    assert condition_checks.start_values_again(Project.model_validate(drained),
+                                               written) == []
+    warned = condition_checks.start_values_again(_coupled(project), written)
+    assert len(warned) == 1, warned
+    assert warned[0].startswith("'Low' gives start values, which the deck writes again "
+                                "in stage 'Low water', 'Dry'")
+
+
+def test_start_values_a_dynamic_flow_stage_writes_again_are_warned_about():
+    """A static flow stage is solved to its steady state wherever it starts."""
+    from core.kratos import condition_checks
+    stages = [Stage(id="flow", name="Flow", calculation="flow"),
+              Stage(id="lower", name="Lower", parent="flow", calculation="flow",
+                    time_integration="dynamic", duration=50.0, time_step=5.0),
+              Stage(id="hold", name="Hold", parent="lower", calculation="flow")]
+    project = muskat_model.muskat(stages=stages)
+    warned = condition_checks.start_values_again(project, [["Head"]] * 3)
+    assert len(warned) == 1 and "stage 'Lower'" in warned[0] and "the flow" in warned[0]
+
+
+def test_a_pressure_fixed_again_where_it_was_is_not_freed_first():
+    """A new value on the same part, or a fixed pressure on the whole soil, fixes the
+    nodes again anyway."""
+    river, lower = _pressure("Right", "river"), _pressure("Right", "river#2")
+    assert _second_stage_water([river, lower, DRAIN], {"river"}, {"river#2", "drain"}) \
+        == [("PorousDomain.Right", True), ("PorousDomain.Left", True)]
+    soil = _pressure(None, "soil")
+    assert _second_stage_water([river, soil], {"river"}, {"soil"}) \
+        == [("PorousDomain", True)]
 
 
 def test_two_conditions_no_stage_has_on_together_are_not_warned_about(gmsh_session):
@@ -483,15 +626,55 @@ def _coupled(project: Project) -> Project:
     return Project.model_validate(payload)
 
 
-def test_a_stage_that_leaves_a_coupled_soil_s_water_free_is_warned_about():
-    """A Hydrostatic condition keeps its nodes fixed after its stage, a Uniform one does
-    not (tests/kratos/test_live_conditions.py)."""
+def test_a_soil_a_stage_makes_coupled_is_warned_about_as_one_built_coupled():
+    """The checks read the soil of each stage (`stages.materials_in`). The seed's ground
+    is loose sand (drained) in the first stage; a second stage that makes it stiff clay
+    (coupled), with nothing fixing its water, is warned about -- and the same stage
+    with the ground left drained is not."""
     from core.kratos import condition_checks
-    kept = _coupled(_sequenced([condition("high", reference_coordinate=0.0),
-                             condition("low", reference_coordinate=-5.0)], HIGH_THEN_LOW))
-    assert not any("is free there" in w for w in condition_checks.warnings(kept))
-    freed = _coupled(_sequenced(
-        [condition("high", fluid_pressure_type="Uniform", value=0.0),
-         condition("low", fluid_pressure_type="Uniform", value=-50.0)], HIGH_THEN_LOW))
-    assert [w for w in condition_checks.warnings(freed) if "is free there" in w] == [
-        next(w for w in condition_checks.warnings(freed) if "stage 'Dry'" in w)]
+    built = section([])
+    drained = {key: "m2" for key in built.soil_body_materials}
+    coupled = {key: "m4" for key in built.soil_body_materials}
+
+    def warned(second: dict) -> list[str]:
+        project = _sequenced(
+            [condition("high", fluid_pressure_type="Uniform", value=0.0)],
+            [{"id": "p1", "name": "Wet", "soil_material": drained},
+             {"id": "p2", "name": "Dry", "parent": "p1", "deactivate": ["high"],
+              **second}])
+        return [w for w in condition_checks.warnings(project) if "is free there" in w]
+    assert not warned({})
+    free = warned({"soil_material": coupled})
+    assert len(free) == 1 and "stage 'Dry'" in free[0] and "'Clay, stiff'" in free[0], free
+
+
+def test_a_soil_a_stage_makes_without_permeability_is_refused_in_flow():
+    from core.kratos import condition_checks
+    built = muskat_model.muskat()
+    tight = built.materials[0].model_copy(update={
+        "id": "tight", "name": "tight",
+        "variables": {k: v for k, v in built.materials[0].variables.items()
+                      if k != "PERMEABILITY_XX"}})
+    project = muskat_model.muskat(
+        materials=[*built.materials, tight],
+        stages=[Stage(id="first", name="First", calculation="flow"),
+                Stage(id="made", name="Made tight", parent="first", calculation="flow",
+                      soil_material={"soil_soil": "tight"})])
+    assert "'tight' has no PERMEABILITY_XX" in (condition_checks.flow_refusal(project) or "")
+    assert condition_checks.flow_refusal(built) is None
+
+
+@pytest.mark.parametrize("high, low", [
+    ({"reference_coordinate": 0.0}, {"reference_coordinate": -5.0}),
+    ({"fluid_pressure_type": "Uniform", "value": 0.0},
+     {"fluid_pressure_type": "Uniform", "value": -50.0}),
+], ids=["hydrostatic", "uniform"])
+def test_a_stage_that_leaves_a_coupled_soil_s_water_free_is_warned_about(high, low):
+    """A condition a stage switches off holds nothing there, whatever its type: Kratos
+    frees a Uniform one's nodes when its stage ends, and the deck a Hydrostatic one's in
+    the stage that switches it off (tests/kratos/test_live_conditions.py)."""
+    from core.kratos import condition_checks
+    project = _coupled(_sequenced([condition("high", **high), condition("low", **low)],
+                                  HIGH_THEN_LOW))
+    free = [w for w in condition_checks.warnings(project) if "is free there" in w]
+    assert len(free) == 1 and "stage 'Dry'" in free[0], free

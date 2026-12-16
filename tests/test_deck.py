@@ -218,13 +218,13 @@ def with_own_process(deck_dir, module: str, ship: bool = True) -> Project:
 def test_a_process_module_beside_the_deck_is_staged_with_it(deck_dir, tmp_path):
     """Kratos imports it from the directory the run happens in, so a run directory
     without it is a deck that stops at the stage that runs it."""
-    project = with_own_process(deck_dir, "kratos_gui_prestress_workaround")
+    project = with_own_process(deck_dir, "kratos_gui_carried_stress")
     assert external_deck.input_files(project.deck)[-1] == \
-        "kratos_gui_prestress_workaround.py"
+        "kratos_gui_carried_stress.py"
     run = tmp_path / "run"
     run.mkdir()
     external_deck.stage(project.deck, run)
-    assert (run / "kratos_gui_prestress_workaround.py").read_text(encoding="utf-8") == \
+    assert (run / "kratos_gui_carried_stress.py").read_text(encoding="utf-8") == \
         "def Factory(s, m): pass\n"
 
 

@@ -23,6 +23,7 @@ the exit point at about 1.85 m (2026-10-24).
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -129,8 +130,7 @@ def test_case_a_is_kratos_own_answer(case_a, node, variable):
 
 def test_each_stage_is_solved_with_its_own_heads():
     """The second stage lowers the right head: its own condition on, the first one off.
-    A switched-off Hydrostatic condition keeps its nodes fixed at their last values, so
-    the new one has to replace them for the second stage to be the lower flow."""
+    The new one fixes the right face again, at its own level."""
     low = muskat.head("low_right", "right", 1.0)
     project = muskat.muskat(
         conditions=[*muskat.HEADS, low], order=2,
@@ -143,6 +143,44 @@ def test_each_stage_is_solved_with_its_own_heads():
 
     assert worst_pressure(deck, run_id, 1, muskat.RIGHT_LEVEL) <= PRESSURE_TOLERANCE
     assert worst_pressure(deck, run_id, 2, 1.0) <= PRESSURE_TOLERANCE
+
+
+def without_the_freeing(deck: dict) -> dict:
+    """The same deck without the processes that free the nodes of a condition a stage
+    switches off (`parameters._freed`): what the deck was before them. Its stages have
+    no start values, the other water processes that are not fixed."""
+    doc = json.loads(deck["project_parameters"])
+    for stage in doc["stages"].values():
+        processes = stage["stage_settings"]["processes"]
+        processes["constraints_process_list"] = [
+            p for p in processes["constraints_process_list"]
+            if not (p["Parameters"].get("variable_name") == "WATER_PRESSURE"
+                    and p["Parameters"]["is_fixed"] is False)]
+    return dict(deck, project_parameters=json.dumps(doc, indent=4))
+
+
+def test_a_head_a_stage_switches_off_no_longer_holds_its_face():
+    """The second stage switches the right head off and keeps the left one: no water
+    flows, and the head is the left one's everywhere. Kratos' Hydrostatic process has no
+    `ExecuteFinalize`, so it would go on holding the right face at its level; the deck
+    frees the face in the stage that switches the head off.
+
+    The canary runs the deck without that, and the right face is still held: the second
+    stage is the first one's flow. When it fails, Kratos frees the nodes itself."""
+    project = muskat.muskat(
+        order=2,
+        stages=[Stage(id="flow", name="Flow", calculation="Groundwater flow"),
+                Stage(id="left", name="Left only", parent="flow",
+                      calculation="Groundwater flow", deactivate=["right_head"])])
+    deck, run_id = run(project)
+
+    assert worst_pressure(deck, run_id, 1, muskat.RIGHT_LEVEL) <= PRESSURE_TOLERANCE
+    assert worst_pressure(deck, run_id, 2, muskat.LEFT_LEVEL) <= PRESSURE_TOLERANCE
+
+    held = calculation.run(without_the_freeing(deck))
+    assert held["ok"], held
+    assert worst_pressure(deck, Path(held["directory"]).name, 2,
+                          muskat.RIGHT_LEVEL) <= PRESSURE_TOLERANCE
 
 
 COMPRESSIBLE = {**muskat.SOIL, "BULK_MODULUS_SOLID": 1.0e10, "BULK_MODULUS_FLUID": 2.2e9,

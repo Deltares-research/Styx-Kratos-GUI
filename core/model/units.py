@@ -231,6 +231,35 @@ def convert_project(payload: dict, target: str) -> tuple[dict, list[str]]:
          "pressure_tension_cut_off": value(c.get("pressure_tension_cut_off", 0.0), STRESS)}
         if c.get("kind") == "water_pressure" else c
         for c in payload.get("boundary_conditions", [])]
+    # The values a stage gives a condition or a load (`Stage.condition_values`) are in
+    # the project's units as the record's own are, and convert with them.
+    kinds = {c.get("id"): c.get("kind") for c in payload.get("boundary_conditions", [])}
+    kinds.update({load.get("id"): load.get("kind", "surface")
+                  for load in payload.get("loads", [])})
+    kinds.update({n.get("id"): "normal" for n in payload.get("normal_loads", [])})
+
+    def stage_fields(kind: str | None, fields: dict) -> dict:
+        fields = dict(fields)
+        if kind == "water_pressure":
+            for key in ("value", "pressure_tension_cut_off"):
+                if key in fields:
+                    fields[key] = value(fields[key], STRESS)
+        elif kind == "normal" and "pressure" in fields:
+            fields["pressure"] = value(fields["pressure"], STRESS)
+        elif kind in _LOAD_QUANTITY and fields.get("components") is not None:
+            fields["components"] = [value(c, _LOAD_QUANTITY[kind])
+                                    for c in fields["components"]]
+        return fields
+
+    # So is the prestress a stage gives an anchor (`Stage.anchor_prestress`).
+    out["stages"] = [
+        {**stage, "condition_values": {
+            id: stage_fields(kinds.get(id), fields)
+            for id, fields in (stage.get("condition_values") or {}).items()},
+         "anchor_prestress": {
+            id: value(prestress, STRESS)
+            for id, prestress in (stage.get("anchor_prestress") or {}).items()}}
+        for stage in payload.get("stages", [])]
     fluid = payload.get("fluid")
     if isinstance(fluid, dict):
         out["fluid"] = {**fluid,

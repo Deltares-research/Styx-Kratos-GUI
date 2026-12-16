@@ -8,7 +8,7 @@ import pytest
 
 from core import session
 from core.kratos import writer
-from core.model import drafts
+from core.model import drafts, stages
 from core.model.schemas import DimensionUpdate, NO_MATERIAL_COLOR, CustomPart, Project
 from core.model.templates import blank_project, seed_project
 
@@ -102,6 +102,25 @@ def test_giving_the_layer_a_material_gives_it_to_its_cut_bodies():
         project = session.update_layer(project, layer.id, material=project.materials[0].id)
 
     assert project.soil_without_material == []
+
+
+def test_a_stage_lists_soil_with_no_material_and_may_make_it_of_one():
+    project = without_material(section(), "L1")
+    project = project.model_copy(update={"custom_parts": [
+        CustomPart(key="drawn_0", label="Bank", source="gui", soil=True),
+        CustomPart(key="drawn_1", label="Shed", source="gui")]})
+    made = project.materials[0].id
+    project = project.model_copy(update={"stages": stages.added(project)})
+    stage = project.stages[-1].id
+
+    built = stages.materials_in(project, None)
+    assert built["soil_L1"] is None and built["drawn_0"] is None
+    assert "drawn_1" not in built, "a plain solid is no soil"
+
+    project = session.set_stage_soil_material(project, stage, "drawn_0", made)
+
+    assert stages.materials_in(project, stage)["drawn_0"] == made
+    assert "Bank" in project.soil_without_material, "the soil as built still has none"
 
 
 def test_the_export_refuses_soil_with_no_material_before_meshing():
