@@ -109,9 +109,11 @@ def test_a_phreatic_line_comes_with_the_stages_that_switch_it():
                                                                   stages=switched))
     assert [line.id for line in edited.phreatic_lines()] == ["phreatic", "second"]
     assert edited.stages[1].deactivate == ["phreatic"]
-    with pytest.raises(EditRefused, match="cannot remove a condition that a stage still"):
-        session.replace_conditions(edited, ConditionsUpdate(
-            boundary_conditions=lines[:-1]))
+    # Left out of the list, the line is deleted and out of the stages that switched it.
+    unstaged = session.replace_conditions(edited, ConditionsUpdate(
+        boundary_conditions=lines[:-1]))
+    assert [line.id for line in unstaged.phreatic_lines()] == ["phreatic"]
+    assert not any("second" in s.activate + s.deactivate for s in unstaged.stages)
     dropped = session.replace_conditions(edited, ConditionsUpdate(
         boundary_conditions=lines[:-1], stages=stages))
     assert [line.id for line in dropped.phreatic_lines()] == ["phreatic"]

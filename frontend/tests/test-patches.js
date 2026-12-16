@@ -1324,8 +1324,9 @@
     }).then(function () { restore(ctx); }, function (e) { restore(ctx); throw e; });
   });
 
-  /* `cleargeometry` is refused while a stage still uses one of the parts (finding F3).
-     It used to report "cleared" whatever the server said. */
+  /* A refused `cleargeometry` says why (finding F3). It used to report "cleared"
+     whatever the server said. A part a stage switches is no longer refused (the stages
+     lose it), but a refusal of any other kind still has to be said. */
   function refusingFetch(detail) {
     var saved = window.fetch;
     window.fetch = function () {
@@ -1339,9 +1340,9 @@
     var ctx = harness();
     var loaded = 0;
     App.Model.load = function () { loaded += 1; return Promise.resolve(); };
-    var unfetch = refusingFetch("cannot delete a part that a stage still uses (stage 'dig_1' names drawn_0)");
+    var unfetch = refusingFetch("boundary condition 'fix_1' is on part 'drawn_0'; delete that condition first");
     return Promise.resolve(App.Command.run('cleargeometry')).then(function () {
-      T.ok(ctx.lines.some(function (l) { return /^err:.*dig_1/.test(l); }), ctx.lines.join(' | '));
+      T.ok(ctx.lines.some(function (l) { return /^err:.*fix_1/.test(l); }), ctx.lines.join(' | '));
       T.ok(!ctx.lines.some(function (l) { return /^ok:/.test(l); }), 'no success line');
       T.eq(loaded, 0, 'the model is not reloaded for a refusal');
     }).then(function () { unfetch(); restore(ctx); },

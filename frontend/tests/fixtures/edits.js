@@ -4544,6 +4544,49 @@ window.EDITS_FIXTURE =
           }
         ]
       }
+    },
+    {
+      "title": "an interface a stage switches on",
+      "call": "Interfaces.remove",
+      "target": "wall_contact",
+      "method": "PATCH",
+      "route": "/api/project/structures",
+      "project": "staged pit",
+      "body": {
+        "loads": [
+          {
+            "id": "surcharge",
+            "name": "Load",
+            "kind": "line",
+            "x0": 6.0,
+            "x1": 60.0,
+            "y": 0.0,
+            "y1": null,
+            "thickness": 0.15,
+            "components": [
+              0.0,
+              -10000.0
+            ],
+            "distribution": "Uniform",
+            "active": true,
+            "derived_from": null
+          }
+        ],
+        "interfaces": [],
+        "interface_sections": [
+          {
+            "constitutive_law": "GeoIncrementalLinearElasticInterfaceLaw",
+            "variables": {},
+            "tables": {},
+            "id": "contact",
+            "name": "Wall contact",
+            "material": null,
+            "r_inter": 0.67,
+            "virtual_thickness": 0.5,
+            "permeability": "Neutral"
+          }
+        ]
+      }
     }
   ]
 };

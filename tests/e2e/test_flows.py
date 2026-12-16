@@ -114,8 +114,9 @@ def test_rapid_stage_switching_with_deformation_ends_on_the_last_stage(app_page)
     assert app_page.errors == []
 
 
-def test_a_part_a_stage_uses_cannot_be_deleted_and_editing_goes_on(app_page):
-    """Finding F3 in the real page."""
+def test_a_part_a_stage_deactivates_is_deleted_and_editing_goes_on(app_page):
+    """Finding F3 in the real page: deleting a part a stage switches takes it out of the
+    stage too, so the project stays one every later edit validates."""
     run_model(app_page)
     key = app_page.evaluate("""async () => {
         const r = await fetch('/api/geometry/create', {method: 'POST',
@@ -131,9 +132,11 @@ def test_a_part_a_stage_uses_cannot_be_deleted_and_editing_goes_on(app_page):
         await App.Model.load(); }}""")
     command(app_page, "cleargeometry")
     app_page.wait_for_function("document.querySelector('#cmd-log').innerText"
-                               ".includes('still uses')", timeout=LONG)
+                               ".includes('Custom geometry cleared')", timeout=LONG)
     project = app_page.request.get(app_page.url + "api/project").json()
-    assert key in [p["key"] for p in project["custom_parts"]]
+    assert key not in [p["key"] for p in project["custom_parts"]]
+    assert not any(key in stage["activate"] + stage["deactivate"]
+                   for stage in project["stages"])
     patched = app_page.request.patch(app_page.url + "api/project/layers",
                                      data={"layers": project["layers"]})
     assert patched.status == 200, "the project is still editable"

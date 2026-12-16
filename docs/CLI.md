@@ -400,9 +400,9 @@ kratos-cli mesh pit.json --body-size sheet 0.5
   the tail on whole metres. The tail is free, a node of the soil mesh, unless
   `--tail-end fixed` makes it a pinned support. A strut is an anchor with a fixed tail end.
   A free tail must be in the soil; one in the air is refused.
-- **Removing.** A structure a stage names, or a pile an anchor or an interface depends
-  on, is not removed; the refusal names what still uses it. A section in use is not
-  removed either.
+- **Removing.** A structure a stage switches on or off is removed, and the stages stop
+  naming it. A pile an anchor or an interface depends on is not removed; the refusal
+  names what still uses it. A section in use is not removed either.
 - **Ids are part keys.** A stage switches a structure by its id, so no two parts share
   one, and `wall`, `struts`, `anchors`, `piles`, `water`, `wells` and `excavation` are
   taken.

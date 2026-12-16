@@ -394,14 +394,16 @@ def test_removing_a_part_takes_its_mesh_size_with_it():
     assert session.without_custom_part(project, "drawn_0").mesh.body_sizes == {}
 
 
-def test_a_part_a_stage_uses_is_not_removed():
+def test_a_part_a_stage_deactivates_is_removed_and_taken_out_of_the_stage():
     project = with_box(seed_project())
     project = session.replace_stages(project, StagesUpdate(stages=[
         Stage(id="initial", name="Initial stage"),
         Stage(id="dig_1", name="Dig", parent="initial", deactivate=["drawn_0"])]))
 
-    with pytest.raises(session.EditRefused, match="dig_1.*drawn_0"):
-        session.without_custom_parts(project, ["drawn_0"])
+    edited = session.without_custom_parts(project, ["drawn_0"])
+
+    assert edited.custom_parts == []
+    assert [stage.deactivate for stage in edited.stages] == [[], []]
 
 
 def test_removing_a_part_that_is_not_there_is_refused():
@@ -518,14 +520,16 @@ def test_stages_set_by_path_still_have_to_run_in_one_order():
         session.with_added(project, "stages", {"id": "b", "name": "B", "parent": "initial"})
 
 
-def test_a_custom_part_removed_by_path_is_checked_against_the_stages():
+def test_a_custom_part_removed_by_path_is_taken_out_of_the_stages():
     project = with_box(seed_project())
     project = session.replace_stages(project, StagesUpdate(stages=[
         Stage(id="initial", name="Initial stage"),
         Stage(id="dig_1", name="Dig", parent="initial", deactivate=["drawn_0"])]))
 
-    with pytest.raises(session.EditRefused, match="dig_1"):
-        session.without_value(project, "custom_parts[drawn_0]")
+    edited = session.without_value(project, "custom_parts[drawn_0]")
+
+    assert edited.custom_parts == []
+    assert [stage.deactivate for stage in edited.stages] == [[], []]
 
 
 # ── The water level, as the `water` command sets it ─────────────────────────
@@ -939,9 +943,54 @@ def test_a_pile_carrying_a_point_load_above_the_ground_is_not_removed():
         session.remove_structure(project, "pile")
 
 
-def test_a_structure_a_stage_names_is_not_removed():
-    with pytest.raises(session.EditRefused, match="stage 'install_strut' names strut"):
-        session.remove_structure(excavation_project(), "strut")
+def _staged(project) -> set[str]:
+    return {key for stage in project.stages for key in stage.activate + stage.deactivate}
+
+
+@pytest.mark.parametrize("id", ["strut", "wall_contact", "surcharge", "water_1"])
+def test_a_structure_a_stage_switches_is_removed_and_taken_out_of_the_stages(id):
+    """Delete always works, whatever a stage does with the structure: the initial stage
+    deactivates each of these, and a later one activates it."""
+    project = excavation_project()
+    assert id in _staged(project)
+
+    edited = session.remove_structure(project, id)
+
+    assert id not in _staged(edited)
+    assert _staged(edited) == _staged(project) - {id}
+
+
+def test_a_structure_deleted_by_replacing_its_list_is_taken_out_of_the_stages():
+    """What the GUI's Delete sends: the list without it (`PATCH /api/project/structures`)."""
+    project = excavation_project()
+    payload = project.model_dump()
+    edited = session.replace_structures(project, StructuresUpdate.model_validate({
+        "loads": payload["loads"],
+        "interfaces": [i for i in payload["interfaces"] if i["id"] != "wall_contact"]}))
+
+    assert edited.interfaces == []
+    assert _staged(edited) == _staged(project) - {"wall_contact"}
+
+
+def test_a_deleted_layer_takes_its_staged_pieces_out_of_the_stages():
+    project = excavation_project()
+    pieces = {key for key in _staged(project) if key.startswith("soil_L_top__")}
+    assert pieces
+
+    edited = session.remove_layer(project, "L_top")
+
+    assert _staged(edited) == _staged(project) - pieces
+
+
+def test_a_part_a_stage_names_that_the_model_never_had_is_still_refused():
+    """Only what an edit deletes leaves the stages: a stage naming a part that is not
+    there is still the mistake it was."""
+    project = excavation_project()
+    payload = project.model_dump()
+    payload["stages"][-1]["deactivate"].append("nothing_here")
+    with pytest.raises(ValidationError, match="names no such part: nothing_here"):
+        session.replace_stages(project, StagesUpdate.model_validate(
+            {"stages": payload["stages"]}))
 
 
 def test_a_removed_structure_takes_its_mesh_size_with_it():

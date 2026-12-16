@@ -808,6 +808,10 @@ the **Mesh** tab shows every part, whatever the stage.
 The change is made in the selected stage only. The other stages keep what they had. A
 stage that you add later starts with the parts of the stage before it.
 
+You can delete a part whatever the stages do with it: a soil layer or surface, a
+structure, an interface, a load or a water condition. Every stage that switched it on or
+off stops naming it.
+
 ### Switch water conditions on and off
 
 A water pressure condition is on in every stage until a stage switches it off. In the

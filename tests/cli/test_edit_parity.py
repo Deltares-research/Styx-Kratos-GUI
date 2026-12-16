@@ -239,7 +239,10 @@ CASES = [
          _structures("beams", "beam_sections"), refused=True),
     Case("an anchor a stage switches on", ("anchor", "remove", "strut"),
          "App.Anchors.remove", "Anchors.remove", STRUCTURES,
-         _structures("anchors", "anchor_sections"), project="staged pit", refused=True),
+         _structures("anchors", "anchor_sections"), project="staged pit"),
+    Case("an interface a stage switches on", ("interface", "remove", "wall_contact"),
+         "App.Interfaces.remove", "Interfaces.remove", STRUCTURES,
+         _structures("interfaces", "interface_sections"), project="staged pit"),
 ]
 
 
