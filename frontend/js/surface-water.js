@@ -276,14 +276,20 @@ App.SurfaceWater = (function () {
      through the tails -- the triangle or trapezoid of a water pressure.
 
      Given `lines` ({water id: its Phreatic_Multi_Line record}, `linesOf`), an arrow in
-     the open water -- on a piece that faces up, as `waterBody` fills -- reaches from
+     the open water -- on a piece that faces up (`facesUp`) -- reaches from
      its water's line down to the ground instead, as long as the water is: it stands
      in the water the fill draws, connected to the line it hangs from. An arrow on an
-     upright face keeps its length in proportion, as no line is above it. */
+     upright or overhung face, which no line is above, is as long as an arrow standing
+     on its tip would be: the depth of the water there. So the arrows across a face
+     and those down onto the ground keep one scale, whichever way they point. Those
+     arrows stand evenly along their face from end to end, not on the grid, joined by
+     the line through their tails (`across`). */
   function glyph(list, length, spacing, lines) {
     // `deepestAt` is where the water is deepest, and `deepestInward` its piece's
-    // `inward`: where the pressure is written.
-    var spec = { arrows: [], tails: [], deepest: 0, deepestAt: null, deepestInward: null };
+    // `inward`: where the pressure is written. `across` are the `tails` of the pieces
+    // whose arrows point across the water rather than hang from its line.
+    var spec = { arrows: [], tails: [], across: [], deepest: 0, deepestAt: null,
+                 deepestInward: null };
     list.forEach(function (piece) {
       [0, 1].forEach(function (end) {
         if (piece.depth[end] > spec.deepest) {
@@ -297,12 +303,40 @@ App.SurfaceWater = (function () {
     function size(depth) { return length * Math.max(0, depth) / spec.deepest; }
     list.forEach(function (piece) {
       var a = piece.a, b = piece.b, n = piece.inward;
+      // Under a line, an arrow is as long as the water is deep (as a vertical one
+      // reaching up to the line would be); without one, in proportion to `length`.
+      var line = lines ? lines[piece.water] : null;
+      function scaled(depth) { return line ? Math.max(0, depth) : size(depth); }
       function tail(p, depth) {
-        var s = size(depth);
+        var s = scaled(depth);
         return [p[0] - n[0] * s, p[1] - n[1] * s];
       }
-      spec.tails.push([tail(a, piece.depth[0]), tail(b, piece.depth[1])]);
-      var water = lines && facesUp(piece) ? lines[piece.water] : null;
+      var ends = [tail(a, piece.depth[0]), tail(b, piece.depth[1])];
+      spec.tails.push(ends);
+      var water = line && facesUp(piece) ? line : null;
+      // Under a line, the arrows across a face (upright, overhung or steep) are joined
+      // by the line through their tails; those hanging from the line need none.
+      if (line && !water) {
+        spec.across.push(ends.map(function (p) { return p.slice(); }));
+        // Their arrows stand at both ends of the piece and evenly in between, about
+        // `spacing` apart, so the line ends on an arrow. One at the water line has no
+        // length and is left out; one where two pieces meet is drawn once.
+        var run = Math.sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]));
+        if (!(run > 0)) return;
+        var steps = Math.max(1, Math.round(run / spacing));
+        for (var k = 0; k <= steps; k += 1) {
+          var u = k / steps;
+          var at = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
+          var deep = scaled(piece.depth[0] + (piece.depth[1] - piece.depth[0]) * u);
+          if (deep < length * 0.05) continue;
+          var twice = spec.arrows.some(function (arrow) {
+            return Math.abs(arrow.tip[0] - at[0]) < 1e-9 && Math.abs(arrow.tip[1] - at[1]) < 1e-9
+              && arrow.direction[0] === n[0] && arrow.direction[1] === n[1];
+          });
+          if (!twice) spec.arrows.push({ tip: at, direction: n.slice(), length: deep });
+        }
+        return;
+      }
       var axis = Math.abs(b[0] - a[0]) >= Math.abs(b[1] - a[1]) ? 0 : 1;
       var lo = Math.min(a[axis], b[axis]), hi = Math.max(a[axis], b[axis]);
       if (!(hi > lo)) return;
@@ -311,7 +345,7 @@ App.SurfaceWater = (function () {
         var tip = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
         var depth = piece.depth[0] + (piece.depth[1] - piece.depth[0]) * t;
         var s = water ? reach(water, tip, n) : null;
-        if (s === null) s = size(depth);
+        if (s === null) s = scaled(depth);
         if (s < length * 0.05) continue;
         spec.arrows.push({ tip: tip, direction: n.slice(), length: s });
       }
@@ -599,10 +633,14 @@ App.SurfaceWater = (function () {
   /* The open water standing on the ground, as quads of [x, y] corners: each piece of
      `list` (`pieces`) that faces up, raised to its water's line. Together they fill
      the water between the ground and the phreatic line -- over a pit's floor, the pit
-     -- so the water on the ground reads as water, apart from the lines. A face that
+     -- so the water on the ground reads as water, apart from the lines. A steep slope
+     counts too, however little it faces up: the wedge of water over it is open water
+     as well, though its arrows point across it (`facesUp` is for those). A face that
      is upright or overhung adds nothing: the pieces above it fill that water. */
   function waterBody(list) {
-    return list.filter(facesUp).map(function (piece) {
+    return list.filter(function (piece) {
+      return !!piece.inward && piece.inward[1] < -1e-6;
+    }).map(function (piece) {
       return [piece.a.slice(), piece.b.slice(),
               [piece.b[0], piece.b[1] + piece.depth[1]],
               [piece.a[0], piece.a[1] + piece.depth[0]]];

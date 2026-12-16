@@ -402,13 +402,20 @@ App.Beams = (function () {
      the pattern this was missing until now (`App.Dialogs.beam` was checked for but
      never implemented, so a pile used to be drafted and saved with no review at
      all). Editing the section here edits the shared profile, exactly as the
-     Selection explorer's own fields already do. */
+     Selection explorer's own fields already do -- except in a tab that shows a stage:
+     there it chooses the material the structure is made of from that stage on
+     (App.Model.stagedMaterial), whose numbers are changed in the Structural materials
+     window. Its name, points and Active are its own in every stage, as one mesh serves
+     them all. */
   function open(source, kind) {
     if (!App.Dialogs || !App.Dialogs.open) return;
     var beam = copy(source);
+    var original = copy(source);
     kind = kind || kindOf(beam);
     var editing = collection().some(function (item) { return item.id === beam.id; });
     var library = sectionsFor(App.PROJECT, beam);
+    var staged = editing && App.Model && App.Model.stagedMaterial
+      ? App.Model.stagedMaterial(beam.id) : null;
     var section = copy(library.filter(function (s) { return s.id === beam.section; })[0]
                        || library[0]);
     var field = kind === 'panel' ? 'footprint' : 'points';
@@ -426,6 +433,7 @@ App.Beams = (function () {
         beam.y_toe = Number(controls.y_toe.value);
       }
       beam.active = controls.active.checked;
+      if (staged) return submitStaged();
       section.variables = section.variables || {};
       Object.keys(sectionControls).forEach(function (key) {
         var value = App.PropertySets.parse(sectionControls[key].value);
@@ -436,13 +444,31 @@ App.Beams = (function () {
       var problem = validate(beam) || validateSection(section);
       if (problem) { message.textContent = problem; return; }
       var profiles = library.map(function (s) { return s.id === section.id ? section : s; });
-      save(beam, profiles).then(function () { shell.close(); }, function (error) {
+      return save(beam, profiles).then(function () { shell.close(); }, function (error) {
+        message.textContent = error.message;
+      });
+    }
+
+    /* In a stage: the structure itself where it changed, then the material chosen as
+       the stage's (App.commitStagedStructure). */
+    function submitStaged() {
+      var problem = validate(beam);
+      if (problem) { message.textContent = problem; return; }
+      var moved = JSON.stringify(beam) !== JSON.stringify(original);
+      var chosen = controls.material.value;
+      return (moved ? save(beam, library) : Promise.resolve()).then(function () {
+        if (chosen === staged.section || !App.commitStagedStructure) return null;
+        return App.commitStagedStructure({ structure: beam.id, section: chosen,
+                                         stageId: staged.stageId,
+                                         stageName: staged.stageName });
+      }).then(function () { shell.close(); }, function (error) {
         message.textContent = error.message;
       });
     }
 
     shell = App.Dialogs.open({
-      title: (editing ? 'Edit ' : 'Create ') + noun(beam),
+      title: (editing ? 'Edit ' : 'Create ') + noun(beam)
+        + (staged ? ' in ' + staged.stageName : ''),
       width: 520, height: kind === 'panel' ? 760 : 820,
       buttons: [
         { label: 'Save', primary: true, keepOpen: true, onClick: submit },
@@ -456,6 +482,12 @@ App.Beams = (function () {
           form.appendChild(el('label.mesh-setting-label', { text: label }));
           form.appendChild(control);
           form.appendChild(el('div.mesh-setting-help', { text: help || '' }));
+        }
+
+        if (staged) {
+          row('Stage', el('div', { text: staged.stageName }),
+              'The material below is this ' + noun(beam) + "'s from " + staged.stageName
+              + ' on. Its name, points and Active are its own in every stage.');
         }
 
         controls.name = el('input.mesh-setting-control', { type: 'text', value: beam.name });
@@ -480,6 +512,22 @@ App.Beams = (function () {
         controls.active = el('input.mesh-setting-control', { type: 'checkbox' });
         controls.active.checked = beam.active !== false;
         row('Active', controls.active, 'Inactive structures remain in the project but are not exported.');
+
+        // In a stage: the material it is made of there, its numbers in the Structural
+        // materials window.
+        if (staged) {
+          controls.material = el('select.mesh-setting-control');
+          library.forEach(function (each) {
+            controls.material.appendChild(el('option', { value: each.id,
+                                                         text: each.name || each.id }));
+          });
+          controls.material.value = staged.section;
+          row('Material', controls.material, 'From ' + staged.stageName + ' on. Its numbers '
+              + 'are changed in Structures > Structural materials…, for everything made of it.');
+          message = el('div.mesh-settings-message');
+          row('', message, '');
+          return;
+        }
 
         // The section's Kratos variables, by Kratos' names and in the project's
         // units; a blank one the server can derive is left to it.

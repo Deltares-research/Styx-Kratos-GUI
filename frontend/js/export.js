@@ -58,8 +58,9 @@ App.Export = (function () {
     return App.Download.write(target, filename, text, mime || 'text/plain');
   }
 
-  /* The deck's files, named as they are inside the archive. One more for a staged
-     deck: its K0 stage reads a materials file of its own. */
+  /* The deck's files, named as they are inside the archive. More for a staged deck:
+     its K0 stage reads a materials file of its own, as does a stage that makes a soil
+     of another material. */
   function files(result, deckName) {
     var written = [{ name: deckName, text: result.mdpa }];
     if (result.materials) {
@@ -68,13 +69,19 @@ App.Export = (function () {
     if (result.initial_materials) {
       written.push({ name: 'initial_materials.json', text: result.initial_materials });
     }
+    /* And one for each stage made of other soils than the model as built
+       (`Stage.soil_material`), under the name its parameters read it by. */
+    Object.keys(result.stage_materials || {}).sort().forEach(function (name) {
+      written.push({ name: name, text: result.stage_materials[name] });
+    });
     if (result.project_parameters) {
       written.push({ name: 'ProjectParameters.json', text: result.project_parameters });
     }
     /* Python processes of the deck's own, which Kratos imports from the directory the
-       deck runs in. Today that is only the temporary prestress workaround, for a deck
-       that carries a prestressed anchor into a later stage
-       (core/kratos/prestress_workaround.py). */
+       deck runs in: what a carried stress is measured with, for a deck that carries a
+       structure a stage makes of another material, or a prestressed anchor
+       (core/kratos/carried_stress.py), the flow element switch, and the free variable
+       (core/kratos/free_variable_process.py). */
     Object.keys(result.process_files || {}).sort().forEach(function (name) {
       written.push({ name: name, text: result.process_files[name] });
     });

@@ -24,6 +24,11 @@ What running them found, 2026-10-23:
   conditions its stage has on. A stage with none on keeps the last Hydrostatic values,
   fixed (Kratos does not free them), but a Uniform condition's nodes are freed when its
   stage ends, so a coupled soil's pressure then builds up (1.3 to 1.7 MPa here).
+  (2026-12-02) The deck now frees a Hydrostatic or Phreatic condition's nodes in the
+  stage that switches it off (`parameters._freed`), so "off" is off for every type. A
+  drained soil keeps the last values node for node; a coupled one's pressure is free in
+  the stage with none on (-465 to -65 kPa, where it was held at -350 to 0 kPa) and held
+  again in the next.
 """
 
 from __future__ import annotations
@@ -203,22 +208,41 @@ def _switched(fluid_pressure_type: str, drainage: str | None = None) -> Project:
     return Project.model_validate(p)
 
 
-def _pressure_range(outcome: dict, stage: int) -> tuple[float, float]:
+def _pressures(outcome: dict, stage: int) -> dict[int, float]:
     field = catalog.stage_results(Path(outcome["directory"]).name, stage).field(
         "WATER_PRESSURE")
-    values = [value[0] if isinstance(value, list) else value
-              for value in field.values.values()]
+    return {node: value[0] if isinstance(value, list) else value
+            for node, value in field.values.items()}
+
+
+def _pressure_range(outcome: dict, stage: int) -> tuple[float, float]:
+    values = _pressures(outcome, stage).values()
     return min(values), max(values)
 
 
-@pytest.mark.parametrize("drainage", [None, "FULLY_COUPLED"])
-def test_a_stage_switches_the_water_and_a_hydrostatic_condition_s_values_stay(drainage):
+def test_a_stage_switches_the_water_and_a_drained_soil_keeps_the_last_values():
     """Each stage has the pressures of the condition it switches on. A stage with none
-    on keeps the last ones: Kratos leaves a Hydrostatic condition's nodes fixed after
-    its stage, in a coupled soil as well."""
-    _, outcome = run(_switched("Hydrostatic", drainage))
+    on keeps the last ones in a drained soil (`CONSTANT_PW_FIELD`): the deck frees the
+    Hydrostatic condition's nodes there (`parameters._freed`) at the values they have,
+    and nothing else changes a drained soil's pressure."""
+    _, outcome = run(_switched("Hydrostatic"))
     lowest = [_pressure_range(outcome, stage)[0] for stage in (1, 2, 3, 4)]
     assert lowest == pytest.approx([-400_000.0, -350_000.0, -350_000.0, -400_000.0])
+    assert _pressures(outcome, 3) == pytest.approx(_pressures(outcome, 2))
+
+
+def test_a_hydrostatic_condition_switched_off_leaves_a_coupled_soil_s_water_free():
+    """As a Uniform one does (below): Kratos' Hydrostatic process would hold its nodes
+    at the last values after its stage, but the deck frees them in the stage that
+    switches it off (`parameters._freed`). With nothing switched on, the coupled soil's
+    own pressure is free there, as the export's warning says, and no longer the held
+    one. The stage after it holds the water again."""
+    deck, outcome = run(_switched("Hydrostatic", "FULLY_COUPLED"))
+    assert any("stage 'None'" in w and "is free there" in w for w in deck["warnings"])
+    held, free = _pressures(outcome, 2), _pressures(outcome, 3)
+    assert _pressure_range(outcome, 2)[0] == pytest.approx(-350_000.0)
+    assert max(abs(free[node] - held[node]) for node in held) > 1e4
+    assert _pressure_range(outcome, 4)[0] == pytest.approx(-400_000.0)
 
 
 def test_a_uniform_condition_switched_off_leaves_a_coupled_soil_s_water_free():

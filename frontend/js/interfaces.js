@@ -933,20 +933,27 @@ App.Interfaces = (function () {
   /* Create and Edit open the same window. Along picks a sheet pile by name, or the
      interface's own coordinates; on a pile From and To start at its two ends, so a
      plain Save holds the whole pile. Nothing is saved until Save, and Save runs the
-     project's own checks first (`validate`). */
+     project's own checks first (`validate`).
+
+     In a tab that shows a stage, Contact is the material the interface is made of from
+     that stage on (App.Model.stagedMaterial); its line, side and Active are its own in
+     every stage. A new contact is made in the Structural materials window. */
   function open(source, note) {
     if (!App.Dialogs || !App.Dialogs.open) return;
     var project = App.PROJECT;
     var record = copy(source);
     var editing = collection().some(function (item) { return item.id === record.id; });
+    var staged = editing && App.Model && App.Model.stagedMaterial
+      ? App.Model.stagedMaterial(record.id) : null;
     var piles = livePiles(project);
     var sections = storedSections();
     var state = {
       name: record.name, along: record.structure || OWN,
       stretch: record.stretch, points: record.points || middleLine(project),
       side: record.side, active: record.active !== false,
-      section: sections.some(function (s) { return s.id === record.section; })
-        ? record.section : NEW_CONTACT
+      section: staged ? staged.section
+        : sections.some(function (s) { return s.id === record.section; })
+          ? record.section : NEW_CONTACT
     };
     var el = App.UI.el, controls = {}, form, message, shell;
 
@@ -1099,10 +1106,14 @@ App.Interfaces = (function () {
       sections.forEach(function (s) {
         controls.section.appendChild(el('option', { value: s.id, text: s.name || s.id }));
       });
-      controls.section.appendChild(el('option', { value: NEW_CONTACT, text: 'New contact' }));
+      if (!staged) {
+        controls.section.appendChild(el('option', { value: NEW_CONTACT, text: 'New contact' }));
+      }
       controls.section.value = state.section;
-      row('Contact', controls.section,
-          'The contact properties; change their numbers in the Selection explorer.');
+      row('Contact', controls.section, staged
+        ? 'The material it is made of from ' + staged.stageName + ' on. Its numbers are '
+          + 'changed in Structures > Structural materials…, for everything made of it.'
+        : 'The contact properties; change their numbers in the Selection explorer.');
 
       controls.active = el('input.mesh-setting-control', { type: 'checkbox' });
       controls.active.checked = state.active;
@@ -1133,12 +1144,28 @@ App.Interfaces = (function () {
       }
       var problem = validate(out, project);
       if (problem) { message.textContent = problem; return null; }
+      if (staged) {
+        // The contact chosen is the stage's material; the record keeps its own.
+        var chosen = out.section;
+        out.section = record.section;
+        var moved = JSON.stringify(out) !== JSON.stringify(record);
+        return (moved ? save(out, sectionsFor(project, out)) : Promise.resolve())
+          .then(function () {
+            if (chosen === staged.section || !App.commitStagedStructure) return null;
+            return App.commitStagedStructure({ structure: record.id, section: chosen,
+                                             stageId: staged.stageId,
+                                             stageName: staged.stageName });
+          })
+          .then(function () { shell.close(); },
+                function (error) { message.textContent = error.message; });
+      }
       return save(out, sectionsFor(project, out)).then(function () { shell.close(); },
         function (error) { message.textContent = error.message; });
     }
 
     shell = App.Dialogs.open({
-      title: (editing ? 'Edit' : 'Create') + ' interface',
+      title: (editing ? 'Edit' : 'Create') + ' interface'
+        + (staged ? ' in ' + staged.stageName : ''),
       width: 560, height: 680,
       buttons: [
         { label: 'Pick on model…', onClick: function () { pick(current()); } },

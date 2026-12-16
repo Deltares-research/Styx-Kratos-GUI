@@ -1320,6 +1320,9 @@ def test_the_live_shell_replaces_only_the_viewport_and_the_orbit_controller(clie
                              # one's old sheet (plan/outdated/kratos-native-inputs-plan.md).
                              "unit-table.js", "units.js", "property-sets.js",
                              "material-sets.js",
+                             # The Structural materials window: the materials sheet
+                             # piles, walls, anchors and interfaces are made of.
+                             "structure-materials.js",
                              # The soil models the Material set window offers
                              # (core/model/soil_models.py).
                              "soil-model-table.js", "soil-models.js"}

@@ -491,13 +491,20 @@ App.Anchors = (function () {
      pile's does (beams.js `open`): a name, both ends and what each is joined to, the
      prestress, whether it is active, and the numbers of its tendon. Editing the tendon
      here edits the shared tendon, as the Selection explorer's own fields do. */
+  /* In a tab that shows a stage, the window chooses the tendon -- the material -- the
+     anchor is made of from that stage on, and its prestress there
+     (App.Model.stagedMaterial); the tendon's numbers are changed in the Structural
+     materials window, and its name, ends and Active are its own in every stage. */
   function open(source) {
     if (!App.Dialogs || !App.Dialogs.open) return;
     var anchor = copy(source);
     if (ANCHOR_ENDS.indexOf(anchor.head_end) < 0) anchor.head_end = 'free';
     if (ANCHOR_ENDS.indexOf(anchor.tail_end) < 0) anchor.tail_end = 'fixed';
+    var original = copy(anchor);
     var editing = collection().some(function (item) { return item.id === anchor.id; });
     var library = sectionsFor(App.PROJECT, anchor);
+    var staged = editing && App.Model && App.Model.stagedMaterial
+      ? App.Model.stagedMaterial(anchor.id) : null;
     var section = copy(library.filter(function (s) { return s.id === anchor.section; })[0]
                        || library[0]);
     var axes = anchor.kind === 'anchor3d' ? ['x', 'y', 'z'] : ['x', 'y'];
@@ -512,8 +519,9 @@ App.Anchors = (function () {
       anchor.head_end = controls.head_end.value;
       anchor.tail_end = controls.tail_end.value;
       anchor.head = snapHead(App.PROJECT, anchor.head, anchor.head_end);
-      anchor.prestress = Number(controls.prestress.value);
       anchor.active = controls.active.checked;
+      if (staged) return submitStaged();
+      anchor.prestress = Number(controls.prestress.value);
       section.variables = section.variables || {};
       Object.keys(sectionControls).forEach(function (key) {
         if (key === 'spacing') { section.spacing = Number(sectionControls[key].value); return; }
@@ -524,13 +532,33 @@ App.Anchors = (function () {
       var problem = validate(anchor, App.PROJECT) || validateSection(section);
       if (problem) { message.textContent = problem; return; }
       var tendons = library.map(function (s) { return s.id === section.id ? section : s; });
-      save(anchor, tendons).then(function () { shell.close(); }, function (error) {
+      return save(anchor, tendons).then(function () { shell.close(); }, function (error) {
+        message.textContent = error.message;
+      });
+    }
+
+    /* In a stage: the anchor itself where it changed, then the tendon and the
+       prestress chosen as the stage's (App.commitStagedStructure). */
+    function submitStaged() {
+      var problem = validate(anchor, App.PROJECT);
+      var prestress = Number(controls.prestress.value);
+      if (!problem && !Number.isFinite(prestress)) problem = 'The prestress must be a number.';
+      if (problem) { message.textContent = problem; return; }
+      var moved = JSON.stringify(anchor) !== JSON.stringify(original);
+      var edit = { structure: anchor.id, stageId: staged.stageId, stageName: staged.stageName };
+      if (controls.material.value !== staged.section) edit.section = controls.material.value;
+      if (prestress !== staged.prestress) edit.prestress = prestress;
+      return (moved ? save(anchor, library) : Promise.resolve()).then(function () {
+        if (!App.commitStagedStructure) return null;
+        return App.commitStagedStructure(edit);
+      }).then(function () { shell.close(); }, function (error) {
         message.textContent = error.message;
       });
     }
 
     shell = App.Dialogs.open({
-      title: (editing ? 'Edit ' : 'Create ') + 'anchor',
+      title: (editing ? 'Edit ' : 'Create ') + 'anchor'
+        + (staged ? ' in ' + staged.stageName : ''),
       width: 560, height: anchor.kind === 'anchor3d' ? 900 : 850,
       buttons: [
         { label: 'Save', primary: true, keepOpen: true, onClick: submit },
@@ -544,6 +572,12 @@ App.Anchors = (function () {
           form.appendChild(el('label.mesh-setting-label', { text: label }));
           form.appendChild(control);
           form.appendChild(el('div.mesh-setting-help', { text: help || '' }));
+        }
+
+        if (staged) {
+          row('Stage', el('div', { text: staged.stageName }),
+              "The prestress and the material are this anchor's from " + staged.stageName
+              + ' on. Its name, ends and Active are its own in every stage.');
         }
 
         controls.name = el('input.mesh-setting-control', { type: 'text', value: anchor.name });
@@ -571,14 +605,32 @@ App.Anchors = (function () {
           row(end[1] + ' end', controls[key], endHelp[end[0]]);
         });
 
-        controls.prestress = input(anchor.prestress);
+        controls.prestress = input(staged && staged.prestress !== undefined
+          ? staged.prestress : anchor.prestress);
         row('TRUSS_PRESTRESS_PK2', controls.prestress,
-            '[' + App.Units.label('stress') + '] Positive in tension.');
+            '[' + App.Units.label('stress') + '] Positive in tension.'
+            + (staged ? ' From ' + staged.stageName + ' on.' : ''));
 
         controls.active = el('input.mesh-setting-control', { type: 'checkbox' });
         controls.active.checked = anchor.active !== false;
         row('Active', controls.active,
             'Inactive anchors remain in the project but are not exported.');
+
+        // In a stage: the tendon it is made of there, its numbers in the Structural
+        // materials window.
+        if (staged) {
+          controls.material = el('select.mesh-setting-control');
+          library.forEach(function (each) {
+            controls.material.appendChild(el('option', { value: each.id,
+                                                         text: each.name || each.id }));
+          });
+          controls.material.value = staged.section;
+          row('Material', controls.material, 'From ' + staged.stageName + ' on. Its numbers '
+              + 'are changed in Structures > Structural materials…, for everything made of it.');
+          message = el('div.mesh-settings-message');
+          row('', message, '');
+          return;
+        }
 
         // The tendon's Kratos variables, by Kratos' names and in the project's units.
         App.PropertySets.names('anchor', section,

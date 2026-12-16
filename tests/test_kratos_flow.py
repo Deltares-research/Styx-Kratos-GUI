@@ -577,12 +577,16 @@ def test_a_stage_with_no_fixed_head_is_refused():
     assert "in stage 'Flow' no fixed water pressure condition is on" in refusal
 
 
-def test_a_head_kept_from_an_earlier_stage_holds_the_next():
+def test_a_head_a_stage_switches_off_holds_nothing_there():
+    """The deck frees a fixed head in the stage that switches it off
+    (`parameters._freed`), so a stage with every head off has nothing to fix the water
+    pressure."""
     project = muskat(stages=[
         FLOW, Stage(id="after", name="After", parent="flow",
                     calculation="flow",
                     deactivate=["left_head", "right_head"])])
-    assert condition_checks.flow_refusal(project) is None
+    refusal = condition_checks.flow_refusal(project) or ""
+    assert "in stage 'After' no fixed water pressure condition is on" in refusal
 
 
 def test_an_imported_flow_deck_s_stage_is_a_groundwater_flow_stage():

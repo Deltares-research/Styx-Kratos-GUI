@@ -131,6 +131,15 @@ App.MaterialSets = (function () {
     return m;
   }
 
+  /* The names of the stages that make a soil of material `id` (`Stage.soil_material`):
+     the server refuses to delete it while one does. */
+  function stagesUsingMaterial(id) {
+    return ((App.PROJECT && App.PROJECT.stages) || []).filter(function (stage) {
+      var made = stage.soil_material || {};
+      return Object.keys(made).some(function (key) { return made[key] === id; });
+    }).map(function (stage) { return stage.name; });
+  }
+
   /* ── The dialog ──────────────────────────────────────────────────── */
 
   function open(onClose) {
@@ -205,6 +214,14 @@ App.MaterialSets = (function () {
           var used = App.layersUsingMaterial ? App.layersUsingMaterial(m.id) : [];
           if (used.length) {
             say('"' + m.name + '" is assigned to ' + used.join(', ') + '. Reassign those layers first.', true);
+            return;
+          }
+          // And a stage that makes a soil of it (`Stage.soil_material`).
+          var staged = stagesUsingMaterial(m.id);
+          if (staged.length) {
+            say('"' + m.name + '" is what ' + (staged.length > 1 ? 'stages ' : 'stage ')
+                + staged.join(', ') + ' make' + (staged.length > 1 ? '' : 's')
+                + ' a soil of. Give that soil another material there first.', true);
             return;
           }
           var at = App.MATERIALS.indexOf(m);
