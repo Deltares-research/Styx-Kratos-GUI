@@ -63,7 +63,7 @@ def from_stages(parser: argparse.ArgumentParser) -> None:
 
 def unstaged(before: Project, after: Project, key: str) -> str:
     """What the remove of `key` took with it, as the end of the answer: the records that
-    went too, the stages it took parts out of, and the water settings that went with it,
+    went too, the stages it took parts out of, and the settings that went with it,
     in the GUI's words (`session.removal`): `"; interface wall_contact went with it;
     taken out of stages initial, dig_1; stage dig_2 loses the phreatic line Low"`, or
     nothing."""

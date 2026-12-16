@@ -1536,7 +1536,7 @@ App.Viewport = (function () {
   }
 
   /* The lines that split the soil, by id, and the modes a click picks one in: those the
-     Delete key works in (`DELETE_MODES` in patches.js). In Mesh and Staged construction a
+     Delete key works in (`DELETE_MODES` in patches.js). In Mesh and Calculation settings a
      part of the soil is what is refined or switched, so a click there goes to the soil
      behind the line. */
   var soilLineIds = [];

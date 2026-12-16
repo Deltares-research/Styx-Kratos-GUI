@@ -413,7 +413,9 @@ kratos-cli mesh pit.json --body-size sheet 0.5
   the pile stays: its head is then a node of the soil. A structure a stage names, or that
   goes with the pile, is not removed; the refusal names the stages. With `--from-stages`
   it is removed and taken out of those stages too, as the GUI's **Delete** does after you
-  click **OK**. A section in use is not removed.
+  click **OK**. The material and the prestress a stage gave it go with it, and the answer
+  lists them: `; stage dig_2 loses the prestress of strut`. A section in use is not
+  removed.
 - **Ids are part keys.** A stage switches a structure by its id, so no two parts share
   one, and `wall`, `struts`, `anchors`, `piles`, `water`, `wells` and `excavation` are
   taken.

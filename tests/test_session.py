@@ -608,6 +608,36 @@ def test_deletion_names_the_water_settings_that_go_with_a_water_line():
     assert said(staged((PHREATIC, HEAD)), "condition", "head") == []
 
 
+def test_deletion_names_what_a_stage_made_of_the_part_that_goes():
+    """The material a stage makes a soil or a structure of, an anchor's prestress there and
+    a load's values there go with the part, and the stage is named."""
+    project = excavation_project(staged=True)
+    stage = project.stages[-1].id
+    layer = project.layers[0].id
+    load = project.loads[0].id
+    project = session.set_stage_soil_material(
+        project, stage, f"soil_{layer}", next(m.id for m in project.materials
+                                              if m.id != project.layers[0].mat))
+    spare = project.anchor_sections[0].model_copy(update={"id": "t_spare", "name": "Spare"})
+    project = session._edited(project, project.model_dump() | {
+        "anchor_sections": [s.model_dump() for s in [*project.anchor_sections, spare]]})
+    project = session.set_stage_section(project, stage, "strut", "t_spare")
+    project = session.set_stage_prestress(project, stage, "strut", 123.0)
+    project = session.set_stage_values(project, stage, load, {"components": [0.0, -7.0]})
+
+    def said(kind, key):
+        return {lost["id"]: lost["said"]
+                for lost in session.deletion(project, kind, key)["settings"]}
+
+    def label(key):
+        return session.part_label(project, key)
+
+    assert said("anchor", "strut") == {stage: [f"the material of {label('strut')}",
+                                               f"the prestress of {label('strut')}"]}
+    assert said("load", load) == {stage: [f"the values of {label(load)}"]}
+    assert f"the material of {label(f'soil_{layer}')}" in said("layer", f"soil_{layer}")[stage]
+
+
 def test_deletion_refuses_as_the_remove_refuses():
     with pytest.raises(session.EditRefused, match="cannot delete a borehole"):
         session.deletion(excavation_project(staged=True), "borehole", "b1")

@@ -672,7 +672,7 @@
     });
   });
 
-  test('Delete asks first when water settings name what goes, and lists them', function () {
+  test('Delete asks first when settings name what goes, and lists them', function () {
     return withCutSoil(function (seen) {
       // What `session.lost_settings` says: the stages' own and the model as built's.
       seen.plan = { stages: [{ id: 's2' }], losses: [], carried: [], settings: [
@@ -681,13 +681,29 @@
       var answer = function () { return Promise.resolve(true); };
       return withLoadModule(answer, function (removed, sent) {
         return App.LivePatches.deleteSelection().then(function () {
-          T.eq(seen.asked, [['Delete point_1', 'Delete point_1These water settings name '
+          T.eq(seen.asked, [['Delete point_1', 'Delete point_1These settings name '
             + 'what this Delete takes away, and go with it:Stage 2: the phreatic line Low, '
-            + 'the water of ClayThe model as built: the water of SandA stage without them '
-            + 'takes the phreatic line and the water of the stage before it. In the model '
+            + 'the water of ClayThe model as built: the water of SandA stage without one '
+            + 'of them takes what the stage before it has. In the model '
             + 'as built, a soil without its water takes the phreatic line.']]);
           T.eq(removed, ['point_1']);
           T.eq(sent, [undefined], 'no part leaves a stage: the stages are not sent');
+        });
+      });
+    });
+  });
+
+  test('Delete says nothing of the model as built when only a stage loses a setting',
+       function () {
+    return withCutSoil(function (seen) {
+      seen.plan = { stages: [{ id: 's2' }], losses: [], carried: [], settings: [
+        { id: 's2', name: 'Stage 2', said: ['the prestress of Strut'] }] };
+      return withLoadModule(function () { return Promise.resolve(true); }, function (removed) {
+        return App.LivePatches.deleteSelection().then(function () {
+          T.eq(seen.asked, [['Delete point_1', 'Delete point_1These settings name what '
+            + 'this Delete takes away, and go with it:Stage 2: the prestress of StrutA stage '
+            + 'without one of them takes what the stage before it has.']]);
+          T.eq(removed, ['point_1']);
         });
       });
     });

@@ -1918,7 +1918,7 @@ def deletion(project: Project, kind: str, key: str) -> dict:
 def removal(before: Project, after: Project, key: str) -> dict:
     """What the remove of `key` that made `after` took with it: in `losses` the parts each
     stage no longer switches, with their labels, in `carried` the records that went too
-    (`carried_by`), and in `settings` the water settings that named what went
+    (`carried_by`), and in `settings` the settings that named what went
     (`lost_settings`)."""
     kept = {stage.id: set(stage.activate + stage.deactivate) for stage in after.stages}
     losses = []
@@ -1940,12 +1940,15 @@ AS_BUILT = "the model as built"
 
 
 def lost_settings(before: Project, after: Project) -> list[dict]:
-    """The water settings `before` has that `after` lost with what a remove took away: a
+    """The settings `before` has that `after` lost with what a remove took away: a
     stage's phreatic line (`Stage.phreatic_line`), the water a soil takes in a stage or
-    in the model as built (`Stage.soil_water`, `Project.soil_water`), and a condition's
-    values in a stage (`Stage.condition_values`). The project lets go of a setting whose
-    line, soil or condition is gone, so nothing refuses the remove for it; this says
-    what went.
+    in the model as built (`Stage.soil_water`, `Project.soil_water`), the material a
+    stage makes a soil or a structure of (`Stage.soil_material`,
+    `Stage.structure_section`), an anchor's prestress in a stage
+    (`Stage.anchor_prestress`), and a condition's or a load's values in a stage
+    (`Stage.condition_values`). The project lets go of a setting whose line, soil,
+    structure, condition or load is gone, so nothing refuses the remove for it; this
+    says what went.
 
     One entry for each stage that lost some, `id` None and `name` `AS_BUILT` for the
     project's own, and in `said` each setting in the words the GUI's Delete window and
@@ -1969,9 +1972,11 @@ def lost_settings(before: Project, after: Project) -> list[dict]:
                                                 or now.phreatic_line != stage.phreatic_line):
             said.append(f"the phreatic line {part_label(before, stage.phreatic_line)}")
         said += waters(stage.soil_water, now.soil_water if now else {})
-        said += [f"the values of {part_label(before, condition)}"
-                 for condition in stage.condition_values
-                 if now is None or condition not in now.condition_values]
+        for field, noun in (("soil_material", "material"), ("structure_section", "material"),
+                            ("anchor_prestress", "prestress"), ("condition_values", "values")):
+            left = getattr(now, field) if now else {}
+            said += [f"the {noun} of {part_label(before, key)}"
+                     for key in getattr(stage, field) if key not in left]
         entry(stage.id, stage.name or stage.id, said)
     return entries
 

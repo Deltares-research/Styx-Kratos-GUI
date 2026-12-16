@@ -472,7 +472,7 @@ App.LivePatches = (function () {
   }
 
   /* Whether the Delete takes more than the object: a record with it, a part out of a
-     stage, or a water setting that names what goes. Then the user is asked first. */
+     stage, or a setting that names what goes. Then the user is asked first. */
   function takesMore(plan) {
     return !!(plan && ((plan.losses || []).length || (plan.carried || []).length
                        || (plan.settings || []).length));
@@ -509,18 +509,19 @@ App.LivePatches = (function () {
       blocks.push(['A soil part goes when the line, layer or sheet pile that cut it off '
         + 'goes: it joins the soil next to it.', null]);
     }
-    // The water settings that name what goes (`session.lost_settings`), in the words
+    // The settings that name what goes (`session.lost_settings`), in the words
     // the command line's answer uses too.
     var settings = (plan && plan.settings) || [];
     if (settings.length) {
-      blocks.push(['These water settings name what this Delete takes away, and go with '
+      blocks.push(['These settings name what this Delete takes away, and go with '
         + 'it:', settings.map(function (lost) {
           return lost.name.charAt(0).toUpperCase() + lost.name.slice(1) + ': '
             + lost.said.join(', ');
         })]);
-      blocks.push(['A stage without them takes the phreatic line and the water of the '
-        + 'stage before it. In the model as built, a soil without its water takes the '
-        + 'phreatic line.', null]);
+      var asBuilt = settings.some(function (lost) { return lost.id === null; });
+      blocks.push(['A stage without one of them takes what the stage before it has.'
+        + (asBuilt ? ' In the model as built, a soil without its water takes the phreatic '
+                     + 'line.' : ''), null]);
     }
     var lines = blocks.reduce(function (n, block) {
       return n + 1 + (block[1] ? block[1].length : 0);
