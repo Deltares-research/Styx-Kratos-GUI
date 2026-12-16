@@ -407,6 +407,9 @@ kratos-cli mesh pit.json --body-size sheet 0.5
   With no `--tail`, the anchor rakes back from its head, 8 m across and 6 m down, with
   the tail on whole metres. The tail is free, a node of the soil mesh, unless
   `--tail-end fixed` makes it a pinned support. A strut is an anchor with a fixed tail end.
+  A fixed end may be anywhere, also outside the model; a free end must be inside it. With
+  no `--head-end` or `--tail-end`, `anchor add` makes an end outside the model fixed, and
+  says so.
   A free tail may also be drawn where there is no soil yet; the export refuses it while
   there is still no soil there. `anchor add`, `anchor set` and `check` warn about a free
   end that has no soil yet: in a project with no soil, or above the top of the model.

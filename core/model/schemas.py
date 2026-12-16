@@ -2791,22 +2791,28 @@ class Project(Base):
                     f"{anchor.section!r}"
                 )
         for anchor in self.plane_anchors:
-            # Its top is free, as a pile's is: a strut may hang from the part of a pile
-            # above the ground, and its tail is a fixed point that no soil has to hold.
+            # A fixed end is held in place and no soil has to hold it, so it may be
+            # anywhere. The top is open for a free one, as a pile's is: an anchor may
+            # hang from the part of a pile above the ground.
             # An end joined to the soil -- a free head on no pile, a free tail -- may be
             # drawn where there is no soil yet, too: whether there is soil there is only
             # known once the model is built, and the export says so if there is not
             # (`core.kratos.writer._anchor_ties`).
-            for x, y in (anchor.head, anchor.tail):
-                if not (extent.x0 <= x <= extent.x1 and extent.y_bottom <= y):
+            for kind, (x, y) in ((anchor.head_end, anchor.head),
+                                 (anchor.tail_end, anchor.tail)):
+                if kind == "free" and not (extent.x0 <= x <= extent.x1
+                                           and extent.y_bottom <= y):
                     raise ValueError(
-                        f"anchor {anchor.id!r} lies outside the domain at ({x}, {y})"
+                        f"anchor {anchor.id!r} lies outside the domain at ({x}, {y}); "
+                        "only a fixed end may"
                     )
         for anchor in self.space_anchors:
-            for point in (anchor.head, anchor.tail):
-                if not extent.contains(*point):
+            for kind, point in ((anchor.head_end, anchor.head),
+                                (anchor.tail_end, anchor.tail)):
+                if kind == "free" and not extent.contains(*point):
                     raise ValueError(
-                        f"anchor {anchor.id!r} lies outside the domain at {point}"
+                        f"anchor {anchor.id!r} lies outside the domain at {point}; "
+                        "only a fixed end may"
                     )
 
         sections = {s.id for s in self.beam_sections}

@@ -212,6 +212,22 @@ def test_an_anchor_head_far_from_the_pile_stays_in_the_soil(cli, pit):
     assert "soil" not in ran.err, "an anchor in the soil needs no warning"
 
 
+def test_an_anchor_tail_outside_the_model_is_fixed_and_a_free_one_is_refused(cli, pit):
+    outside = session.load(pit).domain.x0 - 5
+
+    ran = cli("anchor", pit, "add", "stay", "--head", "6", "-2", "--tail", outside, "4")
+    free = cli("anchor", pit, "add", "loose", "--head", "6", "-2", "--tail", outside, "4",
+               "--tail-end", "free")
+    freed = cli("anchor", pit, "set", "stay", "--tail-end", "free")
+
+    assert ran.code == 0, ran.err
+    stay = session.load(pit).anchors[-1]
+    assert (stay.id, stay.tail, stay.tail_end) == ("stay", (outside, 4), "fixed")
+    assert "The tail of anchor stay is outside the model, so it is fixed" in ran.out
+    assert free.code != 0 and freed.code != 0
+    assert "make the tail end fixed" in free.err and "make the tail end fixed" in freed.err
+
+
 def test_an_anchor_head_may_be_set_above_the_ground_with_a_warning(cli, pit):
     ran = cli("anchor", pit, "set", "strut", "--head", "10", "3")
 

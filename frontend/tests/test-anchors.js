@@ -195,6 +195,18 @@
     T.ok(App.Anchors.validate(Object.assign({}, ok, { prestress: NaN }), section()));
   });
 
+  test('only a fixed end may be outside the model', function () {
+    var out = { id: 'anchor_1', name: 'Anchor 1', kind: 'anchor', section: 'strand',
+                head: [12, -2], tail: [-6, 4], tail_end: 'fixed', prestress: 0, active: true };
+    T.eq(App.Anchors.validate(out, section()), null, 'a fixed tail is held in place');
+    T.ok(/make the tail end fixed/.test(
+      App.Anchors.validate(Object.assign({}, out, { tail_end: 'free' }), section())));
+    T.ok(/make the head end fixed/.test(
+      App.Anchors.validate(Object.assign({}, out, { head: [-9, 2] }), section())));
+    T.eq(App.Anchors.validate(
+      Object.assign({}, out, { head: [-9, 2], head_end: 'fixed' }), section()), null);
+  });
+
   test('tendon validation refuses unusable structural properties', function () {
     var steel = { YOUNG_MODULUS: 1.95e11, CROSS_AREA: 0.0006, DENSITY: 7850 };
     var ok = { id: 'strand', name: 'tendon', spacing: 2.5, tension_limit: 900000,

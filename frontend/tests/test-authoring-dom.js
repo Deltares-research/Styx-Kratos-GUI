@@ -528,6 +528,21 @@
     });
   });
 
+  test('anchor draw: a tail clicked outside the model starts fixed, with a note', function () {
+    return withEnvironment(anchoredProject(2), function (ctx) {
+      drawing(ctx);
+      App.Anchors.draw();
+      ctx.drawn.options.onComplete([[12.4, -3, 0], [-500, 4, 0]]);
+      var dialog = latest(ctx);
+      T.eq(dialog.options.title, 'Create anchor');
+      T.eq([field(dialog, 'Head end').value, field(dialog, 'Tail end').value],
+           ['free', 'fixed']);
+      T.ok(ctx.logs.some(function (l) {
+        return l[0] === 'note' && /tail of anchor anchor_1 is outside the model/.test(l[1]);
+      }));
+    });
+  });
+
   test('anchor draw: a drawing of no length is refused in the log', function () {
     return withEnvironment(anchoredProject(2), function (ctx) {
       drawing(ctx);

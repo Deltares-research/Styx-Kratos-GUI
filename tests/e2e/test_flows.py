@@ -201,7 +201,9 @@ def test_a_model_built_by_hand_from_a_new_project_meshes(app_page):
     command(app_page, "mesh")
     wait_meshed(app_page)
     project = app_page.request.get(app_page.url + "api/project").json()
-    assert len(project["layers"]) == 1 and len(project["materials"]) >= 1
+    # The layer is soil with no material yet, which is meshed all the same (issue #197).
+    assert [layer["mat"] for layer in project["layers"]] == [None]
+    assert project["soil_without_material"] == [project["layers"][0]["name"]]
     assert app_page.errors == []
 
 

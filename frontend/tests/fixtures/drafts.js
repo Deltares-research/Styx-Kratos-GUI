@@ -6410,7 +6410,7 @@ window.DRAFTS_FIXTURE =
       }
     },
     {
-      "title": "an anchor tail below the model is refused",
+      "title": "a fixed anchor tail may be below the model",
       "call": "Anchors.draftFromPoints",
       "project": "section_tall_pile",
       "args": [
@@ -6426,7 +6426,250 @@ window.DRAFTS_FIXTURE =
         ],
         "fixed"
       ],
-      "error": "The anchor must stay inside the model domain."
+      "result": {
+        "id": "anchor_1",
+        "name": "Anchor 1",
+        "kind": "anchor",
+        "section": "tendon_1",
+        "head": [
+          12.0,
+          4.0
+        ],
+        "tail": [
+          16.0,
+          -40.0
+        ],
+        "prestress": 0.0,
+        "head_end": "free",
+        "tail_end": "fixed",
+        "active": true
+      }
+    },
+    {
+      "title": "a free anchor tail below the model is refused",
+      "call": "Anchors.draftFromPoints",
+      "project": "section_tall_pile",
+      "args": [
+        [
+          [
+            12,
+            4
+          ],
+          [
+            16,
+            -40
+          ]
+        ],
+        "free"
+      ],
+      "error": "A free tail must stay inside the model domain. To put the tail outside, make the tail end fixed."
+    },
+    {
+      "title": "a free anchor head beside the model is refused",
+      "call": "Anchors.draftFromPoints",
+      "project": "section",
+      "args": [
+        [
+          [
+            -4,
+            3
+          ],
+          [
+            5,
+            -2
+          ]
+        ],
+        "free",
+        "free"
+      ],
+      "error": "A free head must stay inside the model domain. To put the head outside, make the head end fixed."
+    },
+    {
+      "title": "an anchor tail beside the model starts fixed",
+      "call": "Anchors.draftFromPoints",
+      "project": "section",
+      "args": [
+        [
+          [
+            5,
+            3
+          ],
+          [
+            -4,
+            1
+          ]
+        ]
+      ],
+      "result": {
+        "id": "anchor_1",
+        "name": "Anchor 1",
+        "kind": "anchor",
+        "section": "tendon_1",
+        "head": [
+          5.0,
+          3.0
+        ],
+        "tail": [
+          -4.0,
+          1.0
+        ],
+        "prestress": 0.0,
+        "head_end": "free",
+        "tail_end": "fixed",
+        "active": true
+      }
+    },
+    {
+      "title": "both anchor ends beside the model start fixed",
+      "call": "Anchors.draftFromPoints",
+      "project": "section",
+      "args": [
+        [
+          [
+            -4,
+            3
+          ],
+          [
+            -8,
+            1
+          ]
+        ]
+      ],
+      "result": {
+        "id": "anchor_1",
+        "name": "Anchor 1",
+        "kind": "anchor",
+        "section": "tendon_1",
+        "head": [
+          -4.0,
+          3.0
+        ],
+        "tail": [
+          -8.0,
+          1.0
+        ],
+        "prestress": 0.0,
+        "head_end": "fixed",
+        "tail_end": "fixed",
+        "active": true
+      }
+    },
+    {
+      "title": "a 3D anchor tail beside the model starts fixed",
+      "call": "Anchors.draftFromPoints",
+      "project": "solid",
+      "args": [
+        [
+          [
+            2,
+            -2,
+            1
+          ],
+          [
+            -8,
+            5,
+            1
+          ]
+        ]
+      ],
+      "result": {
+        "id": "anchor_1",
+        "name": "Anchor 1",
+        "kind": "anchor3d",
+        "section": "tendon_1",
+        "head": [
+          2.0,
+          -2.0,
+          1.0
+        ],
+        "tail": [
+          -8.0,
+          5.0,
+          1.0
+        ],
+        "prestress": 0.0,
+        "head_end": "free",
+        "tail_end": "fixed",
+        "active": true
+      }
+    },
+    {
+      "title": "no note for an anchor inside the model",
+      "call": "Anchors.outsideNote",
+      "project": "section",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            5.0,
+            3.0
+          ],
+          "tail": [
+            9.0,
+            1.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "free",
+          "active": true
+        }
+      ],
+      "result": null
+    },
+    {
+      "title": "a tail fixed outside the model is noted",
+      "call": "Anchors.outsideNote",
+      "project": "section",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            5.0,
+            3.0
+          ],
+          "tail": [
+            -4.0,
+            1.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "fixed",
+          "active": true
+        }
+      ],
+      "result": "The tail of anchor anchor_1 is outside the model, so it is fixed (held in place)."
+    },
+    {
+      "title": "a head and tail fixed outside the model are noted",
+      "call": "Anchors.outsideNote",
+      "project": "section",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            -4.0,
+            3.0
+          ],
+          "tail": [
+            -8.0,
+            1.0
+          ],
+          "prestress": 0.0,
+          "head_end": "fixed",
+          "tail_end": "fixed",
+          "active": true
+        }
+      ],
+      "result": "The head and tail of anchor anchor_1 are outside the model, so they are fixed (held in place)."
     },
     {
       "title": "an anchor raking back from a pile above the ground",

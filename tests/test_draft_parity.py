@@ -167,9 +167,29 @@ def calls(models: dict) -> list[dict]:
     call("a free anchor tail may be in the air", "Anchors.draftFromPoints",
          "section_tall_pile", [[[12.3, 4], [16, 4]]],
          lambda p: drafts.anchor(p, (12.3, 4), (16, 4)))
-    call("an anchor tail below the model is refused", "Anchors.draftFromPoints",
+    call("a fixed anchor tail may be below the model", "Anchors.draftFromPoints",
          "section_tall_pile", [[[12, 4], [16, -40]], "fixed"],
          lambda p: drafts.anchor(p, (12, 4), (16, -40), tail_end="fixed"))
+    call("a free anchor tail below the model is refused", "Anchors.draftFromPoints",
+         "section_tall_pile", [[[12, 4], [16, -40]], "free"],
+         lambda p: drafts.anchor(p, (12, 4), (16, -40), tail_end="free"))
+    call("a free anchor head beside the model is refused", "Anchors.draftFromPoints",
+         "section", [[[-4, 3], [5, -2]], "free", "free"],
+         lambda p: drafts.anchor(p, (-4, 3), (5, -2), head_end="free", tail_end="free"))
+    call("an anchor tail beside the model starts fixed", "Anchors.draftFromPoints",
+         "section", [[[5, 3], [-4, 1]]], lambda p: drafts.anchor(p, (5, 3), (-4, 1)))
+    call("both anchor ends beside the model start fixed", "Anchors.draftFromPoints",
+         "section", [[[-4, 3], [-8, 1]]], lambda p: drafts.anchor(p, (-4, 3), (-8, 1)))
+    call("a 3D anchor tail beside the model starts fixed", "Anchors.draftFromPoints",
+         "solid", [[[2, -2, 1], [-8, 5, 1]]],
+         lambda p: drafts.anchor(p, (2, -2, 1), (-8, 5, 1)))
+    for title, head, tail in (
+            ("no note for an anchor inside the model", (5, 3), (9, 1)),
+            ("a tail fixed outside the model is noted", (5, 3), (-4, 1)),
+            ("a head and tail fixed outside the model are noted", (-4, 3), (-8, 1))):
+        record = drafts.anchor(models["section"], head, tail)
+        call(title, "Anchors.outsideNote", "section", [_record(record)],
+             lambda p, record=record: drafts.anchor_outside_note(p, record))
     call("an anchor raking back from a pile above the ground", "Anchors.draft",
          "section_tall_pile", [], drafts.anchor)
     call("an anchor with no structure starts in the soil", "Anchors.draft", "section", [],

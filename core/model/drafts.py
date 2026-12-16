@@ -553,9 +553,9 @@ def anchor_head(project: Project, point, head_end: str = "free") -> tuple[float,
 
 
 def _inside(project: Project, point) -> bool:
-    """Whether an anchor end may be here: inside the model's extent, with a section's
-    top open (`Project`'s check): a strut from the part of a pile above the ground ends
-    at a fixed point in the air."""
+    """Whether a free anchor end may be here: inside the model's extent, with a
+    section's top open (`Project`'s check): soil may still be added there. A fixed end
+    may be anywhere."""
     span = project.extent()
     return (span.x0 <= point[0] <= span.x1 and span.y_bottom <= point[1]
             and (len(point) == 2
@@ -593,23 +593,27 @@ def _default_head(project: Project) -> list[float]:
 
 def anchor(project: Project, head=None, tail=None, *, id: str | None = None,
            name: str | None = None, section: str | None = None,
-           prestress: float = 0.0, head_end: str = "free", tail_end: str = "free"):
+           prestress: float = 0.0, head_end: str | None = None,
+           tail_end: str | None = None):
     """A new anchor from `head` to `tail` (`App.Anchors.draft`, `draftFromPoints`). A
     head near a structure is snapped onto it; one further away is a node of the soil
     mesh. Without a head it hangs a quarter of the way down the first structure, or sits
     in the middle of the soil when there is none; without a tail it rakes back and down
-    from its head. Both ends are free -- attached to the mesh -- unless `head_end` or
-    `tail_end` is "fixed": then that end is held in place, and a fixed head is not
-    snapped."""
+    from its head. An end is free -- attached to the mesh -- unless `head_end` or
+    `tail_end` is "fixed": then it is held in place, and a fixed head is not snapped.
+    With neither said, an end outside the model is fixed, as no soil can hold it there
+    (`anchor_outside_note` says so)."""
     width = 2 if project.dimension == 2 else 3
     head = _default_head(project) if head is None else list(head)
     tail = _raked(project, head) if tail is None else list(tail)
     if len(head) != width or len(tail) != width:
         raise DraftError(f"An anchor's head and tail are {width} coordinates each here.")
     _finite([head, tail], "Every anchor coordinate must be a number.")
-    snapped = anchor_head(project, head, head_end)
-    if not (_inside(project, snapped) and _inside(project, tail)):
-        raise DraftError("The anchor must stay inside the model domain.")
+    snapped = anchor_head(project, head, head_end or "free")
+    if head_end is None:
+        head_end = "free" if _inside(project, snapped) else "fixed"
+    if tail_end is None:
+        tail_end = "free" if _inside(project, tail) else "fixed"
     problem = head_problem(project, snapped, head_end)
     if problem:
         raise DraftError(problem)
@@ -637,25 +641,50 @@ ANCHOR_ENDS = ("free", "fixed")
 def head_problem(project: Project, head, head_end: str = "free") -> str | None:
     """Why an anchor cannot start at `head`, or None (`App.Anchors.headProblem`).
 
-    Only the end kind is checked. A free head on no structure is a node of the soil
+    A fixed head is held in place, so it may be anywhere. A free one must be inside the
+    model (`_inside`). On no structure it is a node of the soil
     mesh, but it may be drawn where there is no soil yet -- above the ground, or in a
     project with no soil at all -- as a free tail may (`tail_end_problem`): whether
     there is soil there is only known once the model is built, and the export says so
     if there is not (`core.kratos.writer._anchor_ties`)."""
     if head_end not in ANCHOR_ENDS:
         return "The head end is free or fixed."
-    return None
+    return _free_end_problem(project, "head", head_end, head)
+
+
+def _free_end_problem(project: Project, end: str, kind: str, point) -> str | None:
+    """Why the `end` ("head" or "tail") of an anchor cannot be free at `point`, or None
+    (`App.Anchors.freeEndProblem`)."""
+    if kind == "fixed" or _inside(project, point):
+        return None
+    return (f"A free {end} must stay inside the model domain. To put the {end} outside, "
+            f"make the {end} end fixed.")
+
+
+def anchor_outside_note(project: Project, anchor) -> str | None:
+    """What to say of a new anchor with a fixed end outside the model, where an end
+    starts fixed, or None. Said after `anchor add`, and by the GUI when the anchor is
+    drawn (`App.Anchors.outsideNote`)."""
+    names = [end for end, kind, point in (("head", anchor.head_end, anchor.head),
+                                          ("tail", anchor.tail_end, anchor.tail))
+             if kind == "fixed" and not _inside(project, point)]
+    if not names:
+        return None
+    one = len(names) == 1
+    return (f"The {' and '.join(names)} of anchor {anchor.id} {'is' if one else 'are'} "
+            f"outside the model, so {'it is' if one else 'they are'} fixed (held in place).")
 
 
 def tail_end_problem(project: Project, tail_end: str, tail) -> str | None:
     """Why `tail_end` cannot be used with this tail, or None (`App.Anchors.validate`).
 
-    A free tail is a node of the soil mesh, but it may be drawn where there is no soil
-    yet: whether there is soil at the tail is only known once the model is built, and
-    the export says so if there is not (`core.kratos.writer._anchor_ties`)."""
+    A fixed tail is held in place, so it may be anywhere. A free one must be inside the
+    model (`_inside`). It is a node of the soil mesh, but it may be drawn where there is
+    no soil yet: whether there is soil at the tail is only known once the model is built,
+    and the export says so if there is not (`core.kratos.writer._anchor_ties`)."""
     if tail_end not in ANCHOR_ENDS:
         return "The tail end is free or fixed."
-    return None
+    return _free_end_problem(project, "tail", tail_end, tail)
 
 
 def anchor_soil_warning(project: Project, anchor) -> str | None:
