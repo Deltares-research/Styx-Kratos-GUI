@@ -271,6 +271,27 @@
     });
   });
 
+  test('results view: the legend says the scale the mesh is deformed by, auto or typed', function () {
+    stage(function () {
+      var displacement = { ids: [1, 2, 3], values: [[0, -0.001, 0], [0, 0, 0], [0, 0, 0]] };
+      var deformText = function () {
+        var line = document.querySelector('#vp-legend .vp-legend-deform');
+        return line ? line.textContent : null;
+      };
+      V.draw(payload({ displacement: displacement,
+                       options: Object.assign({}, payload().options, { deform: 'auto' }) }));
+      T.eq(deformText(), 'deformed ×120 (auto)', '0.06 of 2 m over 1 mm');
+      V.draw(payload({ displacement: displacement,
+                       options: Object.assign({}, payload().options, { deform: 50 }) }));
+      T.eq(deformText(), 'deformed ×50');
+      V.draw(payload());
+      T.eq(deformText(), null, 'not deformed, nothing said');
+      V.draw(payload({ options: Object.assign({}, payload().options, { deform: 50 }) }));
+      T.eq(deformText(), null, 'nothing to deform by, nothing said');
+      V.clear();
+    });
+  });
+
   test('results view: clearing removes and disposes everything', function () {
     stage(function (ctx) {
       V.draw(payload());
@@ -295,7 +316,7 @@
       T.eq(legend.querySelector('.vp-legend-title').textContent, '<b>u</b>',
            'markup in a label is text, not HTML');
       T.eq(legend.querySelector('.vp-legend-unit').textContent, 'm');
-      T.ok(/stage 3/.test(legend.querySelector('.vp-legend-foot').textContent));
+      T.eq(legend.querySelector('.vp-legend-stage').textContent, 'stage 3');
       T.eq(legend.querySelectorAll('li').length, 7, 'seven ticks');
       V.clear();
       T.ok(legend.hidden, 'cleared with the drawing');

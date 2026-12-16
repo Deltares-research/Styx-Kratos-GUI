@@ -109,7 +109,9 @@ def test_rapid_stage_switching_with_deformation_ends_on_the_last_stage(app_page)
     app_page.wait_for_function("App.Results.stage() === 3", timeout=LONG)
     app_page.wait_for_timeout(1500)
     assert app_page.evaluate("App.Results.stage()") == 3
-    legend = app_page.locator("#vp-legend .vp-legend-foot")
+    # The stage line by its own class: with the mesh deformed, the legend has a
+    # second footer, "deformed ×10".
+    legend = app_page.locator("#vp-legend .vp-legend-stage")
     assert legend.inner_text().strip() == "stage 3"
     assert app_page.errors == []
 

@@ -7,6 +7,8 @@ these routes only turn its refusals into status codes.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, Response
 
@@ -27,6 +29,18 @@ def _results_error(failure: catalog.ResultsError) -> HTTPException:
     return HTTPException(status_code=status, detail=str(failure))
 
 
+def _run(run_id: str) -> Path:
+    """The run directory a request names, as `catalog.run_directory` finds it: the runs
+    root's own entry of that name, or `UnknownRun`.
+
+    Every route hands the catalog this rather than the id itself. The catalog accepts a
+    run directory anywhere as well as an id (`catalog.Run`), and a path built from the
+    request could reach that branch, as far as a reader -- or CodeQL's
+    `py/path-injection` -- can tell. A directory taken from the listing cannot.
+    """
+    return catalog.run_directory(run_id)
+
+
 @router.get("/api/results/runs")
 def results_runs() -> dict:
     """Every run on this machine, newest first. Cheap: names and sizes, no parsing."""
@@ -36,7 +50,7 @@ def results_runs() -> dict:
 @router.get("/api/results/runs/{run_id}")
 def results_run(run_id: str) -> dict:
     try:
-        return catalog.describe(run_id)
+        return catalog.describe(_run(run_id))
     except catalog.ResultsError as failure:
         raise _results_error(failure) from failure
 
@@ -50,7 +64,7 @@ def results_stage_fields(run_id: str, index: int) -> dict:
     -- costs one missing menu entry and breaks nothing. See `core.results.fields`.
     """
     try:
-        return catalog.stage_fields(run_id, index)
+        return catalog.stage_fields(_run(run_id), index)
     except catalog.ResultsError as failure:
         raise _results_error(failure) from failure
 
@@ -64,20 +78,25 @@ def results_stage_mesh(run_id: str, index: int) -> dict:
     keyed by node id -- become a vertex-colour buffer without a second request.
     """
     try:
-        return catalog.stage_geometry(run_id, index)
+        return catalog.stage_geometry(_run(run_id), index)
     except catalog.ResultsError as failure:
         raise _results_error(failure) from failure
 
 
 @router.get("/api/results/runs/{run_id}/stages/{index}/displacement")
-def results_stage_displacement(run_id: str, index: int) -> dict:
-    """The displacement vectors this stage's mesh is deformed by.
+def results_stage_displacement(run_id: str, index: int, of: str = "total") -> dict:
+    """The displacement vectors this stage's mesh is deformed by: the total
+    (`?of=total`, the default) or the stage's own increment (`?of=stage`).
 
     Its own route because it is the one quantity the viewer needs all three components
     of; everything in the field catalogue derives a single number.
     """
+    from core.results import fields
+
     try:
-        return catalog.stage_displacement(run_id, index)
+        return catalog.stage_displacement(_run(run_id), index, of)
+    except fields.UnknownField as failure:
+        raise HTTPException(status_code=422, detail=str(failure)) from failure
     except catalog.ResultsError as failure:
         raise _results_error(failure) from failure
 
@@ -89,7 +108,7 @@ def results_stage_vectors(run_id: str, index: int, name: str) -> dict:
     from core.results import fields
 
     try:
-        return catalog.stage_vectors(run_id, index, name)
+        return catalog.stage_vectors(_run(run_id), index, name)
     except fields.UnknownField as failure:
         raise HTTPException(status_code=422, detail=str(failure)) from failure
     except catalog.ResultsError as failure:
@@ -106,7 +125,7 @@ def results_stage_at(run_id: str, index: int, node: int) -> dict:
     from core.results import fields
 
     try:
-        return catalog.stage_at_node(run_id, index, node)
+        return catalog.stage_at_node(_run(run_id), index, node)
     except fields.UnknownField as failure:
         raise HTTPException(status_code=422, detail=str(failure)) from failure
     except catalog.ResultsError as failure:
@@ -117,7 +136,7 @@ def results_stage_at(run_id: str, index: int, node: int) -> dict:
 def results_stage_parts(run_id: str, index: int) -> dict:
     """The deck's named parts as this stage saw them, and which were live in it."""
     try:
-        return catalog.stage_parts(run_id, index)
+        return catalog.stage_parts(_run(run_id), index)
     except catalog.ResultsError as failure:
         raise _results_error(failure) from failure
 
@@ -133,7 +152,7 @@ def results_stage_field(run_id: str, index: int, name: str,
     from core.results import fields
 
     try:
-        return catalog.stage_field(run_id, index, name, location)
+        return catalog.stage_field(_run(run_id), index, name, location)
     except fields.UnknownField as failure:
         # 422 rather than 404: the run and the stage are both there, and what is wrong
         # is the question -- a field this stage does not carry, or a location it
@@ -148,7 +167,7 @@ def results_members(run_id: str) -> dict:
     """The structural members this run wrote curves for -- the wall, its interface --
     with the stages each has and the quantities each can be plotted for."""
     try:
-        return catalog.stage_members(run_id)
+        return catalog.stage_members(_run(run_id))
     except catalog.ResultsError as failure:
         raise _results_error(failure) from failure
 
@@ -163,7 +182,7 @@ def results_member_plot(run_id: str, member: str, quantity: str) -> dict:
     from core.results import members
 
     try:
-        return catalog.member_profiles(run_id, member, quantity)
+        return catalog.member_profiles(_run(run_id), member, quantity)
     except members.UnknownQuantity as failure:
         raise HTTPException(status_code=422, detail=str(failure)) from failure
     except catalog.ResultsError as failure:
@@ -179,7 +198,7 @@ def results_convergence(run_id: str) -> dict:
     once a second while the log grows.
     """
     try:
-        return convergence.of_run(run_id)
+        return convergence.of_run(_run(run_id))
     except catalog.ResultsError as failure:
         raise _results_error(failure) from failure
 
@@ -194,7 +213,7 @@ def results_file(run_id: str, name: str) -> FileResponse:
     rather than left to `Path`.
     """
     try:
-        path = catalog.file_path(run_id, name)
+        path = catalog.file_path(_run(run_id), name)
     except catalog.ResultsError as failure:
         raise _results_error(failure) from failure
     # `media_type` is not sniffed: a .post.res is text and a .mdpa is text, but both
@@ -213,7 +232,7 @@ def results_archive(run_id: str) -> Response:
     out in a directory.
     """
     try:
-        buffer = catalog.archive(run_id)
+        buffer = catalog.archive(_run(run_id))
     except catalog.ResultsError as failure:
         raise _results_error(failure) from failure
     return Response(

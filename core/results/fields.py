@@ -434,20 +434,28 @@ def vectors(results: Results, name: str, system: str = units.DEFAULT) -> dict:
     }
 
 
-DEFORM_SOURCES = ("TOTAL_DISPLACEMENT", "DISPLACEMENT")
-"""What a deformed mesh is drawn with, in order of preference. Total first: the shape
-of the model at this stage is the sum of everything that has happened to it, and the
-per-stage increment is a different picture."""
+DEFORM_SOURCES = {
+    "total": ("TOTAL_DISPLACEMENT", "DISPLACEMENT"),
+    "stage": ("DISPLACEMENT",),
+}
+"""What a deformed mesh is drawn with, in order of preference, per choice. `total` is
+the shape of the model at this stage -- the sum of everything that has happened to it
+-- and falls back to the stage's own displacement in a run that wrote no total.
+`stage` is what this stage alone moved, and never falls back: a total drawn under that
+name would be a different picture passed off as the one asked for."""
 
 
-def displacement(results: Results) -> dict:
-    """The displacement vectors, for deforming a drawn mesh.
+def displacement(results: Results, of: str = "total") -> dict:
+    """The displacement vectors, for deforming a drawn mesh: the total (`of="total"`)
+    or this stage's own increment (`of="stage"`).
 
     A vector, not a scalar, so it does not come through `values` -- every entry in the
     catalogue derives one number, and this needs all three components. Metres in every
     unit system.
     """
-    for name in DEFORM_SOURCES:
+    if of not in DEFORM_SOURCES:
+        raise UnknownField(f'No displacement called "{of}": there is total and stage.')
+    for name in DEFORM_SOURCES[of]:
         field = results.field(name)
         if field is None or not field.values:
             continue

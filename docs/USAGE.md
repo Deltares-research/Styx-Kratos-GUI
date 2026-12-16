@@ -1236,7 +1236,8 @@ gives the same warning for the stage that did not finish.
 
 ### Show a result
 
-When you open Results mode, Styx shows the result at once: the last stage of the run.
+When you open Results mode, Styx shows the result at once: the last stage of the run. After a
+mechanical calculation it shows the total displacement |u| (m).
 Styx does not open the **Choose results** window by itself. To change what is shown, use
 the Results explorer, or click **Choose results** in the tool rail:
 
@@ -1253,7 +1254,8 @@ the Results explorer, or click **Choose results** in the tool rail:
 | Mesh | Shows the element edges over the colours |
 | Loads, water | Shows the loads and the water level over the colours (on by default) |
 | Zero pressure | Shows the line where the pore pressure is zero (off by default). Only for a coupled stage: after a groundwater flow stage the line is always shown. |
-| Deformed | Shows the deformed mesh: off, automatic scale, true scale, ×10 or ×100 |
+| Deformed | Shows the deformed mesh: off, automatic scale, true scale (×1), or **custom**: type any scale factor in the box that opens next to it and press Enter. The legend on the view says the scale in use, e.g. *deformed ×120 (auto)*, so you can see which factor automatic scale chose. The **auto** choice here says it too, for example *auto (×120)* |
+| Deform by | What moves the mesh: the **total displacement** (the shape of the model at this stage, the default) or the **stage displacement** (what this stage alone moved). Choosing one while Deformed is off turns it on, at automatic scale. |
 
 Compression is negative, as Kratos writes it. Each value is in the unit system of the run:
 stresses in Pa for SI, or in kPa for kN.

@@ -4220,6 +4220,10 @@ App.LivePatches = (function () {
         askForNode();
         return;
       }
+      if (item && item.action === 'resultsDeformFactor') {
+        askForDeformFactor();
+        return;
+      }
       // The rail's "Choose results": reopen the window, or bring it forward if it is
       // already up.
       if (item && item.action === 'chooseResults') {
@@ -5260,13 +5264,7 @@ App.LivePatches = (function () {
             { label: '48 bands', action: 'resultsRun', cmd: 'results bands 48' }
           ] },
           { label: 'Colours', sub: [] },
-          { label: 'Deformed mesh', sub: [
-            { label: 'Off', action: 'resultsRun', cmd: 'results deform off' },
-            { label: 'Automatic', action: 'resultsRun', cmd: 'results deform auto' },
-            { label: 'True scale (×1)', action: 'resultsRun', cmd: 'results deform 1' },
-            { label: '×10', action: 'resultsRun', cmd: 'results deform 10' },
-            { label: '×100', action: 'resultsRun', cmd: 'results deform 100' }
-          ] },
+          { label: 'Deformed mesh', sub: [] },
           { label: 'Fit range to this stage', action: 'resultsRun',
             cmd: 'results range auto' },
           '-',
@@ -5303,6 +5301,65 @@ App.LivePatches = (function () {
       }).then(function (node) {
         if (node !== null) resultsCommand('results at ' + node);
       });
+    }
+
+    /* The deformation scale, typed: any factor above zero, in the same small window.
+       A decimal comma is read as a point. Resolves with the command it ran, or null
+       when the window was closed without one. */
+    function askForDeformFactor() {
+      if (App.state && App.state.mode !== 'results') App.setMode('results');
+      var now = App.Results.options().deform;
+      return App.NameDialog.ask({
+        title: 'Deformation scale', label: 'Scale factor',
+        value: typeof now === 'number' && now > 0 ? String(now) : '',
+        help: 'The displacements are multiplied by this before the mesh is moved; '
+              + '1 is true scale.',
+        empty: 'Type a scale factor.',
+        check: function (text) {
+          var factor = Number(text.replace(',', '.'));
+          return factor > 0 && isFinite(factor)
+            ? null : '"' + text + '" is not a scale factor above zero.';
+        }
+      }).then(function (text) {
+        if (text === null) return null;
+        var cmd = 'results deform ' + Number(text.replace(',', '.'));
+        resultsCommand(cmd);
+        return cmd;
+      });
+    }
+
+    /* "auto (×120)": the automatic choice, named with the factor it worked out while
+       it is the one in use and the mesh is drawn deformed -- so the scale on screen is
+       not a guess. Just `word` otherwise. */
+    function autoLabel(word, factor, scale) {
+      return factor === 'auto' && scale > 0
+        ? word + ' (' + App.ResultsRender.scaleText(scale) + ')' : word;
+    }
+
+    /* The Deformed mesh menu: the scale, then what the mesh is moved by -- the total
+       displacement or this stage's own. A factor typed earlier is named on the custom
+       entry, so the tick has something to sit beside. */
+    function deformItems(options) {
+      var factor = options.deform;
+      var custom = typeof factor === 'number' && factor > 0 && factor !== 1;
+      return [
+        { label: 'Off', action: 'resultsRun', checked: !factor,
+          cmd: 'results deform off' },
+        { label: autoLabel('Automatic', factor, App.Results.state().deformScale),
+          action: 'resultsRun', checked: factor === 'auto',
+          cmd: 'results deform auto' },
+        { label: 'True scale (×1)', action: 'resultsRun', checked: factor === 1,
+          cmd: 'results deform 1' },
+        { label: custom ? 'Custom (×' + factor + ')…' : 'Custom…', checked: custom,
+          action: 'resultsDeformFactor' },
+        '-',
+        { label: 'Total displacement', action: 'resultsRun',
+          checked: !!factor && options.deformBy !== 'stage',
+          cmd: 'results deform total' },
+        { label: 'Stage displacement', action: 'resultsRun',
+          checked: !!factor && options.deformBy === 'stage',
+          cmd: 'results deform stage' }
+      ];
     }
 
     function itemsOf(label) {
@@ -5404,6 +5461,9 @@ App.LivePatches = (function () {
           });
         }
       }
+
+      var deformed = itemsOf('Deformed mesh');
+      if (deformed) deformed.sub = deformItems(App.Results.options());
     }
 
     /* "View calculation results" -- the toolbar's chart button and the Stages menu
@@ -5797,12 +5857,27 @@ App.LivePatches = (function () {
                                   + ' title="The line where the water pressure is zero'
                                   + ' (the phreatic surface)">'));
       }
-      rows.push(row('Deformed', select('deform', [
-        { value: 'off', label: 'off', selected: !options.deform },
-        { value: 'auto', label: 'auto', selected: options.deform === 'auto' },
-        { value: '1', label: 'true scale (×1)', selected: options.deform === 1 },
-        { value: '10', label: '×10', selected: options.deform === 10 },
-        { value: '100', label: '×100', selected: options.deform === 100 }
+      /* The scale, and what the mesh is moved by. "custom" opens a box beside the list
+         for any factor; it stays open, holding the factor, while one is in use. */
+      var factor = options.deform;
+      var custom = typeof factor === 'number' && factor > 0 && factor !== 1;
+      rows.push(row('Deformed', '<span class="res-limits res-deform">'
+        + select('deform', [
+          { value: 'off', label: 'off', selected: !factor },
+          { value: 'auto', label: autoLabel('auto', factor, state.deformScale),
+            selected: factor === 'auto' },
+          { value: '1', label: 'true scale (×1)', selected: factor === 1 },
+          { value: 'custom', label: 'custom', selected: custom }
+        ])
+        + '<input type="text" inputmode="decimal" data-res="deform-factor"'
+        + ' value="' + esc(custom ? factor : '') + '" placeholder="factor"'
+        + ' title="Scale factor: the displacements are multiplied by this; 1 is true scale"'
+        + (custom ? '' : ' hidden') + '></span>'));
+      rows.push(row('Deform by', select('deform-by', [
+        { value: 'total', label: 'total displacement',
+          selected: options.deformBy !== 'stage' },
+        { value: 'stage', label: 'stage displacement',
+          selected: options.deformBy === 'stage' }
       ])));
 
       /* A run that failed or was stopped in a stage: said above the controls, in red,
@@ -5853,7 +5928,27 @@ App.LivePatches = (function () {
           resultsCommand('results zeroline ' + (zeroBox.checked ? 'on' : 'off'));
         });
       }
-      bind(body, 'deform', function (value) { return 'results deform ' + value; });
+      var deformBox = body.querySelector('[data-res="deform"]');
+      var factorBox = body.querySelector('[data-res="deform-factor"]');
+      if (deformBox && factorBox) {
+        deformBox.addEventListener('change', function () {
+          if (deformBox.value !== 'custom') {
+            resultsCommand('results deform ' + deformBox.value);
+            return;
+          }
+          // Nothing runs until a factor is typed: the box opens for one.
+          factorBox.hidden = false;
+          factorBox.focus();
+          factorBox.select();
+        });
+        // `change` fires on Enter and on leaving the box, so a half-typed "0." is never
+        // sent. A decimal comma is read as a point.
+        factorBox.addEventListener('change', function () {
+          var typed = factorBox.value.trim().replace(',', '.');
+          if (typed) resultsCommand('results deform ' + typed);
+        });
+      }
+      bind(body, 'deform-by', function (value) { return 'results deform ' + value; });
 
       var minBox = body.querySelector('[data-res="lim-min"]');
       var maxBox = body.querySelector('[data-res="lim-max"]');
