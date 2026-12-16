@@ -7,8 +7,8 @@ only way out was a reset (plan/active/full-test-and-validation-plan.md, finding 
 
 The policy pinned here:
 
-* a part a **stage** names is not deleted: 422 naming the stage, nothing changes. Which
-  stages should lose the part is a modelling decision the user makes, not this route;
+* a part a **stage** names is deleted, and every stage that switched it stops naming it:
+  a part deactivated in a stage can always be deleted, and the project stays valid;
 * a part the **mesh settings** name (`body_sizes`) is deleted, and its size entry goes
   with it: a size is a property *of* that part and means nothing without it.
 """
@@ -51,31 +51,33 @@ def _layers_patch_still_works(client) -> None:
     assert response.status_code == 200, response.text
 
 
-def test_deleting_a_part_a_stage_names_is_refused_naming_the_stage(client):
+def _staged_keys(client) -> set[str]:
+    return {key for stage in client.get("/api/project").json()["stages"]
+            for key in stage["activate"] + stage["deactivate"]}
+
+
+def test_deleting_a_part_a_stage_deactivates_takes_it_out_of_the_stage(client):
     key = _box(client)
     _stage_naming(client, key)
 
     response = client.delete(f"/api/geometry/parts/{key}")
 
-    assert response.status_code == 422
-    detail = response.json()["detail"]
-    assert isinstance(detail, str)
-    assert key in detail and "dig_1" in detail
-    assert key in [p["key"] for p in client.get("/api/project").json()["custom_parts"]]
+    assert response.status_code == 200, response.text
+    assert key not in [p["key"] for p in client.get("/api/project").json()["custom_parts"]]
+    assert key not in _staged_keys(client)
     _layers_patch_still_works(client)
 
 
-def test_clearing_custom_parts_a_stage_names_is_refused_naming_the_stage(client):
+def test_clearing_custom_parts_a_stage_names_takes_them_out_of_the_stage(client):
     key = _box(client)
     _box(client, origin=(5, 5, 0), label="Other")
     _stage_naming(client, key)
 
     response = client.delete("/api/project/custom_parts")
 
-    assert response.status_code == 422
-    detail = response.json()["detail"]
-    assert key in detail and "dig_1" in detail
-    assert len(client.get("/api/project").json()["custom_parts"]) == 2
+    assert response.status_code == 200, response.text
+    assert client.get("/api/project").json()["custom_parts"] == []
+    assert key not in _staged_keys(client)
     _layers_patch_still_works(client)
 
 

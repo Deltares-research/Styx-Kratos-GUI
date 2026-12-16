@@ -608,15 +608,21 @@ def test_two_conditions_no_stage_has_on_together_are_not_warned_about(gmsh_sessi
     assert not any("both fix the pressure" in w for w in export["warnings"])
 
 
-def test_a_condition_a_stage_switches_cannot_be_removed():
+def test_a_condition_a_stage_switches_is_removed_from_the_stages_too():
     project = _sequenced([condition("high", reference_coordinate=0.0),
                        condition("low", reference_coordinate=-5.0)], HIGH_THEN_LOW)
-    with pytest.raises(session.EditRefused, match="stage 'p1' names low"):
-        session.remove_condition(project, "low")
+    assert any("low" in s.activate + s.deactivate for s in project.stages)
+
+    def staged(edited):
+        return {key for s in edited.stages for key in s.activate + s.deactivate}
+
+    removed = session.remove_condition(project, "low")
+    assert [c.id for c in removed.boundary_conditions] == ["high"]
+    assert "low" not in staged(removed)
     from core.model.schemas import ConditionsUpdate
-    with pytest.raises(session.EditRefused, match="take it out of those stages first"):
-        session.replace_conditions(project, ConditionsUpdate(
-            boundary_conditions=[project.boundary_conditions[0]]))
+    replaced = session.replace_conditions(project, ConditionsUpdate(
+        boundary_conditions=[project.boundary_conditions[0]]))
+    assert removed.model_dump() == replaced.model_dump()
 
 
 def _coupled(project: Project) -> Project:

@@ -1191,9 +1191,10 @@ App.LivePatches = (function () {
       .catch(function (error) { App.Command.err(error.message); });
   }
 
-  /* DELETE `path`, rejecting with the server's own `detail` when it refuses. A part a
-     stage still uses is refused with a sentence naming the stage (backend/main.py
-     `_without_custom_parts`), and that sentence is the whole of what the user needs. */
+  /* DELETE `path`, rejecting with the server's own `detail` when it refuses: that
+     sentence is the whole of what the user needs. A part a stage switches is not
+     refused; the server takes it out of the stages too (core/session.py
+     `_unstage_deleted`). */
   function deleteRequest(path, fallback) {
     return fetch(App.Api.base + path, { method: 'DELETE' }).then(function (res) {
       if (res.ok) return res.json().then(App.Api.told);

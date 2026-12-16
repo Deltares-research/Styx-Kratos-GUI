@@ -643,13 +643,14 @@ def test_a_new_material_for_the_surface_goes_to_every_piece():
     assert set(back.soil_body_materials.values()) == {"sand"}
 
 
-def test_a_surface_cannot_be_deleted_while_a_stage_uses_a_piece_of_it():
+def test_a_surface_a_stage_uses_a_piece_of_is_deleted_with_the_piece_out_of_the_stage():
     project = on_a_surface(lines=[ACROSS.model_dump()])
     staged = edited(project, stages=[Stage(id="first", name="First").model_dump(),
                                      Stage(id="dig", name="Dig", parent="first",
                                            deactivate=["drawn_0__part1"]).model_dump()])
-    with pytest.raises(session.EditRefused, match="drawn_0__part1"):
-        session.without_custom_part(staged, "drawn_0")
+    unstaged = session.without_custom_part(staged, "drawn_0")
+    assert unstaged.custom_parts == []
+    assert [stage.deactivate for stage in unstaged.stages] == [[], []]
     gone = session.without_custom_part(project, "drawn_0")
     assert gone.bodies == [] and gone.soil_body_keys == []
 
