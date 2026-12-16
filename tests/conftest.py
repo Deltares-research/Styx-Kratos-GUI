@@ -11,15 +11,22 @@ from __future__ import annotations
 import importlib.util
 import os
 import pathlib
+import tempfile
 
 import pytest
 
 from backend.launcher import ALLOWED_HOSTS_ENV
+from core.model.udsm import OWN_ENV
 
 # Starlette's TestClient sends `Host: testserver`. The server refuses any host that is not
 # loopback (backend/middleware.py `only_this_browser_tab`), and `testserver` is allowed for the test
 # session only, through the same variable a deliberate LAN setup would use.
 os.environ.setdefault(ALLOWED_HOSTS_ENV, "testserver")
+
+# The UDSM libraries a user added are kept in their home folder (core/model/udsm.py
+# `own_folder`). A test sees none of them: an empty folder of its own is the user's, here
+# and in every server or process a test starts. A test that adds one sets a folder of its own.
+os.environ[OWN_ENV] = tempfile.mkdtemp(prefix="styx-udsm-")
 
 E2E_DIR = pathlib.Path(__file__).resolve().parent / "e2e"
 

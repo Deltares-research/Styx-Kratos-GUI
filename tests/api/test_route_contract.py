@@ -31,6 +31,8 @@ from backend.main import app
 from backend.routes import feedback as feedback_routes
 from backend.routes import files as files_routes
 from core import feedback
+from core.model import udsm
+from tests.fakes import udsm as udsm_fakes
 from tests.api.served import api_routes
 from core.model.templates import seed_project
 from tests import results_run
@@ -353,6 +355,20 @@ CONTRACTS = [
              bad_status=422),
     Contract("POST", "/api/feedback/folder", lambda c: c.post("/api/feedback/folder"),
              {"opened", "folder"}),
+    Contract("GET", "/api/udsm/library", lambda c: c.get("/api/udsm/library"),
+             {"models", "problems"}),
+    Contract("GET", "/api/udsm/library.js", lambda c: c.get("/api/udsm/library.js"), set(),
+             content_type="text/javascript"),
+    Contract("POST", "/api/udsm/libraries",
+             lambda c: _on_this_computer().post("/api/udsm/libraries",
+                                                files={"file": ("Own.dll", b"x")}),
+             {"models", "problems", "added"},
+             bad=lambda c: c.post("/api/udsm/libraries", files={"file": ("Own.dll", b"x")}),
+             bad_status=403),
+    Contract("GET", "/api/udsm/files/{name}",
+             lambda c: c.get("/api/udsm/files/MohrCoulomb64.dll"), set(),
+             content_type="application/octet-stream",
+             bad=lambda c: c.get("/api/udsm/files/Other.dll"), bad_status=404),
     Contract("GET", "/", lambda c: c.get("/"), set(), content_type="text/html"),
 ]
 
@@ -379,6 +395,11 @@ def client(monkeypatch, tmp_path):
     # A report lands in this test's folder, and no file browser opens.
     monkeypatch.setenv(feedback.FOLDER_ENV, str(tmp_path / "feedback"))
     monkeypatch.setattr(feedback_routes, "open_in_file_browser", lambda _folder: None)
+    # A UDSM library is read as the Mohr-Coulomb one on any system, and one added is kept
+    # in this test's folder.
+    monkeypatch.setenv(udsm.OWN_ENV, str(tmp_path / "udsm"))
+    monkeypatch.setattr(udsm, "loadable", lambda path: path)
+    monkeypatch.setattr(udsm, "read", lambda _path: {"models": [udsm_fakes.MOHR_COULOMB_READ]})
     with TestClient(app) as c:
         c.post("/api/project/reset")
         yield c

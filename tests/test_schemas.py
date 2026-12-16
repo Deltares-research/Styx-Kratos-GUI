@@ -56,7 +56,7 @@ def test_a_material_is_a_kratos_law_and_its_variables():
     """What `MaterialParameters.json` carries, under Kratos' own names: numbers, strings,
     flags and parameter lists (a UDSM's) alike."""
     m = schemas.Material(**{**SAND, "variables": {
-        **SAND["variables"], "UDSM_PARAMETERS": [1.0, 2.0], "IS_FORTRAN_UDSM": True}})
+        **SAND["variables"], "UMAT_PARAMETERS": [1.0, 2.0], "IS_FORTRAN_UDSM": True}})
     assert m.constitutive_law == "GeoLinearElasticPlaneStrain2DLaw"
     assert m.variables["GEO_DRAINAGE_TYPE"] == "CONSTANT_PW_FIELD"
     assert m.number("YOUNG_MODULUS") == 2.5e7
@@ -67,7 +67,7 @@ def test_a_material_is_a_kratos_law_and_its_variables():
     ({"constitutive_law": ""}, "constitutive_law"),
     ({"variables": {"youngs_modulus": 1.0}}, "variables"),
     ({"variables": {"YOUNG_MODULUS": float("inf")}}, "finite"),
-    ({"variables": {"UDSM_PARAMETERS": [1.0, float("nan")]}}, "finite"),
+    ({"variables": {"UMAT_PARAMETERS": [1.0, float("nan")]}}, "finite"),
 ])
 def test_a_material_refuses_what_kratos_could_not_read(change, message):
     with pytest.raises(ValidationError, match=message):

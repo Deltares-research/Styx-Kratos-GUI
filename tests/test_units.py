@@ -84,14 +84,14 @@ def test_the_dimension_of_a_kratos_variable(name, quantity):
 
 def test_converting_a_variables_block_names_what_it_could_not():
     block = {"YOUNG_MODULUS": 3.0e7, "POISSON_RATIO": 0.3, "DENSITY_SOLID": 2000.0,
-             "GEO_DRAINAGE_TYPE": "CONSTANT_PW_FIELD", "UDSM_PARAMETERS": [1.0, 2.0],
+             "GEO_DRAINAGE_TYPE": "CONSTANT_PW_FIELD", "UMAT_PARAMETERS": [1.0, 2.0],
              "MY_OWN_STIFFNESS": 5.0, "IS_FORTRAN_UDSM": True}
     converted, unknown = units.convert_variables(block, "SI", "kN")
     assert converted == {"YOUNG_MODULUS": 3.0e4, "POISSON_RATIO": 0.3,
                          "DENSITY_SOLID": 2.0, "GEO_DRAINAGE_TYPE": "CONSTANT_PW_FIELD",
-                         "UDSM_PARAMETERS": [1.0, 2.0], "MY_OWN_STIFFNESS": 5.0,
+                         "UMAT_PARAMETERS": [1.0, 2.0], "MY_OWN_STIFFNESS": 5.0,
                          "IS_FORTRAN_UDSM": True}
-    assert unknown == ["UDSM_PARAMETERS", "MY_OWN_STIFFNESS"]
+    assert unknown == ["UMAT_PARAMETERS", "MY_OWN_STIFFNESS"]
     assert list(converted) == list(block)          # order kept: it is the deck's order
 
 

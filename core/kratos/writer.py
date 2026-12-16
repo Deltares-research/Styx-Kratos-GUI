@@ -717,6 +717,10 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
         # material (`Stage.soil_material`).
         "stage_materials": other_materials,
         "project_parameters": processes,
+        # The UDSM libraries the soils use, by the path they go under beside the deck
+        # (`udsm/<file>`, which their `UDSM_NAME` says) -> the file to copy there.
+        "library_files": (materials.library_files(project, [m for _, m in part_materials])
+                          if include_materials else {}),
         # Python processes the deck runs that are not Kratos' own, by the file name they
         # go under beside the deck. There are three. What a carried stress is measured
         # with is for a deck that carries the stress of a structure a stage makes of

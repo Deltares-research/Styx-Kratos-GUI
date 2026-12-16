@@ -24,6 +24,9 @@ App.MaterialSets = (function () {
   var S = App.SoilModels;
 
   function el() { return App.UI.el.apply(null, arguments); }
+
+  /* The choice in the user-defined model list that adds a library: no model's id. */
+  var ADD_LIBRARY = 'add-library';
   function copy(value) { return JSON.parse(JSON.stringify(value)); }
   function dimension() { return App.PROJECT && App.PROJECT.dimension === 3 ? 3 : 2; }
 
@@ -118,7 +121,10 @@ App.MaterialSets = (function () {
 
   function labels(m, names) {
     var model = S.modelOf(m.constitutive_law);
-    return names.map(function (name) { return S.find(model, name).label; });
+    return names.map(function (name) {
+      var p = S.find(model, name);
+      return p ? p.label : name;
+    });
   }
 
   function duplicateMaterial(source) {
@@ -565,6 +571,117 @@ App.MaterialSets = (function () {
       return typedRow(name, p.label, derived[name]);
     }
 
+    /* A library of the user's own, chosen on their computer: the server reads it and
+       keeps it for every project (POST /api/udsm/libraries, `kratos-cli material
+       udsm-add`), and the soil becomes its first model, so its parameters are shown to
+       be typed. A soil that is that model already, its library added again, keeps the
+       values typed. A library that cannot be used is said, and the soil stays as it was. */
+    function addLibrary(file) {
+      if (!file) return null;
+      say('Reading ' + file.name + '…', true);
+      var form = new FormData();
+      form.append('file', file);
+      return fetch(App.Api.base + '/api/udsm/libraries', { method: 'POST', body: form })
+        .then(function (response) {
+          return response.json().then(function (body) {
+            if (!response.ok) {
+              throw new Error(typeof body.detail === 'string' ? body.detail
+                              : file.name + ' cannot be added.');
+            }
+            return body;
+          });
+        })
+        .then(function (body) {
+          App.UDSM_LIBRARY = { models: body.models, problems: body.problems };
+          // Another soil model chosen while the library was read: it is only listed.
+          if (S.modelOf(m.constitutive_law) !== S.UDSM) { draw(); return; }
+          var first = S.udsmById(body.added[0]);
+          var kept = first && S.udsmModel(m.variables) === first && !S.udsmProblem(m.variables);
+          if (kept) {
+            draw();
+            say('Read ' + file.name + ' again. The values typed are kept.', true);
+          } else if (first && choose(function () {
+            S.udsmChoose(m.variables, first, App.Units.current());
+          })) {
+            say('Added ' + file.name + ', for every project on this computer: ' +
+                body.added.length + (body.added.length === 1 ? ' model' : ' models') +
+                '. Type its parameters below.', true);
+          }
+        }, function (failure) {
+          say(failure.message);
+        });
+    }
+
+    /* A user-defined soil's own rows: its model, from the libraries that come with Styx
+       and those the user added (App.UDSM_LIBRARY), the last choice adding one, and its
+       parameters as the library names them, each one entry of UMAT_PARAMETERS, in the
+       project's units. A soil naming a library not on this computer keeps its
+       parameters as one typed list. */
+    function udsmRows() {
+      var system = App.Units.current();
+      var current = S.udsmModel(m.variables);
+      var options = S.udsmModels().map(function (u) {
+        return { value: u.id, text: u.name + ' (' + u.file + (u.own ? ', added by you' : '') + ')' };
+      });
+      if (!current) {
+        var named = m.variables.UDSM_NAME;
+        options.unshift({ value: '', text: named ? named + ', model ' + m.variables.UDSM_NUMBER +
+                          ' (not on this computer)' : 'None on this system' });
+      }
+      options.push({ value: ADD_LIBRARY, text: 'Add your own library (.dll)…' });
+      var chooser = el('input', { type: 'file', accept: '.dll', hidden: true,
+                                  'data-field': 'udsm-library' });
+      chooser.addEventListener('change', function () { addLibrary(chooser.files[0]); });
+      var list = select(options, current ? current.id : '', { 'data-field': 'udsm-model' },
+        function (chosen) {
+          if (chosen === ADD_LIBRARY) {
+            // The list shows the soil's model again until a library is read, so a file
+            // window closed without a choice changes nothing.
+            list.value = current ? current.id : '';
+            chooser.value = '';
+            chooser.click();
+            return;
+          }
+          var u = S.udsmById(chosen);
+          if (u) choose(function () { S.udsmChoose(m.variables, u, system); });
+        });
+      var row = field('User-defined model', list, '', 'UDSM_NAME, UDSM_NUMBER');
+      row.appendChild(chooser);
+      grid.appendChild(row);
+      var problems = (App.UDSM_LIBRARY && App.UDSM_LIBRARY.problems) || [];
+      if (!S.udsmModels().length && problems.length) {
+        grid.appendChild(el('div.pgrid-note', { text: problems.join(' '), 'data-note': 'udsm' }));
+      }
+      grid.appendChild(el('h4', { text: 'Model parameters' }));
+      if (!current) {
+        grid.appendChild(typedRow('UMAT_PARAMETERS', 'Parameters'));
+        return;
+      }
+      if (!current.known) {
+        grid.appendChild(el('div.pgrid-note', { 'data-note': 'udsm-defaults',
+          text: 'No start values are known for this model: type every value.' }));
+      }
+      current.parameters.forEach(function (p, i) {
+        var values = m.variables.UMAT_PARAMETERS || [];
+        var input = textInput(number(values[i]), function (text) {
+          var parsed = P.parse(text);
+          if (typeof parsed !== 'number') {
+            say(p.label + ' must be a number.');
+            draw();
+            return;
+          }
+          attempt(function () {
+            var list = (m.variables.UMAT_PARAMETERS || []).slice();
+            list[i] = parsed;
+            m.variables.UMAT_PARAMETERS = list;
+          });
+          draw();
+        }, { 'data-udsm-parameter': p.key });
+        grid.appendChild(field(p.label, input, S.udsmUnit(p, system),
+                               p.name + ' (UMAT_PARAMETERS, entry ' + (i + 1) + ')'));
+      });
+    }
+
     /* The grid is rebuilt whole; where it was scrolled to is kept, so a choice that
        lists more or less does not throw the window back to the top. */
     function draw() {
@@ -597,6 +714,7 @@ App.MaterialSets = (function () {
       // A model's law follows from the model and the dimension: named on hover, not shown.
       if (!other) modelRow.title = m.constitutive_law;
       grid.appendChild(modelRow);
+      if (model === S.UDSM) udsmRows();
       if (other) {
         var laws = el('datalist', { id: 'material-laws' });
         S.order().forEach(function (id) {
@@ -638,7 +756,7 @@ App.MaterialSets = (function () {
       // or the command line -- is named in one line, given no fields, and can be left
       // out; nothing is added to it here. A law of no model is the user's own: its
       // variables are typed and added freely.
-      var parameters = S.parameters(model).map(function (p) { return p.name; });
+      var parameters = S.reads(model);
       var rest = Object.keys(m.variables).filter(function (n) { return parameters.indexOf(n) < 0; });
       if (!other && rest.length) {
         grid.appendChild(el('div.pgrid-row', { 'data-unread': rest.join(' '),

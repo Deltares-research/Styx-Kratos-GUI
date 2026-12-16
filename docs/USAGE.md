@@ -209,7 +209,27 @@ law and its parameters.
 - The water is the same in every soil. Its bulk modulus and viscosity are under **Water**
   in the Soil materials window; its unit weight is that of the water level. Empty, each is
   the value of water at 20 °C.
-- For any other Kratos law, for example a UDSM, select **Other** in **Soil model** and type
+- To use a user-defined soil model (UDSM), select **User-defined** in **Soil model**. Then
+  select the model in **User-defined model**. The list shows the models of the UDSM
+  libraries that come with Styx (today `MohrCoulomb64.dll`, on Windows) and of the
+  libraries you added. Under **Model parameters**, the window shows one row per parameter,
+  with the name and unit the library gives. Hover a name to see the library's own name and
+  its place in `UMAT_PARAMETERS`. A new soil starts from the model's known start values;
+  type your own. The calculation copies the library beside the deck. The K0 stage runs the
+  soil elastic, with the Young's modulus and Poisson's ratio of its parameters.
+- To use a UDSM library of your own, select **Add your own library (.dll)…**, the last
+  choice in **User-defined model**, and select the file. Styx reads it, and the soil
+  becomes its first model. Type its parameters: each starts at 0, because the library
+  gives no start values. Styx keeps the library in `KratosGUI/udsm` in your home folder, so
+  every project on this computer can use it, and the list marks it *added by you*. To
+  replace it, add a file with the same name. In a terminal, `kratos-cli material P udsm-add
+  FILE` does the same.
+- Styx cannot tell which parameters of your own library are the stiffness and the strength.
+  A K0 stage then needs the Young's modulus and Poisson's ratio of the soil. The window has
+  no field for them yet; set them in a terminal, in the project's units: `kratos-cli
+  material P set ID YOUNG_MODULUS=2e7 POISSON_RATIO=0.3`. An interface along the soil needs
+  its own stiffness.
+- For any other Kratos law, for example a UMAT, select **Other** in **Soil model** and type
   the law name. Styx writes it as you type it, with the variables you give it: only here
   can you add variables of your own.
 - Click **OK** to save the materials, or **Cancel** to forget your changes.
