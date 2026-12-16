@@ -157,3 +157,12 @@ def test_one_body_can_be_removed_and_leaves_the_rest_of_its_layer(cli, site):
     ran = cli("body", site, "remove", "soil_top__part2")
     assert ran.code != 0
     assert "last part of soil_top" in ran.err
+
+
+def test_a_removed_body_stays_removed_when_its_line_goes(cli, site):
+    assert cli("line", site, "add", "side", "--points", "5", "0", "5", "-4").code == 0
+    assert cli("body", site, "remove", "soil_top__part1").code == 0
+    assert cli("line", site, "remove", "side").code == 0
+    project = session.load(site)
+    assert project.lines == []
+    assert project.soil_body_keys == ["soil_top__part2", "soil_low"]

@@ -30,10 +30,12 @@ import os
 import re
 import tempfile
 import time
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from core import scripting
 from core.kratos import materials
@@ -42,7 +44,7 @@ from core.model.load_translation import translate as translate_loads, translate_
 from core.model.schemas import (DRY, INTERPOLATE, PHREATIC, SOIL_WATERS, STAGE_VALUES, valued_noun, ConditionsUpdate, CustomPart, DimensionUpdate,
                                 LayersUpdate,
                                 Line, LinesUpdate,
-                                MaterialsUpdate, MeshRequest, StagesUpdate, Project,
+                                MaterialsUpdate, MeshRequest, SoilPiece, StagesUpdate, Project,
                                 StructuresUpdate,
                                 UnitsUpdate, WaterLevel, WaterUpdate, followed_tolerance,
                                 numbered_name,
@@ -218,9 +220,11 @@ def _edited(project: Project, payload: dict) -> Project:
     front end made the edit and however it was sent. A size for a body the model never
     had is kept: `unknown_mesh_keys` names it as the mistake it is. And a soil layer or
     a custom part the edit adds or renames gets a name no other one has
-    (`_distinct_soil_names`).
+    (`_distinct_soil_names`). A deleted soil part stays deleted when what cut it off goes
+    (`_keep_voids`).
     """
     _distinct_soil_names(project, payload)
+    _keep_voids(project, payload)
     edited = Project.model_validate(payload)
     sizes = edited.mesh.body_sizes
     if not sizes:
@@ -233,6 +237,48 @@ def _edited(project: Project, payload: dict) -> Project:
     bands = {key: band for key, band in edited.mesh.size_bands.items() if key not in lost}
     return edited.model_copy(update={"mesh": edited.mesh.model_copy(
         update={"body_sizes": kept, "size_bands": bands})})
+
+
+def _keep_voids(project: Project, payload: dict) -> None:
+    """Give a deleted soil part (`SoilBody.removed`) an outline of its own in `payload`
+    when the edit takes away the line or the sheet pile that cut it off: without one, its
+    soil would come back, or the part it joins would go too.
+
+    That is when the void has no piece any more, or when its layer or soil surface falls
+    into fewer pieces and the void's has grown. A void that only moves along with its line
+    or sheet pile keeps following it."""
+    voids = {piece.key: piece for piece in project.split_soil(removed=True)
+             if piece.body is not None and piece.body.removed and piece.body.outline is None}
+    if not voids:
+        return
+
+    def read(field: str):
+        kind: Any = Project.model_fields[field].annotation
+        return TypeAdapter(kind).validate_python(payload[field])
+
+    try:
+        after = project.model_copy(update={
+            field: read(field)
+            for field in ("domain", "layers", "custom_parts", "lines", "beams")
+            if field in payload})
+    except ValidationError:
+        return      # the edit is refused for it, with the whole project around it
+
+    def counted(pieces: list[SoilPiece]) -> Counter[str]:
+        return Counter(piece.key.partition("__")[0] for piece in pieces)
+
+    before, now = project.split_soil(removed=True), after.split_soil(removed=True)
+    were, are = counted(before), counted(now)
+    at = {piece.key: piece.piece for piece in now}
+    for key, void in voids.items():
+        owner = key.partition("__")[0]
+        if key in at and not (are[owner] < were[owner]
+                              and at[key].area > void.piece.area + regions.SLIVER):
+            continue
+        for body, record in zip(project.bodies, payload["bodies"]):
+            if body.key == key:
+                record["outline"] = list(void.piece.outline)
+                record["holes"] = [list(hole) for hole in void.piece.holes]
 
 
 def _soil_names(payload: dict) -> list[tuple[str, dict, str]]:
@@ -1290,7 +1336,7 @@ def update_line(project: Project, id: str, **fields) -> Project:
 def remove_line(project: Project, id: str, *, from_stages: bool = False) -> Project:
     """The project without the line `id`. The soil bodies it cut join up again, so a body
     a stage switches is refused, or with `from_stages` taken out of those stages too
-    (`_edited_out_of_stages`)."""
+    (`_edited_out_of_stages`). A body deleted before stays deleted (`_keep_voids`)."""
     _index(project.lines, id, "line")
     payload = project.model_dump()
     payload["lines"] = [line for line in payload["lines"] if line["id"] != id]

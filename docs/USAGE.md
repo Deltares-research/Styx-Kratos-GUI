@@ -284,8 +284,8 @@ name the Model explorer shows, for example *Soil_Top · Part 1*. To rename a lay
 **Soil layers** window. **Delete part** deletes that
 part alone: no soil is left there, and the other parts stay. The last part of a layer or a
 soil surface cannot be deleted alone; delete the whole layer or surface. A deleted part
-comes back when you delete the line that cut it off, or with undo. To take soil away in one
-stage only, switch the part off in that stage instead.
+stays deleted when you delete the line or the sheet pile that cut it off. Undo brings
+it back. To take soil away in one stage only, switch the part off in that stage instead.
 
 To delete a line, click it in the viewport and press <kbd>Delete</kbd>, or use **Delete** on
 its row under Lines in the Model explorer. The parts join again. If a stage uses one of them,
