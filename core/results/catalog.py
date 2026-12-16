@@ -211,8 +211,15 @@ def directory_of(run: Run) -> Path:
 
 
 def _named(run: Run) -> str:
-    """A run as a message names it: its id quoted, or its directory."""
-    return str(run) if isinstance(run, Path) else repr(run)
+    """A run as a message names it: its id quoted, or its directory.
+
+    A directory directly in the runs root is named by its id too: that is what the
+    routes pass (`run_directory`), and a message they return must not show where on
+    the machine the runs are kept.
+    """
+    if not isinstance(run, Path):
+        return repr(run)
+    return repr(run.name) if run.parent == calculation.runs_root() else str(run)
 
 
 # ── Describing one ──────────────────────────────────────────────────────────
