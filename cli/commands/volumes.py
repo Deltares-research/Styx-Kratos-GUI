@@ -19,7 +19,7 @@ from pathlib import Path
 
 from cli.terminal.files import add_project, add_writing, read, written
 from cli.terminal.output import Answer, CommandError
-from cli.terminal.words import coordinates
+from cli.terminal.words import coordinates, from_stages, unstaged
 from core import gmsh_worker, session
 from core.geometry.cad_import import CAD_EXTENSIONS, MESH_EXTENSIONS
 from core.model import drafts
@@ -64,6 +64,7 @@ def register(commands, common: argparse.ArgumentParser) -> None:
 
     remove = actions.add_parser("remove", parents=[common], help="remove one solid")
     remove.add_argument("key")
+    from_stages(remove)
     add_writing(remove)
     remove.set_defaults(handler=remove_volume)
 
@@ -121,10 +122,11 @@ def import_volume(args: argparse.Namespace) -> Answer:
 
 
 def remove_volume(args: argparse.Namespace) -> Answer:
-    project = session.without_custom_part(read(args), args.key)
+    before = read(args)
+    project = session.without_custom_part(before, args.key, from_stages=args.from_stages)
     target, where = written(args, project)
     return Answer(data={"file": str(target) if target else None},
-                  lines=[f"removed {args.key}; {where}"])
+                  lines=[f"removed {args.key}{unstaged(before, project, args.key)}; {where}"])
 
 
 def clear_volumes(args: argparse.Namespace) -> Answer:

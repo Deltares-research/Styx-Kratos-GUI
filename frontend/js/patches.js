@@ -318,6 +318,8 @@ App.LivePatches = (function () {
   }
 
   function objectKind(key) {
+    // The Model explorer's "Global water level" row (model.js `ensureWaterLevelNode`).
+    if (key === 'water') return App.PROJECT && App.PROJECT.water ? 'water' : null;
     if (isDeletableCustomPart(key)) return 'part';
     if (App.Beams && App.Beams.isBeamKey(key)) return 'beam';
     if (App.Anchors && App.Anchors.isAnchorKey(key)) return 'anchor';
@@ -367,6 +369,7 @@ App.LivePatches = (function () {
   }
 
   function objectName(kind, key) {
+    if (kind === 'water') return 'the water level';
     var obj = kind === 'part' ? partByKey(key)
       : kind === 'beam' ? beamByKey(key)
       : kind === 'anchor' ? anchorByKey(key)
@@ -458,22 +461,155 @@ App.LivePatches = (function () {
     }
   }
 
+  /* What the Delete of the object `key` takes with it, worked out on the server by the
+     command line's own remove (`session.deletion`, as `kratos-cli … remove
+     --from-stages`): `losses`, the parts each stage would no longer switch; `carried`,
+     the records that go with it, as an interface goes with the sheet pile it follows;
+     and `stages`, the construction sequence to send with the Delete. Nothing is
+     deleted yet. A Delete the server refuses is refused here, with its reason. */
+  function deletionOf(kind, key) {
+    return App.Api.get('/api/project/deletion/' + kind + '/' + encodeURIComponent(key));
+  }
+
+  /* Whether the Delete takes more than the object: a record with it, a part out of a
+     stage, or a setting that names what goes. Then the user is asked first. */
+  function takesMore(plan) {
+    return !!(plan && ((plan.losses || []).length || (plan.carried || []).length
+                       || (plan.settings || []).length));
+  }
+
+  /* The window that asks before a Delete that takes more than the object (`plan`, from
+     `deletionOf`): `title` on top, `first` (or '') said before the rest, and `name` what
+     the object is called. Resolves true on OK. */
+  function askToDelete(title, name, plan, first) {
+    var el = App.UI && App.UI.el;
+    var carried = (plan && plan.carried) || [];
+    var losses = (plan && plan.losses) || [];
+    var blocks = [];     // [text, rows or null]
+    if (first) blocks.push([first, null]);
+    if (carried.length) {
+      var going = carried.map(function (r) { return r.noun + ' ' + r.name; }).join(', ');
+      blocks.push([going.charAt(0).toUpperCase() + going.slice(1)
+        + (carried.length === 1 ? ' goes' : ' go') + ' with it, as only ' + name
+        + ' holds ' + (carried.length === 1 ? 'it.' : 'them.'), null]);
+    }
+    if (losses.length) {
+      blocks.push(['These construction stages switch parts that this Delete takes away. '
+        + 'The parts are taken out of them:', losses.map(function (stage) {
+          return stage.name + ': ' + (stage.labels || stage.parts).join(', ');
+        })]);
+    }
+    // A soil part of another layer or soil surface: it joins the soil next to it.
+    var joined = losses.some(function (stage) {
+      return (stage.parts || []).some(function (part) {
+        return part.indexOf('__') > 0 && part.split('__')[0] !== plan.key;
+      });
+    });
+    if (joined) {
+      blocks.push(['A soil part goes when the line, layer or sheet pile that cut it off '
+        + 'goes: it joins the soil next to it.', null]);
+    }
+    // The settings that name what goes (`session.lost_settings`), in the words
+    // the command line's answer uses too.
+    var settings = (plan && plan.settings) || [];
+    if (settings.length) {
+      blocks.push(['These settings name what this Delete takes away, and go with '
+        + 'it:', settings.map(function (lost) {
+          return lost.name.charAt(0).toUpperCase() + lost.name.slice(1) + ': '
+            + lost.said.join(', ');
+        })]);
+      var asBuilt = settings.some(function (lost) { return lost.id === null; });
+      blocks.push(['A stage without one of them takes what the stage before it has.'
+        + (asBuilt ? ' In the model as built, a soil without its water takes the phreatic '
+                     + 'line.' : ''), null]);
+    }
+    var lines = blocks.reduce(function (n, block) {
+      return n + 1 + (block[1] ? block[1].length : 0);
+    }, 0);
+    return new Promise(function (resolve) {
+      if (!App.Dialogs || !App.Dialogs.open || !el) { resolve(true); return; }
+      var confirmed = false;
+      App.Dialogs.open({
+        title: title, width: 480, height: Math.min(560, 150 + 26 * lines),
+        buttons: [{ label: 'OK', primary: true,
+                    onClick: function () { confirmed = true; resolve(true); } },
+                  { label: 'Cancel' }],
+        onClose: function () { if (!confirmed) resolve(false); },
+        build: function (body) {
+          var parts = [el('h3', { text: title })];
+          blocks.forEach(function (block) {
+            parts.push(el('p', { text: block[0] }));
+            if (block[1]) {
+              parts.push(el('ul', null, block[1].map(function (row) {
+                return el('li', { text: row });
+              })));
+            }
+          });
+          body.appendChild(el('div.dlg-simple', null, parts));
+        }
+      });
+    });
+  }
+
+  /* The Model explorer's Delete, the Selection explorer's Delete buttons and the Delete
+     key. The server says first what the Delete takes with it (`deletionOf`); when that
+     is more than the object, the user is asked, and the Delete then sends the stages
+     without those parts, and leaves out the records that go with it. */
   function deleteObject(kind, key) {
-    if (kind === 'part') return deleteCustomPart(key);
-    if (kind === 'beam') return App.Beams.remove(key);
-    if (kind === 'anchor') return App.Anchors.remove(key);
-    if (kind === 'interface') return App.Interfaces.remove(key);
-    if (kind === 'normal_load') return App.NormalLoads.remove(key);
-    if (kind === 'line') return App.Lines.remove(key);
-    if (kind === 'load') return App.Loads.remove(key);
-    if (kind === 'condition') return App.BoundaryConditions.remove(key);
-    if (kind === 'layer') return deleteLayer(key);
+    var name = objectName(kind, key) || key;
+    return deletionOf(kind, key).then(function (plan) {
+      plan.key = key;
+      if (!takesMore(plan)) return removeObject(kind, key, null);
+      return askToDelete('Delete ' + name, name, plan, '').then(function (sure) {
+        return sure ? removeObject(kind, key, plan) : false;
+      });
+    }, function (error) {
+      if (App.Command && App.Command.err) {
+        App.Command.err('Could not delete ' + name + ': ' + error.message);
+      }
+      return false;
+    });
+  }
+
+  /* `plan`: what the server said the Delete takes with it (`deletionOf`), or null when
+     it takes only the object. */
+  function removeObject(kind, key, plan) {
+    var stages = plan && (plan.losses || []).length ? plan.stages : null;
+    var carried = plan ? (plan.carried || []).map(function (r) { return r.id; }) : [];
+    function removing(remove) { return stages ? remove(key, stages) : remove(key); }
+    if (kind === 'part') return deleteCustomPart(key, !!stages);
+    if (kind === 'beam') {
+      return stages || carried.length ? App.Beams.remove(key, stages, carried)
+                                      : App.Beams.remove(key);
+    }
+    if (kind === 'anchor') return removing(App.Anchors.remove);
+    if (kind === 'interface') return removing(App.Interfaces.remove);
+    if (kind === 'normal_load') return removing(App.NormalLoads.remove);
+    if (kind === 'line') return removing(App.Lines.remove);
+    if (kind === 'load') return removing(App.Loads.remove);
+    if (kind === 'condition') return removing(App.BoundaryConditions.remove);
+    if (kind === 'layer') return deleteLayer(key, stages);
+    if (kind === 'water') return deleteWater();
+  }
+
+  /* The Delete of the water level: what `water off` sends (`App.WaterCommand.remove`,
+     as `kratos-cli water P off`). No stage switches it, so nothing else goes. */
+  function deleteWater() {
+    var answer = App.WaterCommand.remove(App.PROJECT && App.PROJECT.water);
+    if (!answer.body) {
+      if (App.Command && App.Command.note) App.Command.note(answer.message);
+      return Promise.resolve(false);
+    }
+    if (App.state && App.state.selection === 'water' && App.selectObject) {
+      App.selectObject(null);
+    }
+    return sendWater(answer);
   }
 
   /* The frozen Delete of a layer, kept as it was: the stack closes the gap
      (App.deleteLayerById is the Soil layers window's), and the soil model goes to
-     the server as one write. */
-  function deleteLayer(key) {
+     the server as one write, with `stages` when the Delete takes parts out of them. */
+  function deleteLayer(key, stages) {
     var layer = layerOf(key);
     if (!layer) return;
     var error = App.deleteLayerById(layer.id);
@@ -481,9 +617,10 @@ App.LivePatches = (function () {
       if (App.Command && App.Command.err) App.Command.err(error);
       return;
     }
-    if (App.Command && App.Command.ok) App.Command.ok('Deleted soil layer ' + layer.name + '.');
     if (App.state && App.state.selection === key) App.selectObject(null);
-    return App.commitSelectionEdit(null);
+    var options = { ok: 'Deleted soil layer ' + layer.name + '.' };
+    if (stages) options.stages = stages;
+    return App.commitSelectionEdit(null, options);
   }
 
   /* What the soil body `key` is a part of: its layer, or the soil surface (a custom
@@ -570,26 +707,104 @@ App.LivePatches = (function () {
       });
   }
 
-  /* The whole layer or soil surface goes, every part of it (Delete part takes one). */
+  /* The whole layer or soil surface goes, every part of it (Delete part takes one). The
+     window says so, and what else the Delete takes with it (`deletionOf`). */
   function deleteBodyOwner(key) {
     var owner = bodyOwner(key);
     if (!owner) return;
     var parts = ((App.PROJECT && App.PROJECT.soil_body_keys) || []).filter(function (other) {
       return other.split('__')[0] === owner.key;
     }).length;
-    return new Promise(function (resolve) {
-      confirmDialog('Delete ' + owner.noun,
-        'This deletes ' + owner.noun + ' ' + owner.name + ' and all its ' + parts + ' parts.',
-        function () { resolve(true); }, function () { resolve(false); });
-    }).then(function (sure) {
-      if (!sure) return;
-      if (owner.kind === 'part') return deleteCustomPart(owner.key);
-      var error = App.deleteLayerById(owner.record.id);
-      if (error) { if (App.Command && App.Command.err) App.Command.err(error); return; }
-      if (App.Command && App.Command.ok) App.Command.ok('Deleted soil layer ' + owner.name + '.');
-      if (App.selectObject) App.selectObject(null, 'tree');
-      return App.commitSelectionEdit(null);
+    var first = 'This deletes ' + owner.noun + ' ' + owner.name
+      + (parts === 1 ? ' and its last part.' : ' and all its ' + parts + ' parts.');
+    return deletionOf(owner.kind, owner.key).then(function (plan) {
+      plan.key = owner.key;
+      return askToDelete('Delete ' + owner.noun, owner.name, plan, first).then(function (sure) {
+        if (!sure) return;
+        var stages = (plan.losses || []).length ? plan.stages : null;
+        if (owner.kind === 'part') return deleteCustomPart(owner.key, !!stages);
+        var error = App.deleteLayerById(owner.record.id);
+        if (error) { if (App.Command && App.Command.err) App.Command.err(error); return; }
+        if (App.selectObject) App.selectObject(null, 'tree');
+        var options = { ok: 'Deleted soil layer ' + owner.name + '.' };
+        if (stages) options.stages = stages;
+        return App.commitSelectionEdit(null, options);
+      });
+    }, function (error) {
+      if (App.Command && App.Command.err) {
+        App.Command.err('Could not delete ' + owner.name + ': ' + error.message);
+      }
     });
+  }
+
+  /* ── The Delete key and Edit > Delete ────────────────────────────────────
+     The selected object goes, as with Delete on its row in the Model explorer: a soil
+     layer, a soil surface or volume, a line, a sheet pile or wall, an anchor, an
+     interface, a load, a boundary condition (a drawn water line is one) or the water
+     level. A part of a cut layer or soil surface
+     asks first, as Delete part does; the last part left is the whole layer or surface,
+     so that one goes. Undo brings any of them back.
+
+     Only in the modes where objects are made. In Mesh and Staged construction a part is
+     selected to refine it or to switch it on in a stage, and a slip of the key there
+     must not take it out of the model. */
+  var DELETE_MODES = ['soil', 'structures', 'flow'];
+
+  /* Why the selection cannot be deleted now, or null when it can. */
+  function deleteRefusal() {
+    var key = App.state && App.state.selection;
+    if (!key) return 'Select an object first, then press Delete.';
+    if (DELETE_MODES.indexOf(App.state.mode) < 0) {
+      return 'Objects are deleted in Soil, Structures or Flow conditions mode.';
+    }
+    if (!objectKind(key)) return 'The selected item cannot be deleted.';
+    return null;
+  }
+
+  function deleteSelection() {
+    var refusal = deleteRefusal();
+    if (refusal) {
+      if (App.Command && App.Command.note) App.Command.note(refusal);
+      return Promise.resolve();
+    }
+    var key = App.state.selection;
+    var kind = objectKind(key);
+    var done = kind !== 'body' ? deleteObject(kind, key)
+      : otherParts(key).length ? deleteBodyPart(key) : deleteBodyOwner(key);
+    // Each module writes its own "Deleted …" line, and its own reason when the server
+    // refuses; the refusal is caught here only so that it is not an uncaught error too.
+    return Promise.resolve(done).catch(function () {});
+  }
+
+  /* Whether a key press is the Delete key meant for the model. A key typed into a field
+     is the field's; one pressed in a window, or with a window open, is the window's; one
+     pressed while a drawing is under way belongs to the drawing. */
+  function deleteKeyApplies(event) {
+    if (!event || event.key !== 'Delete' || event.repeat) return false;
+    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return false;
+    var target = event.target;
+    if (target && target.isContentEditable) return false;
+    if (target && target.closest
+        && target.closest('input, select, textarea, #modal-layer')) return false;
+    var layer = typeof document !== 'undefined' && document.getElementById('modal-layer');
+    if (layer && layer.querySelector('.scrim')) return false;
+    if (App.DrawInput && App.DrawInput.isActive && App.DrawInput.isActive()) return false;
+    return true;
+  }
+
+  /* Edit > Delete is greyed out when the Delete key would refuse. The menu is built
+     from its items each time it opens, so a getter keeps it in step with the selection
+     without a hook on every selection change; the setter takes the writes that other
+     code makes to every item's `disabled` and ignores them. */
+  function liveDeleteMenuItem(item) {
+    var own = Object.getOwnPropertyDescriptor(item, 'disabled');
+    if (own && own.get) return item;
+    Object.defineProperty(item, 'disabled', {
+      get: function () { return deleteRefusal() !== null; },
+      set: function () {},
+      configurable: true, enumerable: true
+    });
+    return item;
   }
 
   /* explorer.js builds one tree DOM row per App.TREES[mode] node, in the same
@@ -1110,7 +1325,14 @@ App.LivePatches = (function () {
     if (App.Command.write) App.Command.write('echo', '> ' + String(text).trim());
     if (!answer.ok) { App.Command.err(answer.message); return true; }
     if (!answer.body) { App.Command.note(answer.message); return true; }
-    App.Api.put('/api/project/water', answer.body)
+    sendWater(answer);
+    return true;
+  }
+
+  /* An `App.WaterCommand` answer with a body, sent: the level set or removed, the model
+     drawn again, and the answer's message in the log. */
+  function sendWater(answer) {
+    return App.Api.put('/api/project/water', answer.body)
       .then(function (result) {
         App.Model.apply(result.project);
         return App.Viewport.refresh();
@@ -1120,7 +1342,6 @@ App.LivePatches = (function () {
         App.Command.ok(answer.message);
       })
       .catch(function (error) { App.Command.err(error.message); });
-    return true;
   }
 
   /* `units` / `units <system>`, typed: show the project's unit system, or convert the
@@ -1203,10 +1424,18 @@ App.LivePatches = (function () {
     });
   }
 
-  function deleteCustomPart(key) {
+  /* `fromStages`: take the part out of the stages that switch it too (the route's
+     `from_stages`, as `kratos-cli volume remove --from-stages`). The project the route
+     answers with goes through App.Model.apply, as `deleteBody`'s does, so that Undo
+     (js/history.js) has the step: App.Model.load would skip it. */
+  function deleteCustomPart(key, fromStages) {
     if (App.Command && App.Command.note) App.Command.note('Deleting ' + key + '…');
-    return deleteRequest('/api/geometry/parts/' + encodeURIComponent(key), 'Delete failed')
-      .then(function () { return App.Model.load(); })
+    return deleteRequest('/api/geometry/parts/' + encodeURIComponent(key)
+                         + (fromStages ? '?from_stages=true' : ''), 'Delete failed')
+      .then(function (reply) {
+        if (reply && reply.project) return App.Model.apply(reply.project);
+        return App.Model.load();
+      })
       .then(function () { return App.Viewport.refresh(); })
       .then(function () {
         if (App.state && App.state.selection === key) App.selectObject(null, 'tree');
@@ -1260,7 +1489,8 @@ App.LivePatches = (function () {
         disabled: !otherParts(key).length },
       { label: 'Delete ' + owner.noun, icon: 'delete', action: 'deleteOwner' }
     ] : [
-      { label: 'Rename…', action: 'renameObject' },
+      // The water level has no name of its own to change.
+      { label: 'Rename…', action: 'renameObject', disabled: kind === 'water' },
       { label: 'Delete', icon: 'delete', action: 'deleteObject', disabled: kind === 'body' }
     ];
     // A load's or a condition's values in the stage the tab shows.
@@ -4171,6 +4401,11 @@ App.LivePatches = (function () {
         if (App.selectObject) App.selectObject(null);
         return;
       }
+      // Edit > Delete and the Delete key: the selected object goes.
+      if (item && item.action === 'deleteSelection') {
+        deleteSelection();
+        return;
+      }
       // Refused rather than quietly ignored: the button is greyed out, so anything
       // that still gets here came from a keyboard shortcut or a menu that was open
       // when the mode changed, and silence would read as a broken command.
@@ -4497,7 +4732,8 @@ App.LivePatches = (function () {
     var MENU_ACTIONS = {
       File: { 'New project…': 'newProject', 'Open project…': 'openProject',
               'Save': 'saveProject', 'Save as…': 'saveProject' },
-      Edit: { 'Undo': 'undo', 'Redo': 'redo', 'Deselect all': 'deselectAll' },
+      Edit: { 'Undo': 'undo', 'Redo': 'redo', 'Delete': 'deleteSelection',
+              'Deselect all': 'deselectAll' },
       Structures: { 'Create point': 'drawPoint', 'Create line': 'drawLine',
                     'Create surface': 'drawPolygon', 'Create anchor': 'createAnchor' },
       Mesh: { 'Refine mesh': 'refineMesh', 'Coarsen mesh': 'coarsenMesh',
@@ -4526,6 +4762,7 @@ App.LivePatches = (function () {
       if (!wanted) return;
       (menu.items || []).forEach(function (item) {
         if (item && !item.action && wanted[item.label]) item.action = wanted[item.label];
+        if (item && item.action === 'deleteSelection') liveDeleteMenuItem(item);
         // Named as the rail button is, since that is what it makes.
         if (item && item.action === 'drawWaterLine') item.label = 'Draw water line';
       });
@@ -6102,7 +6339,10 @@ App.LivePatches = (function () {
       App.Explorer.mountSelection.__staged = true;
     }
 
-    App.commitSelectionEdit = function (objKey) {
+    /* `options.stages`, given by a Delete of a layer that takes parts out of the stages,
+       goes with the layers in the same request (`session.deletion`); `options.ok` is
+       the line the Session log shows once the server has stored the edit. */
+    App.commitSelectionEdit = function (objKey, options) {
       var reselect = objKey === undefined ? App.state.selection : objKey;
 
       // A row of the Mesh group: the object's local mesh size, a mesh setting.
@@ -6173,7 +6413,7 @@ App.LivePatches = (function () {
         App.Explorer.mountSelection(reselect);
       }
 
-      return App.Api.patch('/api/project/layers', {
+      var body = {
         layers: copy(App.LAYERS),
         domain: copy(App.Model.pendingDomain()),
         // Rides along with the domain because it is edited from the same panel and is
@@ -6183,12 +6423,19 @@ App.LivePatches = (function () {
         // the user visited would be a second source of truth about the same edit.
         water: copy(App.Model.pendingWater()),
         custom_parts: copy((App.PROJECT && App.PROJECT.custom_parts) || [])
-      })
+      };
+      if (options && options.stages) body.stages = options.stages;
+      return App.Api.patch('/api/project/layers', body)
         .then(function (response) {
           App.Model.apply(response.project);
           return App.Viewport.refresh();
         })
         .then(remount)
+        .then(function () {
+          if (options && options.ok && App.Command && App.Command.ok) {
+            App.Command.ok(options.ok);
+          }
+        })
         .catch(function (error) {
           if (App.Command.err) App.Command.err(error.message);
           else App.Command.write('err', error.message);
@@ -6291,6 +6538,12 @@ App.LivePatches = (function () {
         if (event.key !== 'F1' || event.ctrlKey || event.altKey || event.shiftKey) return;
         event.preventDefault();
         App.runAction({ action: 'openDocumentation', page: 'home' });
+      });
+      // Delete: the selected object goes, as Edit > Delete (deleteSelection).
+      document.addEventListener('keydown', function (event) {
+        if (!deleteKeyApplies(event)) return;
+        event.preventDefault();
+        App.runAction({ action: 'deleteSelection' });
       });
       document.addEventListener('keydown', function (event) {
         if (!event.ctrlKey || event.altKey) return;
@@ -6404,6 +6657,8 @@ App.LivePatches = (function () {
     objectKind: objectKind, renameObject: renameObject, deleteObject: deleteObject,
     renameBodyPart: renameBodyPart, deleteBodyOwner: deleteBodyOwner,
     deleteBodyPart: deleteBodyPart, deleteBody: deleteBody,
+    DELETE_MODES: DELETE_MODES, deleteRefusal: deleteRefusal, deleteSelection: deleteSelection,
+    deleteKeyApplies: deleteKeyApplies, liveDeleteMenuItem: liveDeleteMenuItem,
     syncCalculate: syncCalculate, calculateTip: calculateTip, CALCULATE_TIP: CALCULATE_TIP,
     resetForTests: resetForTests
   };

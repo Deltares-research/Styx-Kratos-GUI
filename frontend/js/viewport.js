@@ -140,10 +140,12 @@ App.Viewport = (function () {
   var GLYPH_HIGHLIGHT = new THREE.Color(0x2f7fe0);
   var GLYPH_TINT = { 0x1f3b70: 0.6, 0x2a3550: 0.35 };
 
-  /* A boundary condition and the water level are lines, lit by nothing, so they have
-     no emissive to swap: their own colour is tinted toward the selection blue, and
-     put back from what it was first. */
-  function lineHighlighted(key) { return key === 'water' || conditionIds.indexOf(key) >= 0; }
+  /* A boundary condition, the water level and a line that splits the soil are lines, lit
+     by nothing, so they have no emissive to swap: their own colour is tinted toward the
+     selection blue, and put back from what it was first. */
+  function lineHighlighted(key) {
+    return key === 'water' || conditionIds.indexOf(key) >= 0 || soilLineIds.indexOf(key) >= 0;
+  }
 
   function tintLines(g, amount) {
     g.traverse(function (o) {
@@ -1533,11 +1535,19 @@ App.Viewport = (function () {
     });
   }
 
+  /* The lines that split the soil, by id, and the modes a click picks one in: those the
+     Delete key works in (`DELETE_MODES` in patches.js). In Mesh and Calculation settings a
+     part of the soil is what is refined or switched, so a click there goes to the soil
+     behind the line. */
+  var soilLineIds = [];
+  var LINE_PICK_MODES = ['soil', 'structures', 'flow'];
+
   /* Dashed, and drawn over the soil: a line can lie inside a body, where it splits nothing
-     and has no seam to show it. Never a pick target, as the water level is not: it would
-     steal clicks meant for the soil. The explorer's row selects it. */
+     and has no seam to show it. Picked on screen, a few pixels either side of it
+     (`screenTargets`); a click farther into the soil still picks the soil. */
   function addLineGlyphs() {
     var project = App.PROJECT;
+    soilLineIds = ((project && project.lines) || []).map(function (record) { return record.id; });
     if (!project) return;
     var d = project.domain;
     var dash = Math.max(d.x1 - d.x0, d.y_top - d.y_bottom) / 120;
@@ -1556,7 +1566,7 @@ App.Viewport = (function () {
           new THREE.LineDashedMaterial({ color: 0x7b1fa2, dashSize: dash, gapSize: dash / 2,
                                          depthTest: false }));
         line.computeLineDistances();
-        line.userData.noPick = true;
+        line.userData.key = record.id;
         line.renderOrder = 16;
         group.add(line);
       });
@@ -2630,8 +2640,9 @@ App.Viewport = (function () {
 
      • a sheet pile, anchor or interface: its band is a few pixels wide, and an
        interface's is dashes with gaps the ray falls through;
-     • a boundary condition and the water level: drawn as one-pixel lines, which the
-       ray (meshes only, `pickables`) does not see at all;
+     • a boundary condition, the water level and, where objects are deleted, a line that
+       splits the soil: drawn as one-pixel lines, which the ray (meshes only,
+       `pickables`) does not see at all;
      • a load: its arrows and the line through their tails, one-pixel lines too, which
        left only the arrowheads to the ray -- too small to right-click.
 
@@ -2653,7 +2664,8 @@ App.Viewport = (function () {
                distance: G.screenDistance(glyph.paths, glyph.style, glyph.px || 0,
                                           toScreen, click) };
     });
-    conditionIds.concat(['water']).forEach(function (key) {
+    var soilLines = LINE_PICK_MODES.indexOf(App.state && App.state.mode) >= 0 ? soilLineIds : [];
+    conditionIds.concat(['water'], soilLines).forEach(function (key) {
       var group = groups[key];
       if (!group || !shown(group)) return;
       group.traverse(function (part) {

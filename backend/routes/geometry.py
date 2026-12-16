@@ -29,9 +29,12 @@ async def clear_custom_parts() -> dict:
 
 
 @router.delete("/api/geometry/parts/{key}")
-async def delete_geometry_part(key: str) -> dict:
+async def delete_geometry_part(key: str, from_stages: bool = False) -> dict:
+    """Delete one custom part. One a stage still uses is refused, naming the stage, or
+    with `?from_stages=true` taken out of those stages too, as `kratos-cli volume remove
+    --from-stages` does."""
     with refusals():
-        project = session.without_custom_part(store.get(), key)
+        project = session.without_custom_part(store.get(), key, from_stages=from_stages)
     return stored(project) | {"ok": True, "invalidates": ["project", "tree", "geometry", "mesh"]}
 
 

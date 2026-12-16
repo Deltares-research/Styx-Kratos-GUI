@@ -77,6 +77,11 @@
     T.eq(answer.body, null);
   });
 
+  T.test('the Delete of the water level is `water off`', function () {
+    T.eq(App.WaterCommand.remove(WET), run('water off', WET));
+    T.eq(App.WaterCommand.remove(null), run('water off'));
+  });
+
 })();
 
 (function () {

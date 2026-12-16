@@ -16,7 +16,7 @@ from pathlib import Path
 from cli.terminal.files import add_project, add_writing, written
 from cli.terminal.output import Answer, CommandError
 from core.model.schemas import Project
-from core.session import EditRefused
+from core.session import EditRefused, removal
 
 NEW_ID = "its id, which other commands and the stages refer to it by"
 """The start of the help of every `add` command's id; `id_help` says the rest."""
@@ -51,6 +51,33 @@ def action(actions, common, name: str, handler, *, writes: bool = True,
 def existing(parser: argparse.ArgumentParser, noun: str, command: str | None = None) -> None:
     """The `id` of a record that is already there, with where its ids are listed."""
     parser.add_argument("id", help=f"the {noun}'s id, as `{command or noun} list` shows it")
+
+
+def from_stages(parser: argparse.ArgumentParser) -> None:
+    """`--from-stages` on a `remove` whose record a stage can switch on or off, as the
+    GUI's Delete does after asking."""
+    parser.add_argument("--from-stages", action="store_true",
+                        help="also take it out of the stages that switch it on or off; "
+                             "without this, one that a stage switches is not removed")
+
+
+def unstaged(before: Project, after: Project, key: str) -> str:
+    """What the remove of `key` took with it, as the end of the answer: the records that
+    went too, the stages it took parts out of, and the settings that went with it,
+    in the GUI's words (`session.removal`): `"; interface wall_contact went with it;
+    taken out of stages initial, dig_1; stage dig_2 loses the phreatic line Low"`, or
+    nothing."""
+    took = removal(before, after, key)
+    said = ""
+    if took["carried"]:
+        went = ", ".join(f"{r['noun']} {r['id']}" for r in took["carried"])
+        said += f"; {went} went with it"
+    if took["losses"]:
+        said += "; taken out of stages " + ", ".join(s["id"] for s in took["losses"])
+    for lost in took["settings"]:
+        where = lost["name"] if lost["id"] is None else f"stage {lost['id']}"
+        said += f"; {where} loses {', '.join(lost['said'])}"
+    return said
 
 
 def id_help(otherwise: str | None = None) -> str:

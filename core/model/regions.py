@@ -49,6 +49,15 @@ class Piece:
     def left(self) -> float:
         return min(x for x, _ in self.outline)
 
+    @property
+    def area(self) -> float:
+        return abs(_area(self.outline)) - sum(abs(_area(hole)) for hole in self.holes)
+
+    @property
+    def loops(self) -> tuple[Polyline, ...]:
+        """Its boundary as closed lines, which cut this piece out of any soil around it."""
+        return tuple((*loop, loop[0]) for loop in (self.outline, *self.holes))
+
     def contains(self, point: Point) -> bool:
         return _inside(self.outline, point) and not any(_inside(hole, point)
                                                         for hole in self.holes)

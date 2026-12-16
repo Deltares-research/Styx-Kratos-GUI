@@ -115,6 +115,28 @@ Right-click an object in the Model explorer to zoom to it, rename it, delete it,
 properties. This works for every object, soil layers too. **Rename…** opens a small window:
 type the new name and click **OK**, or press <kbd>Enter</kbd>.
 
+To delete an object, select it in the viewport or in the Model explorer and press
+<kbd>Delete</kbd>, or click **Edit** → **Delete**. This works for soil layers, soil surfaces
+and volumes, lines, sheet piles and walls, anchors, interfaces, loads, boundary
+conditions (a drawn water line is one) and the water level, in Soil, Structures and Flow
+conditions mode. Deleting the water level does what `water off` does. A part of a layer
+or soil surface that a line cut opens a window to ask first. If it is the last part, the
+whole layer or soil surface is deleted. Undo (<kbd>Ctrl</kbd>+<kbd>Z</kbd>) brings a deleted object back.
+Some objects take more with them. A sheet pile takes the interfaces that follow it, and
+a point load above the ground on it. An anchor on the pile stays. A soil part that a line,
+a sheet pile or a layer cut off goes when that line, pile or layer goes, because it then
+joins the soil next to it. If the Delete takes more than the object, or a stage switches
+something it takes away, a window says what goes and names the stages first. Click **OK**
+to delete and take those parts out of the stages too, or **Cancel** to keep everything.
+The window also lists the settings that name what goes: a stage's phreatic line, the
+water a soil takes in a stage or in the model as built, the material a stage gives a soil or
+a structure, an anchor's prestress in a stage, and the values of a condition or a load in a
+stage. They go with it. A stage without one of them takes what the stage before it has, and
+in the model as built a soil without its water takes the phreatic line. A Delete takes the
+object out of the whole model, also when you work in a later stage. To take it out of one
+stage only, switch it off in that stage. The **Delete** command in the Model explorer and the **Delete** buttons in the Selection
+explorer do the same.
+
 Each soil layer and soil surface has a name of its own. If you give one a name that is
 already in use, Styx adds a number: a second *Embankment* becomes *Embankment_2*. The
 Session log says so. The Model explorer, `kratos-cli` and the Kratos input files then use
@@ -262,11 +284,14 @@ name the Model explorer shows, for example *Soil_Top · Part 1*. To rename a lay
 **Soil layers** window. **Delete part** deletes that
 part alone: no soil is left there, and the other parts stay. The last part of a layer or a
 soil surface cannot be deleted alone; delete the whole layer or surface. A deleted part
-comes back when you delete the line that cut it off, or with undo. To take soil away in one
-stage only, switch the part off in that stage instead.
+stays deleted when you delete the line or the sheet pile that cut it off. Undo brings
+it back. To take soil away in one stage only, switch the part off in that stage instead.
 
-Lines have their own group in the Model explorer. Delete a line there, and the parts join
-again, unless a stage still uses one of them. Then the deletion is refused.
+To delete a line, click it in the viewport and press <kbd>Delete</kbd>, or use **Delete** on
+its row under Lines in the Model explorer. The parts join again. If a stage uses one of them,
+a window names the stages first. You can click a line in Soil, Structures and Flow conditions
+mode; in Mesh and Calculation settings the click selects the soil behind it. If a load lies on
+the line, the click selects the load: use the line's row.
 
 A part of a line that ends inside the soil splits nothing. The Session log says so when no
 part of a line splits anything.

@@ -18,7 +18,7 @@ import json
 
 from cli.terminal.files import read, written
 from cli.terminal.output import Answer, CommandError
-from cli.terminal.words import action, coordinates, noun
+from cli.terminal.words import action, coordinates, from_stages, noun, unstaged
 from core import gmsh_worker, session
 from core.model import drafts
 from core.model.schemas import CustomPart, Project
@@ -48,6 +48,7 @@ def register(commands, common: argparse.ArgumentParser) -> None:
     remove = action(surface, common, "remove", remove_surface,
                     help="remove a soil surface and the soil bodies cut from it")
     remove.add_argument("key", help="the surface's key, as `surface list` shows it")
+    from_stages(remove)
     intersect = action(surface, common, "intersect", intersect_surfaces,
                        help="split two overlapping soil surfaces into the part of each "
                             "outside the other and the overlap, which takes the first's "
@@ -133,10 +134,12 @@ def remove_surface(args: argparse.Namespace) -> Answer:
     project = read(args)
     _two_dimensional(project)
     _surface(project, args.key)
-    project = session.without_custom_part(project, args.key)
+    before = project
+    project = session.without_custom_part(project, args.key, from_stages=args.from_stages)
+    note = unstaged(before, project, args.key)
     target, where = written(args, project)
     return Answer(data={"file": str(target) if target else None},
-                  lines=[f"removed soil surface {args.key}; {where}"])
+                  lines=[f"removed soil surface {args.key}{note}; {where}"])
 
 
 def intersect_surfaces(args: argparse.Namespace) -> Answer:

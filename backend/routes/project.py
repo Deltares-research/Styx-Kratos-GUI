@@ -200,6 +200,18 @@ async def delete_body(key: str) -> dict:
     return stored(project) | {"invalidates": ["project", "tree", "geometry", "mesh"]}
 
 
+@router.get("/api/project/deletion/{kind}/{key}")
+async def get_deletion(kind: str, key: str) -> dict:
+    """What the GUI's Delete of the object `key` would take with it (`session.deletion`):
+    the parts each stage would lose and the records that would go too, for its window
+    to say before anything is deleted, and the stages to send with the Delete. Nothing
+    is stored. A Delete that is refused is refused here, with its reason."""
+    if kind not in session.DELETE_KINDS:
+        raise HTTPException(status_code=404, detail=f"cannot delete a {kind}")
+    with refusals():
+        return session.deletion(store.get(), kind, key)
+
+
 @router.patch("/api/project/structures")
 async def patch_structures(update: StructuresUpdate) -> dict:
     """Replace Structure-mode objects as one validated project transaction

@@ -20,7 +20,7 @@ import argparse
 from cli.terminal.files import add_project, add_writing, read, written
 from cli.terminal.output import Answer, CommandError
 from cli.terminal.words import (NAME_HELP, action, assignments, coordinates, edited, existing,
-                                file_of, id_help, named_ids, noun)
+                                file_of, from_stages, id_help, named_ids, noun, unstaged)
 from core import session
 from core.model import drafts, soil_models, units
 from core.model.schemas import Project
@@ -93,6 +93,7 @@ def register(commands, common: argparse.ArgumentParser) -> None:
     split.add_argument("new_id", nargs="?")
     remove = action(layer, common, "remove", remove_layer)
     existing(remove, "layer")
+    from_stages(remove)
 
     line = noun(commands, common, "line",
                 "list, add, change or remove the lines that split the soil")
@@ -107,6 +108,7 @@ def register(commands, common: argparse.ArgumentParser) -> None:
     _line_fields(change)
     remove = action(line, common, "remove", remove_line)
     existing(remove, "line")
+    from_stages(remove)
 
     body = noun(commands, common, "body",
                 "list the soil bodies, name them, give them a material or remove one")
@@ -206,7 +208,10 @@ def update_line(args: argparse.Namespace) -> Answer:
 
 
 def remove_line(args: argparse.Namespace) -> Answer:
-    return edited(args, session.remove_line(read(args), args.id), f"removed line {args.id}")
+    before = read(args)
+    project = session.remove_line(before, args.id, from_stages=args.from_stages)
+    return edited(args, project, f"removed line {args.id}"
+                  + unstaged(before, project, args.id))
 
 
 def list_bodies(args: argparse.Namespace) -> Answer:
@@ -410,8 +415,10 @@ def split_layer(args: argparse.Namespace) -> Answer:
 
 
 def remove_layer(args: argparse.Namespace) -> Answer:
-    project = session.remove_layer(read(args), args.id)
-    return edited(args, project, f"removed layer {args.id}")
+    before = read(args)
+    project = session.remove_layer(before, args.id, from_stages=args.from_stages)
+    return edited(args, project, f"removed layer {args.id}"
+                  + unstaged(before, project, f"soil_{args.id}"))
 
 
 # ── parts ───────────────────────────────────────────────────────────────────

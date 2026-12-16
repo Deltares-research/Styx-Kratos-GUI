@@ -11,7 +11,7 @@ from core.kratos import condition_checks, writer
 from core.model import drafts, script_writer, stages
 from core.model.schemas import (Beam, BeamSection, CustomPart, DimensionUpdate, Domain,
                                 LayersUpdate, Line, Material, Project, SoilBody, SoilLayer,
-                                Stage)
+                                Stage, StructuresUpdate)
 
 DOMAIN = Domain(x0=0.0, x1=20.0, z0=0.0, z1=10.0, y_top=0.0, y_bottom=-12.0)
 
@@ -827,6 +827,120 @@ def test_one_part_of_a_cut_soil_surface_can_be_deleted():
     assert project.soil_body_keys == ["drawn_0__part2"]
     assert project.cut_parts() == ["drawn_0"]
     assert "drawn_0" not in project.part_keys()
+
+
+def soil_area(project: Project) -> dict[str, float]:
+    return {piece.key: piece.piece.area for piece in project.split_soil()}
+
+
+def dike_with_a_pile() -> Project:
+    """A triangle of soil with a sheet pile under its top, over its whole height."""
+    recipe = {"kind": "polygon_extrude", "extrusion": [0.0, 0.0, 1.0],
+              "vertices": [[0.0, 0.0, 0.0], [18.0, 0.0, 0.0], [14.0, 6.0, 0.0]]}
+    domain = Domain(x0=0.0, x1=18.0, z0=0.0, z1=1.0, y_top=6.0, y_bottom=0.0)
+    part = CustomPart(key="drawn_0", label="Dike", source="gui", mat="sand", recipe=recipe)
+    return Project(name="Dike", dimension=2, domain=domain, materials=[material("sand")],
+                   layers=[], custom_parts=[part], **wall(points=((14.0, 6.0), (14.0, 0.0))))
+
+
+@pytest.mark.parametrize("remove", [
+    lambda project: session.remove_structure(project, "pile"),
+    lambda project: session.remove_object(project, "beam", "pile"),
+    lambda project: session.replace_structures(project, StructuresUpdate(loads=[], beams=[])),
+])
+def test_a_deleted_part_stays_deleted_when_the_sheet_pile_beside_it_goes(remove):
+    before = session.remove_body(dike_with_a_pile(), "drawn_0__part2")
+    assert soil_area(before) == {"drawn_0__part1": pytest.approx(42.0)}
+    project = remove(before)
+    assert project.beams == []
+    assert soil_area(project) == {"drawn_0__part1": pytest.approx(42.0)}
+    again = Project.model_validate(project.model_dump(mode="json"))
+    assert again == project
+    with solid_model.session():
+        built = solid_model.build_geometry(again)
+    assert built.mass["drawn_0__part1"] == pytest.approx(42.0)
+
+
+def test_a_deleted_part_of_a_layer_stays_deleted_when_its_line_goes():
+    project = session.remove_body(model(lines=[PIT_SIDE]), "soil_top__part1")
+    project = session.remove_line(project, "pit_side")
+    assert soil_area(project) == {"soil_top__part2": pytest.approx(60.0),
+                                  "soil_low": pytest.approx(160.0)}
+
+
+def test_a_stage_keeps_the_part_that_stays_when_the_line_beside_a_deleted_one_goes():
+    project = edited(model(stages=[Stage(id="s", name="S", deactivate=["soil_top"])]),
+                     lines=[PIT_SIDE.model_dump()])
+    project = session.remove_body(project, "soil_top__part1")
+    assert session.deletion(project, "line", "pit_side")["losses"] == []
+    project = session.remove_line(project, "pit_side")
+    assert project.stages[0].deactivate == ["soil_top__part2"]
+
+
+def test_deleting_a_line_beside_a_deleted_part_does_not_take_the_next_part_too():
+    """Three parts, the left one deleted: without its line it must not join the middle."""
+    other = Line(id="other", name="Other", points=[(12.0, 0.0), (12.0, -4.0)])
+    project = session.remove_body(model(lines=[PIT_SIDE, other]), "soil_top__part1")
+    project = session.remove_line(project, "pit_side")
+    assert sum(soil_area(project).values()) == pytest.approx(15.0 * 4.0 + 160.0)
+    assert len(project.soil_body_keys) == 3
+    project = session.remove_line(project, "other")
+    assert sum(soil_area(project).values()) == pytest.approx(15.0 * 4.0 + 160.0)
+    assert len(project.soil_body_keys) == 2
+
+
+def test_two_deleted_parts_stay_deleted_when_the_line_between_them_goes():
+    other = Line(id="other", name="Other", points=[(12.0, 0.0), (12.0, -4.0)])
+    project = model(lines=[PIT_SIDE, other])
+    for key in ("soil_top__part1", "soil_top__part2"):
+        project = session.remove_body(project, key)
+    for line in ("pit_side", "other"):
+        project = session.remove_line(project, line)
+        assert soil_area(project)["soil_top__part3"] == pytest.approx(8.0 * 4.0)
+        assert len(project.soil_body_keys) == 2
+
+
+def test_a_deleted_part_around_another_keeps_the_soil_inside_it():
+    ring = Line(id="ring", name="Ring", points=[(4.0, -1.0), (8.0, -1.0), (8.0, -3.0),
+                                                (4.0, -3.0), (4.0, -1.0)])
+    edge = Line(id="edge", name="Edge", points=[(12.0, 0.0), (12.0, -4.0)])
+    project = model(lines=[ring, edge])
+    around = next(piece.key for piece in project.split_soil() if piece.piece.holes)
+    project = session.remove_body(project, around)
+    for line in ("edge", "ring"):
+        project = session.remove_line(project, line)
+        areas = sorted(soil_area(project).values())
+        assert areas == [pytest.approx(8.0), pytest.approx(32.0), pytest.approx(160.0)]
+
+
+def test_a_line_through_a_deleted_part_brings_no_soil_back():
+    project = session.remove_body(model(lines=[PIT_SIDE]), "soil_top__part1")
+    project = session.remove_line(project, "pit_side")
+    project = session.add_line(project, FLOOR)
+    assert soil_area(project)["soil_top__part2"] == pytest.approx(60.0)
+    assert project.idle_lines() == ["floor"]
+
+
+def test_a_deleted_part_follows_its_line_and_stays_when_the_line_no_longer_cuts():
+    project = session.remove_body(model(lines=[PIT_SIDE]), "soil_top__part1")
+    moved = session.update_line(project, "pit_side", points=[(7.0, 0.0), (7.0, -4.0)])
+    assert soil_area(moved)["soil_top__part2"] == pytest.approx(13.0 * 4.0)
+    short = session.update_line(moved, "pit_side", points=[(7.0, 0.0), (7.0, -2.0)])
+    assert soil_area(short)["soil_top__part2"] == pytest.approx(13.0 * 4.0)
+
+
+def test_the_last_part_beside_a_deleted_one_goes_with_its_layer():
+    project = session.remove_body(model(lines=[PIT_SIDE]), "soil_top__part1")
+    project = session.remove_line(project, "pit_side")
+    with pytest.raises(session.EditRefused, match="delete the whole layer"):
+        session.remove_body(project, "soil_top__part2")
+    assert session.remove_layer(project, "top").bodies == []
+
+
+def test_a_part_that_is_not_deleted_takes_no_outline():
+    with pytest.raises(ValidationError, match="only a removed one takes"):
+        SoilBody(id="p", name="P", layer="top", point=(1.0, -1.0),
+                 outline=[(0.0, 0.0), (5.0, 0.0), (5.0, -4.0)])
 
 
 def test_a_part_with_its_given_name_says_its_layer_and_a_renamed_one_its_name_alone():

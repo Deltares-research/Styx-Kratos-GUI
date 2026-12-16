@@ -59,7 +59,15 @@
       base: '',
       patch: function (path, value) { return request('PATCH', path, value); },
       put: function (path, value) { return request('PUT', path, value); },
-      post: function (path, value) { return request('POST', path, value || {}); }
+      post: function (path, value) { return request('POST', path, value || {}); },
+      // What a Delete takes with it (`session.deletion`), read before the Delete: here
+      // nothing more than the object. A question, so it is not one of the requests.
+      get: function (path) {
+        if (path.indexOf('/api/project/deletion/') === 0) {
+          return Promise.resolve({ stages: [], losses: [], carried: [] });
+        }
+        return Promise.reject(new Error('no answer for GET ' + path));
+      }
     };
     App.runAction = function () {};
     App.setMode = function (mode) { App.state.mode = mode; };

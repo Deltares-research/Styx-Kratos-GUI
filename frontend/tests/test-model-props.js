@@ -379,14 +379,25 @@
       });
     });
 
+    /* The kind the Model explorer gives each module's records (patches.js `objectKind`). */
+    var KINDS = { Loads: 'load', NormalLoads: 'normal_load', Beams: 'beam', Anchors: 'anchor',
+                  Interfaces: 'interface', BoundaryConditions: 'condition' };
+
     test('property grid (' + name + '): every button runs and reaches its module', function () {
       var reached = [];
       // Stood in only after the grids are built: building them reads these modules
       // (App.NormalLoads.length, for one), and a recorder there would be read as data.
       withProject(project(), function () {
         var saved = { commitSelectionEdit: App.commitSelectionEdit };
+        var savedDelete = App.LivePatches.deleteObject;
         App.commitSelectionEdit = function (key) {
           reached.push({ method: 'commitSelectionEdit', args: [key] });
+          return Promise.resolve();
+        };
+        // A Delete button is the Model explorer's Delete (patches.js `deleteObject`),
+        // which asks the server what it takes with it first (test-patches.js covers it).
+        App.LivePatches.deleteObject = function (kind, key) {
+          reached.push({ method: 'LivePatches.deleteObject', args: [kind, key] });
           return Promise.resolve();
         };
         ['Loads', 'NormalLoads', 'Beams', 'Anchors', 'Interfaces', 'SoilVolumeDialog',
@@ -437,6 +448,10 @@
               else if (label === 'Stiffness' || label === 'Limit' || label === 'Strength') {
                 expected = { method: 'commitSelectionEdit', args: [key] };
               }
+              // The water level is no record of a module: it goes by its own key.
+              else if (key === 'water' && label === 'Delete') {
+                expected = { method: 'LivePatches.deleteObject', args: ['water', 'water'] };
+              }
               // A structure's material, in the Structural materials window.
               else if (label === 'Materials' && module) {
                 var made = module[1].filter(function (record) { return record.id === key; })[0];
@@ -446,7 +461,8 @@
               else {
                 T.ok(module, where + ': no expected object family');
                 T.ok(label === 'Edit' || label === 'Delete', where + ': no expected button action');
-                expected = { method: module[0] + (label === 'Edit' ? '.edit' : '.remove'), args: [key] };
+                expected = label === 'Edit' ? { method: module[0] + '.edit', args: [key] }
+                  : { method: 'LivePatches.deleteObject', args: [KINDS[module[0]], key] };
               }
               reached.length = 0;
               editor.run();
@@ -463,6 +479,7 @@
           T.ok(buttons > 3, 'only ' + buttons + ' buttons');
         } finally {
           Object.keys(saved).forEach(function (module) { App[module] = saved[module]; });
+          App.LivePatches.deleteObject = savedDelete;
         }
       });
     });

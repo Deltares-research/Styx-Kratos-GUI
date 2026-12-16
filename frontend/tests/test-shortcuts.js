@@ -59,4 +59,57 @@
     T.ok(actionsFor({ key: 'F9' }, document.body, 'mesh').indexOf('generateMesh') >= 0);
   });
 
+  T.test('Delete deletes the selection, as Edit > Delete does', function () {
+    T.eq(actionsFor({ key: 'Delete' }), ['deleteSelection']);
+  });
+
+  T.test('Delete typed into a field, or with a modifier, or held down, is not a delete',
+         function () {
+    var input = document.createElement('input');
+    var area = document.createElement('textarea');
+    document.body.appendChild(input); document.body.appendChild(area);
+    try {
+      T.eq(actionsFor({ key: 'Delete' }, input), []);
+      T.eq(actionsFor({ key: 'Delete' }, area), []);
+    } finally { input.remove(); area.remove(); }
+    T.eq(actionsFor({ key: 'Delete', ctrlKey: true }), []);
+    T.eq(actionsFor({ key: 'Delete', shiftKey: true }), []);
+    T.eq(actionsFor({ key: 'Delete', repeat: true }), []);
+  });
+
+  T.test('Delete is the window’s while a window is open, and the drawing’s while one is drawn',
+         function () {
+    var layer = document.getElementById('modal-layer');
+    var made = !layer;
+    if (made) {
+      layer = document.createElement('div'); layer.id = 'modal-layer';
+      document.body.appendChild(layer);
+    }
+    var scrim = document.createElement('div'); scrim.className = 'scrim';
+    var button = document.createElement('button');
+    try {
+      // A non-modal window (no scrim): a key pressed in it is its own.
+      layer.appendChild(button);
+      T.eq(actionsFor({ key: 'Delete' }, button), []);
+      T.eq(actionsFor({ key: 'Delete' }), ['deleteSelection']);
+      // A modal window: no key reaches the model.
+      layer.appendChild(scrim);
+      T.eq(actionsFor({ key: 'Delete' }), []);
+    } finally {
+      scrim.remove(); button.remove();
+      if (made) layer.remove();
+    }
+    var draw = App.DrawInput;
+    App.DrawInput = { isActive: function () { return true; } };
+    try {
+      T.eq(actionsFor({ key: 'Delete' }), []);
+    } finally { App.DrawInput = draw; }
+  });
+
+  T.test('an editable element keeps its Delete key', function () {
+    T.eq(App.LivePatches.deleteKeyApplies({ key: 'Delete', target: { isContentEditable: true } }),
+         false);
+    T.eq(App.LivePatches.deleteKeyApplies(null), false);
+  });
+
 })();

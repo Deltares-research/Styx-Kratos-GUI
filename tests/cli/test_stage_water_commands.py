@@ -104,6 +104,24 @@ def test_a_stage_names_its_phreatic_line_and_the_stages_after_keep_theirs(cli, s
     assert session.load(staged).stages[1].phreatic_line is None
 
 
+def test_removing_a_water_line_says_which_stage_settings_went_with_it(cli, staged):
+    """The words of the GUI's Delete window (`session.lost_settings`), at the end of the
+    answer: here the phreatic line of the stage that named the line."""
+    cli("boundary", staged, "water-line", "0", "-1", "25", "-1", "--id", "high")
+    cli("boundary", staged, "water-line", "0", "-4", "25", "-4", "--id", "low")
+    assert cli("stages", staged, "water", "later", "--phreatic-line", "low").code == 0
+    project = session.load(staged)
+    settings = session.deletion(project, "condition", "low")["settings"]
+
+    ran = cli("boundary", staged, "remove", "low")
+
+    assert ran.code == 0, ran.err
+    assert [lost["id"] for lost in settings] == ["later"]
+    assert f"; stage later loses {settings[0]['said'][0]}" in ran.out
+    assert settings[0]["said"] == ["the phreatic line low"]
+    assert session.load(staged).stages[1].phreatic_line is None
+
+
 def test_a_stage_gives_a_soil_its_water(cli, staged):
     cli("boundary", staged, "water-line", "0", "-1", "25", "-1")
     ran = cli("stages", staged, "soil-water", "later", "soil_L1", "dry")

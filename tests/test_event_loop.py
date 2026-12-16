@@ -23,12 +23,13 @@ SOURCES = [BACKEND / "main.py", *sorted((BACKEND / "routes").glob("*.py"))]
 CHEAP = {
     "health", "get_project", "put_project", "reset_project", "new_project",
     "patch_layers", "put_water", "patch_materials", "patch_structures", "patch_conditions",
-    "patch_stages", "patch_lines", "patch_body", "delete_body",
+    "patch_stages", "patch_lines", "patch_body", "delete_body", "get_deletion",
     "patch_dimension", "patch_domain", "clear_custom_parts", "delete_geometry_part",
     "index",
 }
 """Validation and a store write. `patch_dimension` translates loads and walls, which is
-proportional to how many there are -- tens, not the mesh."""
+proportional to how many there are -- tens, not the mesh. `get_deletion` validates the
+edit a Delete would make, at most three times, and stores nothing."""
 
 OFFLOADS = ("to_thread", "run", "run_mesh_job")
 """`asyncio.to_thread(...)`, `gmsh_worker.run(...)`, and `run_mesh_job(...)`

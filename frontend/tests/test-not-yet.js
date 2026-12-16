@@ -107,12 +107,21 @@
     T.eq(dead, [], 'rows that do nothing');
   });
 
+  test('Edit > Delete stays and deletes the selection, as the Delete key does', function () {
+    withInstall(function () {
+      var rows = row('Edit', /^Delete$/);
+      T.eq(rows.length, 1, 'one row');
+      T.eq(rows[0].action, 'deleteSelection');
+      T.eq(rows[0].key, 'Del');
+    });
+  });
+
   test('the rows the mockup drew without anything behind them are gone, by name',
        function () {
     withInstall(function () {});
     [['File', /^Recent projects$/], ['File', /^Pack project/], ['File', /^Print/],
      ['File', /^Exit$/], ['Edit', /^Cut$/], ['Edit', /^Copy$/], ['Edit', /^Paste$/],
-     ['Edit', /^Delete$/], ['Edit', /^Select all$/],
+     ['Edit', /^Select all$/],
      ['Structures', /^Create point$/],
      ['Soil', /^Import soil layers/], ['Structures', /^Create plate$/],
      ['Structures', /^Create beam$/], ['Structures', /^Create embedded beam$/],

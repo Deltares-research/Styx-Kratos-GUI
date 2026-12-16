@@ -323,6 +323,27 @@
     }
   });
 
+  test('a refused load delete says why in the log, and rejects', function () {
+    var saved = { loads: App.LOADS, project: App.PROJECT, api: App.Api, command: App.Command };
+    var said = [];
+    var load = App.Loads.draftFromPoints(SECTION, [[2, 20, 0], [9, 20, 0]]);
+    App.LOADS = [load]; App.PROJECT = Object.assign({}, SECTION, { loads: [load] });
+    App.Api = { patch: function () { return Promise.reject(new Error('in use')); } };
+    App.Command = { err: function (text) { said.push(text); } };
+
+    return App.Loads.remove(load.id).then(function () {
+      restore(); throw new Error('remove should reject');
+    }, function () {
+      restore();
+      T.eq(said, ['Could not delete load ' + load.name + ': in use']);
+    });
+
+    function restore() {
+      App.LOADS = saved.loads; App.PROJECT = saved.project; App.Api = saved.api;
+      App.Command = saved.command;
+    }
+  });
+
   test('the load draw mode returns two coordinates without creating generic geometry', function () {
     var savedViewport = App.Viewport, savedFetch = window.fetch;
     var canvas = document.createElement('canvas'), captured = null, fetched = false;

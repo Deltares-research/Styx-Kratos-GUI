@@ -43,10 +43,7 @@
         : 'This model has no water level. ' + USAGE };
     }
 
-    if (REMOVE.indexOf(arg) >= 0) {
-      if (!water) return { ok: true, body: null, message: 'There is no water level to remove.' };
-      return { ok: true, body: { water: null }, message: 'Water level removed.' };
-    }
+    if (REMOVE.indexOf(arg) >= 0) return remove(water);
 
     var level = Number(words[1]);
     if (words.length > 2 || words[1] === '' || !isFinite(level)) {
@@ -73,6 +70,14 @@
     return { ok: true, body: { water: next }, message: message };
   }
 
-  App.WaterCommand = { command: command };
+  /* `water off`, and the Delete of the selected water level (patches.js
+     `deleteObject`), as `kratos-cli water P off`: what to PUT for the level `water`
+     (or null) to go, in the same `{ok, message, body}` as `command`. */
+  function remove(water) {
+    if (!water) return { ok: true, body: null, message: 'There is no water level to remove.' };
+    return { ok: true, body: { water: null }, message: 'Water level removed.' };
+  }
+
+  App.WaterCommand = { command: command, remove: remove };
 
 })(window.App = window.App || {});

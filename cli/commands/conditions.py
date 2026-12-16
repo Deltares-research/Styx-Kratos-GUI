@@ -28,8 +28,8 @@ import argparse
 
 from cli.terminal.files import add_project, add_writing, read, written
 from cli.terminal.output import Answer, CommandError
-from cli.terminal.words import (NAME_HELP, action, coordinates, edited, existing, given,
-                                id_help, named_ids, noun)
+from cli.terminal.words import (NAME_HELP, action, coordinates, edited, existing,
+                                from_stages, given, id_help, named_ids, noun, unstaged)
 from core import session
 from core.kratos import condition_checks
 from core.model import drafts, stages
@@ -77,6 +77,7 @@ def register(commands, common: argparse.ArgumentParser) -> None:
                         help="keep it in the project, but do not export it")
     remove = action(actions, common, "remove", remove_condition)
     existing(remove, "boundary condition", "boundary")
+    from_stages(remove)
     action(actions, common, "standard", standard_conditions,
            help="the standard supports, the bottom fixed and the sides on rollers, in "
                 "place of the supports on the faces")
@@ -520,8 +521,10 @@ def _gravity_line(project: Project) -> str:
 def remove_condition(args: argparse.Namespace) -> Answer:
     project = read(args)
     record = session.find_condition(project, args.id)
-    return edited(args, session.remove_condition(project, args.id),
-                  f"removed {record.kind.replace('_', ' ')} condition {args.id}")
+    after = session.remove_condition(project, args.id, from_stages=args.from_stages)
+    return edited(args, after,
+                  f"removed {record.kind.replace('_', ' ')} condition {args.id}"
+                  + unstaged(project, after, args.id))
 
 
 def _target(args: argparse.Namespace) -> dict | None:

@@ -424,14 +424,17 @@ App.Anchors = (function () {
       });
   }
 
-  function remove(id) {
+  /* `stages`, when given, goes in the same request: the stages without what the Delete
+     takes away (`session.deletion`), so it is taken out of the stages that switch it. */
+  function remove(id, stages) {
     var anchor = collection().filter(function (item) { return item.id === id; })[0];
     if (!anchor) return Promise.resolve(false);
     var anchors = copy(storedAnchors()).filter(function (item) { return item.id !== id; });
     if (App.state && App.state.selection === id && App.selectObject) App.selectObject(null);
-    return patch({ loads: copy(storedLoads()), anchors: anchors,
-                   anchor_sections: copy(sections()) },
-                 'Deleted anchor ' + anchor.name + '.');
+    var body = { loads: copy(storedLoads()), anchors: anchors,
+                 anchor_sections: copy(sections()) };
+    if (stages) body.stages = stages;
+    return patch(body, 'Deleted anchor ' + anchor.name + '.');
   }
 
   function sectionOf(anchor) {

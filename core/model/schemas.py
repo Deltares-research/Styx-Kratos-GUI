@@ -19,6 +19,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from functools import partial
 from typing import Annotated, Any, Literal, NamedTuple
 
 from pydantic import (AfterValidator, BaseModel, Field, SerializerFunctionWrapHandler,
@@ -310,8 +311,13 @@ class SoilBody(Base):
     removed: bool = False
     """Deleted on its own (`session.remove_body`): the soil there is left out of the model,
     a void, while the rest of its layer or surface stays. The record stays too, so its
-    `point` keeps the piece out when the lines change; a piece with no line left to cut it
-    off comes back with its layer or surface."""
+    `point` keeps the piece out when the lines change."""
+    outline: list[tuple[float, float]] | None = Field(default=None, min_length=3)
+    """The outline of a removed piece whose line or sheet pile is gone
+    (`session._keep_voids`): the soil inside it stays out of the model, with nothing else
+    left to cut it off. Without one, the lines and sheet piles say where the void is."""
+    holes: list[list[tuple[float, float]]] = Field(default_factory=list)
+    """What lies inside `outline` and is still soil."""
 
     @field_validator("id")
     @classmethod
@@ -326,16 +332,28 @@ class SoilBody(Base):
         if (self.layer is None) == (self.part is None):
             raise ValueError(f"soil body {self.id!r} needs either a layer or a part, "
                              "and not both")
+        if self.outline is not None and not self.removed:
+            raise ValueError(f"soil body {self.id!r} has an outline of its own, which only "
+                             "a removed one takes")
         return self
+
+    @property
+    def void(self) -> regions.Piece | None:
+        """What a removed piece with an `outline` of its own leaves out of the model."""
+        if self.outline is None:
+            return None
+        return regions.Piece(tuple(self.outline), tuple(tuple(hole) for hole in self.holes),
+                             self.point)
 
     @model_serializer(mode="wrap")
     def _leave_out_the_other_owner(self, handler: SerializerFunctionWrapHandler) -> dict:
-        """Only the owner it has, and `removed` only on a removed piece, so a file written
-        before pieces of parts, or before a piece could be removed, reads the same."""
+        """Only the owner it has, and `removed`, `outline` and `holes` only on a removed
+        piece that has them, so a file written before pieces of parts, or before a piece
+        could be removed, reads the same."""
         data = handler(self)
         return {key: value for key, value in data.items()
                 if (value is not None or key not in ("layer", "part"))
-                and (value or key != "removed")}
+                and (value or key not in ("removed", "outline", "holes"))}
 
     @property
     def owner_key(self) -> str:
@@ -1962,6 +1980,10 @@ class LayersUpdate(Base):
     # Custom soil bodies, so reassigning one's material is validated against the
     # same library in the same request.
     custom_parts: list[CustomPart] | None = None
+    stages: list[Stage] | None = None
+    """The construction sequence, as a whole: a Delete of a layer a stage switches sends
+    the stages without what it takes away (`session.deletion`) in the same request. None
+    leaves them."""
 
 
 class MaterialsUpdate(Base):
@@ -1994,6 +2016,10 @@ class StructuresUpdate(Base):
     interface_sections: list[InterfaceSection] | None = None
     interfaces: list[Interface] | None = None
     normal_loads: list[NormalLoad] | None = None
+    stages: list[Stage] | None = None
+    """The construction sequence, as a whole: a Delete of a structure a stage switches
+    sends the stages without what it takes away (`session.deletion`) in the same
+    request, so the two are checked as one edit. None leaves them."""
 
 
 class ConditionsUpdate(Base):
@@ -2014,6 +2040,10 @@ class ConditionsUpdate(Base):
 class LinesUpdate(Base):
     """The lines, as one list: what the GUI's Line window sends."""
     lines: list[Line]
+    stages: list[Stage] | None = None
+    """The construction sequence, as a whole: a Delete of a line sends the stages without
+    the soil bodies it cut off, which join up again (`session.deletion`). None leaves
+    them."""
 
 
 class BodyUpdate(Base):
@@ -3385,19 +3415,37 @@ class Project(Base):
         return tuple(tuple((float(x), float(y)) for x, y in points) for points in polylines)
 
     def _pieces_with(self, cutters: tuple[regions.Polyline, ...]
-                     ) -> list[tuple[SoilLayer | CustomPart, tuple[regions.Piece, ...]]]:
+                     ) -> list[tuple[SoilLayer | CustomPart, tuple[regions.Piece, ...],
+                                     list[SoilBody]]]:
         """The pieces of every layer, then of every drawn soil surface a line can cut
-        (`CustomPart.section_outline`), that `cutters` make."""
+        (`CustomPart.section_outline`), that `cutters` make.
+
+        A removed piece with an outline of its own (`SoilBody.void`) cuts what it was a
+        piece of, and nothing inside it is a piece, whatever crosses it. Those that take
+        some soil away are listed with the pieces that are left."""
         d = self.domain
-        found: list[tuple[SoilLayer | CustomPart, tuple[regions.Piece, ...]]] = [
-            (layer, regions.pieces(d.x0, d.x1, layer.bottom, layer.top, cutters))
-            for layer in self.layers]
+        found: list[tuple[SoilLayer | CustomPart, tuple[regions.Piece, ...],
+                          list[SoilBody]]] = []
+
+        def cut(owner: SoilLayer | CustomPart, key: str, made) -> None:
+            voids = [(body, body.void) for body in self.bodies
+                     if body.void is not None and body.owner_key == key]
+            pieces = made(cutters + tuple(loop for _, void in voids for loop in void.loops))
+            found.append((owner, tuple(
+                piece for piece in pieces
+                if not any(void.contains(piece.point) for _, void in voids)),
+                [body for body, void in voids
+                 if any(void.contains(piece.point) for piece in pieces)]))
+
+        for layer in self.layers:
+            cut(layer, f"soil_{layer.id}",
+                partial(regions.pieces, d.x0, d.x1, layer.bottom, layer.top))
         if not self.layered_soil:
             return found
         for part in self.custom_parts:
             section = part.section_outline()
             if section is not None:
-                found.append((part, regions.polygon_pieces(section[0], cutters)))
+                cut(part, part.key, partial(regions.polygon_pieces, section[0]))
         return found
 
     def split_soil(self, removed: bool = False) -> list[SoilPiece]:
@@ -3415,10 +3463,10 @@ class Project(Base):
         pieces, so the same lines give the same keys.
         """
         out: list[SoilPiece] = []
-        for owner, found in self._pieces_with(self._soil_cutters()):
+        for owner, found, voids in self._pieces_with(self._soil_cutters()):
             layer = owner if isinstance(owner, SoilLayer) else None
             part = owner if isinstance(owner, CustomPart) else None
-            if len(found) == 1:
+            if len(found) == 1 and not voids:
                 if layer is not None:
                     out.append(SoilPiece(f"soil_{layer.id}", layer, found[0], None))
                 continue
@@ -3429,12 +3477,14 @@ class Project(Base):
                            else part is not None and body.part == part.key)]
             held: dict[int, SoilBody] = {}
             for body in records:
+                if body.outline is not None:
+                    continue
                 at = next((index for index, piece in enumerate(found)
                            if index not in held and piece.contains(body.point)), None)
                 if at is not None:
                     held[at] = body
             used = {body.id for body in records}
-            taken = {_deck_word(body.name) for body in held.values()}
+            taken = {_deck_word(body.name) for body in [*held.values(), *voids]}
             number = 0
             for index, piece in enumerate(found):
                 if index in held:
@@ -3450,6 +3500,9 @@ class Project(Base):
                                       point=piece.point, mat=owner.mat)
                 if removed or not record.removed:
                     out.append(SoilPiece(record.key, layer, piece, record, part, z))
+            if removed:
+                out += [SoilPiece(body.key, layer, body.void, body, part, z) for body in voids
+                        if body.void is not None]
         return out
 
     def cut_parts(self) -> list[str]:
@@ -3462,7 +3515,7 @@ class Project(Base):
         """The ids of the lines that split no soil: without one, the layers and the drawn
         soil surfaces fall into as many pieces as with it."""
         def count(cutters: tuple[regions.Polyline, ...]) -> int:
-            return sum(len(found) for _, found in self._pieces_with(cutters))
+            return sum(len(found) for _, found, _ in self._pieces_with(cutters))
 
         cutters = self._soil_cutters()
         return [line.id for index, line in enumerate(self.lines)

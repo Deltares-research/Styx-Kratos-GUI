@@ -147,14 +147,15 @@ def test_a_point_load_on_an_inactive_pile_above_the_ground_is_refused():
         Project.model_validate(payload)
 
 
-def test_a_pile_carrying_a_point_load_above_the_ground_cannot_be_removed():
+def test_a_pile_carrying_a_point_load_above_the_ground_takes_it_with_it():
+    """Nothing else holds the load up there, so it goes with the pile."""
     from core import session
 
     top = seed_project(simple=True).domain.y_top
     payload = pile_along((10.0, top + 5.0), (10.0, top - 7.5))
     payload["loads"] = [point_load_at(10.0, top + 5.0)]
-    with pytest.raises(session.EditRefused, match="carries load_1"):
-        session.remove_structure(Project.model_validate(payload), "beam_1")
+    edited = session.remove_structure(Project.model_validate(payload), "beam_1")
+    assert edited.beams == [] and edited.loads == []
 
 
 STRAND = {"id": "strand", "name": "Strand", "E": 1.95e8, "area": 0.0006,
