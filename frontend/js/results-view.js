@@ -450,7 +450,7 @@ App.ResultsView = (function () {
            + escape(App.ResultsRender.format(payload.vectors.max)) + ' '
            + escape(payload.vectors.unit) + '</div>'
          : '')
-      + '<div class="vp-legend-foot">stage ' + payload.stage + '</div>'
+      + '<div class="vp-legend-foot vp-legend-stage">stage ' + payload.stage + '</div>'
       + deformLine(payload);
   }
 

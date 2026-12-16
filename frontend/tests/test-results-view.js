@@ -316,7 +316,7 @@
       T.eq(legend.querySelector('.vp-legend-title').textContent, '<b>u</b>',
            'markup in a label is text, not HTML');
       T.eq(legend.querySelector('.vp-legend-unit').textContent, 'm');
-      T.ok(/stage 3/.test(legend.querySelector('.vp-legend-foot').textContent));
+      T.eq(legend.querySelector('.vp-legend-stage').textContent, 'stage 3');
       T.eq(legend.querySelectorAll('li').length, 7, 'seven ticks');
       V.clear();
       T.ok(legend.hidden, 'cleared with the drawing');
