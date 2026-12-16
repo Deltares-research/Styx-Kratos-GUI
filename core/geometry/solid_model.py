@@ -468,10 +468,17 @@ def _build_display_only(project: Project, dim: int = 3,
         elif load.kind == "line":
             z0, depth = ((d.z0, d.dz) if dim == 2
                          else (project.cut_at() - load.thickness / 2.0, load.thickness))
-            loads[load.id] = [gmsh.model.occ.addBox(
+            # Laid along the loaded line: a box as long as the line, turned up to its
+            # slope about its start.
+            rise = load.end_y - load.y
+            box = gmsh.model.occ.addBox(
                 load.x0, load.y, z0,
-                load.x1 - load.x0, load.thickness, depth,
-            )]
+                math.hypot(load.x1 - load.x0, rise), load.thickness, depth,
+            )
+            if rise:
+                gmsh.model.occ.rotate([(3, box)], load.x0, load.y, z0, 0, 0, 1,
+                                      math.atan2(rise, load.x1 - load.x0))
+            loads[load.id] = [box]
         elif dim == 3 and load.kind == "surface":
             # `ground_y`, not `d.y_top`: the symbol belongs on top of the model, and a
             # drawn embankment puts that above the layer block.
@@ -544,13 +551,17 @@ def _fragment(owners: dict[int, set[str]], dim: int = 3) -> dict[int, set[str]]:
     return rebuilt
 
 
-def _load_footprint_tools(project: Project, dim: int) -> list[tuple[int, int]]:
+def _load_footprint_tools(project: Project, dim: int,
+                          onto: Callable[[float, float], tuple[float, float]] | None = None
+                          ) -> list[tuple[int, int]]:
     """One boundary-coincident entity per active load, in this dimension's coordinates.
 
     A 2D load record is dimension-native `(x, y)`, so the tool is placed at the section
     offset along z -- the same world position `meshing.loaded_elements` reads a point
-    load back at.
+    load back at. `onto` puts a point of a sloping line load onto the soil's line
+    (`_onto_soil`); unchanged when not given.
     """
+    onto = onto or (lambda x, y: (x, y))
     tools: list[tuple[int, int]] = []
     cut = project.cut_at() if dim == 3 else 0.0
 
@@ -566,9 +577,17 @@ def _load_footprint_tools(project: Project, dim: int) -> list[tuple[int, int]]:
         # `meshing.loaded_elements` reads it back the same way in both.
         if load.kind == "point":
             tools.append((0, point(load.x, load.y)))
-        elif load.kind == "line":
+        elif load.kind == "line" and load.level:
             tools.append((1, gmsh.model.occ.addLine(point(load.x0, load.y),
                                                     point(load.x1, load.y))))
+        elif load.kind == "line" and dim == 2:
+            # A sloping line was drawn on the soil's lines as the GUI shows them,
+            # rounded to 4 decimals, so its ends are put back onto the soil's own line
+            # first, or the tool would run beside the edge rather than along it. In a
+            # solid model it applies no force (`writer._load_conditions` says so), and
+            # is not imprinted.
+            (xa, ya), (xb, yb) = onto(load.x0, load.y), onto(load.x1, load.end_y)
+            tools.append((1, gmsh.model.occ.addLine(point(xa, ya), point(xb, yb))))
         elif dim == 3 and load.kind == "surface":
             # A pad lies flat on the ground, so its footprint is in the x-z plane at
             # the load's own elevation. `occ.addRectangle` only builds in x-y, so the
@@ -630,7 +649,9 @@ def _imprint_load_footprints(project: Project, owners: dict[int, set[str]],
     """
     if not owners:
         return owners
-    tools = _load_footprint_tools(project, dim)
+    sloping = dim == 2 and any(load.active and load.kind == "line" and not load.level
+                               for load in project.loads_for(dim))
+    tools = _load_footprint_tools(project, dim, _onto_soil(owners) if sloping else None)
     if not tools:
         return owners
 
@@ -683,6 +704,38 @@ def _split_at(points: Sequence[tuple[float, ...]],
                 out.append(head)
         out.append(end)
     return out
+
+
+ONTO_SOIL = 1e-3
+"""m: how far off a line of the soil a drawn condition's point may be and still be on it.
+
+The GUI snaps a flow boundary condition's points onto the soil's lines as it shows them,
+which are the built sections rounded to 4 decimals (`core.geometry.tessellation.DECIMALS`),
+and a snapped grid crossing to the micrometre: a point on a slope is on it to the eye and
+a few micrometres off it in fact. That is far less than the fragment's tolerance can
+absorb, and on the side of the air it would leave the point outside the soil, with no
+node to hold. The GUI's own tolerance for the sections' lines (`surface-water.js` TOL)."""
+
+
+def _onto_soil(owners: dict[int, set[str]]) -> Callable[[float, float], tuple[float, float]]:
+    """(x, y) -> the nearest point of the lines bounding the section's faces `owners`,
+    when that is within `ONTO_SOIL` of it, else (x, y) unchanged."""
+    gmsh.model.occ.synchronize()
+    curves = sorted({tag for _, tag in gmsh.model.getBoundary(
+        [(2, tag) for tag in owners], combined=False, oriented=False, recursive=False)})
+
+    def onto(x: float, y: float) -> tuple[float, float]:
+        best, away = (x, y), ONTO_SOIL
+        for tag in curves:
+            x0, y0, _, x1, y1, _ = gmsh.model.getBoundingBox(1, tag)
+            if not (x0 - away <= x <= x1 + away and y0 - away <= y <= y1 + away):
+                continue
+            closest = gmsh.model.getClosestPoint(1, tag, [x, y, 0.0])[0]
+            distance = math.dist((x, y), closest[:2])
+            if distance <= away:
+                best, away = (float(closest[0]), float(closest[1])), distance
+        return best
+    return onto
 
 
 def _embed_beams(project: Project, owners: dict[int, set[str]], dim: int,
@@ -775,8 +828,10 @@ def _embed_beams(project: Project, owners: dict[int, set[str]], dim: int,
     # A boundary condition on a drawn line, for the same reason again: its nodes are the
     # ones on its own mesh edges (`core.kratos.writer._condition_targets`). One at a
     # point is a vertex the fragment embeds, and its node is the one on that vertex.
+    # Each of its points is first put on the soil's line it was drawn on (`_onto_soil`).
+    onto = _onto_soil(owners) if drawn else (lambda x, y: (x, y))
     for condition in drawn:
-        vertices = [point(x, y) for x, y in condition.points or []]
+        vertices = [point(*onto(x, y)) for x, y in condition.points or []]
         if condition.on == "point":
             tools.append((0, vertices[0]))
             owner_of_tool.append(condition.id)

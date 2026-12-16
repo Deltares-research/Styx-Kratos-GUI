@@ -76,7 +76,7 @@ App.Viewport = (function () {
   /* Pure, for the same reason computeModeGroups is: this is the map the Model
      explorer's checkboxes are wired through. */
   function computeGroupKeys(soils, customs, loads, beams, anchors, contacts,
-                            normalLoads, conditions, lines) {
+                            normalLoads, supportConditions, waterConditions, lines) {
     return {
       soil: (soils || []).slice(),
       'group:lines': (lines || []).slice(),
@@ -90,7 +90,9 @@ App.Viewport = (function () {
       // Its own row rather than a share of 'group:loads': the Model explorer lists
       // normal loads separately, and an eye has to toggle what its own row names.
       'group:normal_loads': (normalLoads || []).slice(),
-      'group:conditions': (conditions || []).slice()
+      // The Model explorer lists the supports and the water conditions apart.
+      'group:conditions_mechanical': (supportConditions || []).slice(),
+      'group:conditions_water': (waterConditions || []).slice()
     };
   }
 
@@ -572,8 +574,11 @@ App.Viewport = (function () {
     }
     if (project.dimension === 2) {
       var offset = sectionOffset(project);
-      samples(load.x0, load.x1, 5).forEach(function (x) {
-        spec.anchors.push([x, load.y, offset]);
+      // Along the line, from its left end to its right: level unless `y1` says.
+      var endY = load.y1 === null || load.y1 === undefined ? load.y : load.y1;
+      var ys = samples(load.y, endY, 5);
+      samples(load.x0, load.x1, 5).forEach(function (x, i) {
+        spec.anchors.push([x, ys[i], offset]);
       });
       spec.tails.push(tailsOf(spec, [spec.anchors[0], spec.anchors[4]]));
       return spec;
@@ -841,7 +846,12 @@ App.Viewport = (function () {
   // A water pressure on a line or a face of its own: indigo, apart from the phreatic
   // line's blue and the water on the ground's light blue, and from the head lines'.
   var CONDITION_PRESSURE_COLOR = '#3949ab';
+  // A prescribed flux: cyan, the water moving rather than standing.
+  var FLUX_COLOR = '#0097a7';
+  // An impermeable line: dark slate, a screen rather than water.
+  var IMPERMEABLE_COLOR = '#37474f';
   var SYMBOL_SPACING = 4;          // between two symbols on a face, in symbol sizes
+  var NODE_RING = 0.6;             // a point condition's ring radius, in symbol sizes
 
   /* Where the symbols stand on a line of [x, y] points: at each corner, and evenly
      between, about `spacing` apart. A line with no length (a face the soil only touches
@@ -1006,7 +1016,12 @@ App.Viewport = (function () {
     return path[path.length - 1].slice();
   }
 
-  function conditionGlyphSpec(record, project, outlines) {
+  /* `water`, when given, is the water of the stage on screen (`App.Stages.waterIn`): a
+     water line the stage has on is drawn as that stage has it -- its phreatic line, or
+     a head line, with the values the stage gives it -- whatever its record is typed. */
+  function conditionGlyphSpec(record, project, outlines, water) {
+    var staged = water && water.conditions && water.conditions[record.id];
+    if (staged) record = staged;
     var spec = { kind: record.kind, lines: [], strips: [], symbols: [], dashed: false,
                  active: record.active !== false };
     var d = project.domain;
@@ -1055,8 +1070,33 @@ App.Viewport = (function () {
       return spec;
     }
 
-    // A seepage face: its edge or line, with arrows out of the soil.
-    if (record.kind === 'seepage') {
+    // An impermeable line: a screen, its line hatched on both sides, in no water's
+    // colour -- no water passes it.
+    if (record.kind === 'impermeable') {
+      spec.color = IMPERMEABLE_COLOR;
+      var screen = (record.points || []).map(function (q) { return [q[0], q[1], z]; });
+      if (screen.length > 1) spec.lines.push(screen);
+      for (var s2 = 0; two && s2 + 1 < screen.length; s2 += 1) {
+        var from = screen[s2], to = screen[s2 + 1];
+        var run = Math.hypot(to[0] - from[0], to[1] - from[1]);
+        if (!(run > 0)) continue;
+        var n = [(to[1] - from[1]) / run, -(to[0] - from[0]) / run];
+        spec.strips.push({ from: from, to: to, outward: n },
+                         { from: from, to: to, outward: [-n[0], -n[1]] });
+      }
+      return spec;
+    }
+
+    // A seepage face: its edge or line, with arrows out of the soil. A flux the same,
+    // its arrows into the soil where water flows in and out where it flows out. A flux
+    // on a line inside the soil has soil on both sides: its arrows leave the line to
+    // both where water flows in, and come to it from both where it flows out.
+    if (record.kind === 'seepage' || record.kind === 'flux') {
+      var into = record.kind === 'flux' && !(record.value < 0);
+      var both = record.kind === 'flux' && record.on === 'line' && two
+        && App.BoundaryConditions && App.BoundaryConditions.insideSoil
+        && App.BoundaryConditions.insideSoil(project, record.points || []);
+      if (record.kind === 'flux') spec.color = FLUX_COLOR;
       var path = record.on === 'face'
         ? faceOutline(project, record.face, outlines)
         : (record.points || []).map(function (q) { return [q[0], q[1], z]; });
@@ -1075,6 +1115,19 @@ App.Viewport = (function () {
         if ((middle[0] - centre[0]) * normalOut[0] + (middle[1] - centre[1]) * normalOut[1] < 0) {
           normalOut = [-normalOut[0], -normalOut[1]];
         }
+        if (both) {
+          // An arrow is drawn from 0.15 to 1 symbol size off its point, along `outward`:
+          // one standing that far off the line, pointing back, ends at the line.
+          var off = into ? 0 : 1.15 * spec.size;
+          alongLine([a, b], SYMBOL_SPACING * spec.size).forEach(function (at) {
+            [normalOut, [-normalOut[0], -normalOut[1]]].forEach(function (n) {
+              spec.symbols.push({ at: [at[0] + n[0] * off, at[1] + n[1] * off, z],
+                                  outward: into ? n : [-n[0], -n[1]], arrow: true });
+            });
+          });
+          continue;
+        }
+        if (into) normalOut = [-normalOut[0], -normalOut[1]];
         alongLine([a, b], SYMBOL_SPACING * spec.size).forEach(function (at) {
           spec.symbols.push({ at: [at[0], at[1], z], outward: normalOut, arrow: true });
         });
@@ -1121,7 +1174,10 @@ App.Viewport = (function () {
       // the two never read as one another.
       var BC = App.BoundaryConditions;
       var list = project.boundary_conditions || [];
-      var color = BC && BC.waterLineColor ? BC.waterLineColor(record, list) : null;
+      // In a stage, its own phreatic line (`Stage.phreatic_line`); head lines keep the
+      // colour of their place in the list either way.
+      var phreaticId = staged ? (water.phreatic ? water.phreatic.id : null) : undefined;
+      var color = BC && BC.waterLineColor ? BC.waterLineColor(record, list, phreaticId) : null;
       if (color) {
         spec.color = color;
         if (type === 'Phreatic_Multi_Line') {
@@ -1135,16 +1191,23 @@ App.Viewport = (function () {
       }
     } else if (type === 'Uniform') {
       var where = record.on === 'face' ? faceOutline(project, record.face, outlines)
-        : (record.on === 'line' || record.on === 'point')
+        : record.on === 'line'
           ? (record.points || []).map(function (q) { return [q[0], q[1], z]; })
           : null;
       if (where) spec.lines.push(where);
     }
+    // On a point: the node the pressure is held at, marked where it is (a dot in a
+    // ring), in the colour of a pressure of its own, so it can be seen and picked.
+    if (record.on === 'point' && record.points && record.points.length) {
+      var node = record.points[0];
+      spec.color = CONDITION_PRESSURE_COLOR;
+      spec.symbols.push({ at: [node[0], node[1], z], outward: [0, 1], node: true });
+    }
     return spec;
   }
 
-  function conditionGlyphGroup(record, project, outlines) {
-    var spec = conditionGlyphSpec(record, project, outlines);
+  function conditionGlyphGroup(record, project, outlines, water) {
+    var spec = conditionGlyphSpec(record, project, outlines, water);
     var group = new THREE.Group();
     group.name = record.id + '-condition';
     var color = !spec.active ? 0x777777
@@ -1225,6 +1288,22 @@ App.Viewport = (function () {
                 p(-0.22 * s, -0.5 * s), p(0.22 * s, -0.5 * s)], true);
         return;
       }
+      if (symbol.node) {
+        // A node held at a water pressure: a filled dot in a ring. The whole ring picks
+        // it (`pickRadius`, read by `screenTargets`), not only its centre.
+        var disc = new THREE.Mesh(new THREE.CircleGeometry(0.28 * s, 20),
+                                  new THREE.MeshBasicMaterial({ color: color }));
+        disc.position.set(symbol.at[0], symbol.at[1], symbol.at[2]);
+        disc.userData.pickRadius = NODE_RING * s;
+        group.add(disc);
+        var ring = [];
+        for (var k = 0; k <= 24; k += 1) {
+          var angle = (k / 24) * Math.PI * 2;
+          ring.push(p(Math.cos(angle) * NODE_RING * s, Math.sin(angle) * NODE_RING * s));
+        }
+        stroke(ring);
+        return;
+      }
       if (symbol.arrow) {
         // Water leaving the soil: a short arrow pointing out of it.
         stroke([p(0, 0.15 * s), p(0, 1.0 * s), p(-0.25 * s, 0.7 * s), p(0, 1.0 * s),
@@ -1297,7 +1376,54 @@ App.Viewport = (function () {
       }).map(function (part) { return part.key; }));
     // No soil, no face: the export has none either, and a support drawn round an
     // empty site would hold nothing.
-    var outlines = App.PROJECT ? soilFaceOutlines(sections, soil, App.PROJECT) || {} : null;
+    conditionOutlines = App.PROJECT ? soilFaceOutlines(sections, soil, App.PROJECT) || {} : null;
+    drawConditionGlyphs(App.state && App.state.mode);
+  }
+
+  /* The face outlines of the last build, and what the condition glyphs were last drawn
+     for (`glyphWaterKey`): a stage selected or a result opened redraws them only when
+     its water differs. */
+  var conditionOutlines = null;
+  var drawnGlyphWater = null;
+
+  /* The water of the stage `mode` shows, or null for the model as built: the stage
+     chosen beside the tabs in Structures, Flow conditions and Calculation settings, the
+     stage of the result in Results. Its conditions carry the values the stage gives
+     them: the components a support holds there, a water line's points.
+
+     `supports` asks for the stage the supports are drawn in instead: the stage chosen
+     beside the tabs in every tab that draws them (Soil, Structures, Mesh, Calculation
+     settings), so a support edited in a stage shows what it holds there in each of
+     them. The water conditions keep the tabs above. */
+  function glyphWater(mode, supports) {
+    var S = App.Stages, project = App.PROJECT;
+    if (!S || !S.waterIn || !S.chainTo || !project || !(project.stages || []).length) {
+      return null;
+    }
+    var staged = supports ? mode !== 'results'
+      : (mode === 'staged' || mode === 'flow' || mode === 'structures');
+    var stage = staged
+      ? viewedStage(App.state && App.state.phase)
+      : mode === 'results' ? (resultsStage() || {}).stage : null;
+    if (stage == null || !S.chainTo(project, stage).length) return null;
+    return S.waterIn(project, stage);
+  }
+
+  function glyphWaterKey(water) {
+    return water ? JSON.stringify([water.phreatic ? water.phreatic.id : null,
+                                   water.conditions]) : '';
+  }
+
+  function glyphKey(mode) {
+    return glyphWaterKey(glyphWater(mode)) + '|' + glyphWaterKey(glyphWater(mode, true));
+  }
+
+  /* Each condition's glyph, as the stage `mode` shows has it (`glyphWater`): a
+     support as the stage chosen beside the tabs has it, a water condition as before. */
+  function drawConditionGlyphs(mode) {
+    var water = glyphWater(mode);
+    var supportWater = glyphWater(mode, true);
+    drawnGlyphWater = glyphKey(mode);
     ((App.PROJECT && App.PROJECT.boundary_conditions) || []).forEach(function (record) {
       var group = groups[record.id];
       if (!group) {
@@ -1305,8 +1431,22 @@ App.Viewport = (function () {
         group.name = record.id;
         scene.add(group);
       }
-      group.add(conditionGlyphGroup(record, App.PROJECT, outlines));
+      group.children.slice().forEach(function (child) {
+        if (child.name !== record.id + '-condition') return;
+        group.remove(child);
+        disposeGroup(child);
+      });
+      group.add(conditionGlyphGroup(record, App.PROJECT, conditionOutlines,
+                                    record.kind === 'displacement' ? supportWater : water));
     });
+  }
+
+  /* On a change of tab or stage: the glyphs redrawn when the water they show is no
+     longer the water on screen -- a stage with a phreatic line of its own. */
+  function syncConditionGlyphs(mode) {
+    if (!scene || !App.PROJECT || conditionOutlines === null) return;
+    if (glyphKey(mode) === drawnGlyphWater) return;
+    drawConditionGlyphs(mode);
   }
 
   /* The keys of the conditions, supports and water pressures apart. Both are in every
@@ -1426,9 +1566,52 @@ App.Viewport = (function () {
   /* The keys of the groups holding load symbols, which are picked on screen
      (`screenTargets`). */
   var loadGlyphIds = [];
+  var drawnLoadValues = null;
+
+  /* The stage whose loads `mode` shows, each with the force the stage gives it
+     (`Stage.condition_values`): the stage chosen beside the tabs in Structures and
+     Calculation settings, where a load's values in a stage are edited. Null for the
+     loads as built. */
+  function loadStage(mode) {
+    var S = App.Stages, project = App.PROJECT;
+    if (!S || !S.valuesIn || !S.chainTo || !project || !(project.stages || []).length) {
+      return null;
+    }
+    if (mode !== 'structures' && mode !== 'staged') return null;
+    var stage = viewedStage(App.state && App.state.phase);
+    return stage != null && S.chainTo(project, stage).length ? stage : null;
+  }
+
+  function loadValuesKey(mode) {
+    var stage = loadStage(mode);
+    return stage == null ? '' : JSON.stringify(App.Stages.stageValues(App.PROJECT, stage));
+  }
+
+  /* On a change of tab or stage: the load arrows redrawn when the forces they show are
+     no longer the ones on screen. */
+  function syncLoadGlyphs(mode) {
+    if (!scene || !App.PROJECT) return;
+    if (loadValuesKey(mode) === drawnLoadValues) return;
+    loadGlyphIds.forEach(function (id) {
+      var group = groups[id];
+      if (!group) return;
+      group.children.slice().forEach(function (child) {
+        if (child.name !== id + '-load-symbols') return;
+        group.remove(child);
+        disposeGroup(child);
+      });
+    });
+    addLoadGlyphs();
+  }
 
   function addLoadGlyphs() {
     loadGlyphIds = [];
+    var mode = App.state && App.state.mode;
+    var stage = loadStage(mode);
+    drawnLoadValues = loadValuesKey(mode);
+    function inStage(load) {
+      return stage == null ? load : App.Stages.valuesIn(App.PROJECT, stage, load);
+    }
     function groupFor(id) {
       var group = groups[id];
       if (!group) {
@@ -1441,14 +1624,14 @@ App.Viewport = (function () {
     }
     ((App.PROJECT && App.PROJECT.loads) || []).forEach(function (load) {
       if (App.Loads && !App.Loads.compatible(load, App.PROJECT)) return;
-      groupFor(load.id).add(loadGlyphGroup(load, App.PROJECT));
+      groupFor(load.id).add(loadGlyphGroup(inStage(load), App.PROJECT));
     });
     // Plane strain only, like the record itself: in 3D there is no line on screen for
     // an arrow to stand on.
     if (!App.PROJECT || App.PROJECT.dimension !== 2) return;
     (App.PROJECT.normal_loads || []).forEach(function (load) {
       if (load.active === false) return;
-      groupFor(load.id).add(normalLoadGlyphGroup(load, App.PROJECT));
+      groupFor(load.id).add(normalLoadGlyphGroup(inStage(load), App.PROJECT));
     });
   }
 
@@ -1490,8 +1673,12 @@ App.Viewport = (function () {
     var project = App.PROJECT;
     if ((mode !== 'staged' && mode !== 'flow') || !scene || !App.SurfaceWater
         || !builtSections || !project || project.dimension !== 2 || project.deck) return;
-    var pieces = App.SurfaceWater.pieces(project, builtSections,
-                                         mode === 'staged' ? stageHidden() : {});
+    // Both tabs follow the stage chosen beside the tabs: this is that stage's water,
+    // its phreatic line and the values it gives the lines (App.Stages.waterView).
+    if (App.Stages && App.Stages.waterView) {
+      project = App.Stages.waterView(project, viewedStage(App.state && App.state.phase));
+    }
+    var pieces = App.SurfaceWater.pieces(project, builtSections, stageHidden());
     if (!pieces.length) return;
     var span = modelSpan(project, frame && frame.size);
     var length = span > 0 ? span * 0.035 : 0.5;
@@ -1521,6 +1708,14 @@ App.Viewport = (function () {
       group.add(new THREE.ArrowHelper(direction,
                                       tip.clone().addScaledVector(direction, -entry.length),
                                       entry.length, SURFACE_WATER_COLOR, head, head * 0.6));
+    });
+    // The arrows across a face, joined through their tails: the pressure's outline.
+    spec.across.forEach(function (points) {
+      group.add(new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(points.map(function (p) {
+          return new THREE.Vector3(p[0], p[1], z);
+        })),
+        new THREE.LineBasicMaterial({ color: SURFACE_WATER_COLOR })));
     });
     group.traverse(function (child) {
       child.userData.noPick = true;
@@ -1784,7 +1979,7 @@ App.Viewport = (function () {
     fadedKeys = layout.faded;
     groupKeys = computeGroupKeys(soilKeys, customKeys, loadKeys, beamKeys, anchorKeys,
                                  contactKeys, normalLoadKeys,
-                                 conditionKeys.supports.concat(conditionKeys.water), lineKeys);
+                                 conditionKeys.supports, conditionKeys.water, lineKeys);
   }
 
   /* ══════════════════════════════════════════════════════════════
@@ -2253,14 +2448,25 @@ App.Viewport = (function () {
 
     scene = new THREE.Scene();
 
-    var hemi = new THREE.HemisphereLight(0xffffff, 0x94a1b2, 0.95);
-    hemi.position.set(0, 0, 1);
+    /* Scaled so that a face looking straight up +z -- every face of a 2D section, the
+       top of a 3D model -- receives exactly 1 and so shows its material's own colour,
+       the one the Model explorer's swatch shows. r149's Lambert multiplies the colour by
+       the sum of the light terms (picture-draw.js `shade`), and the 0.95/0.72/0.24 these
+       used to be summed to ~1.59 there: every soil was drawn half again too light,
+       clamped toward white. Side faces of a 3D model still fall off below 1, which is
+       the shading that shows its shape. */
+    var hemiDir = new THREE.Vector3(0, 0, 1);
+    var keyDir = new THREE.Vector3(-40, -60, 90);
+    var fillDir = new THREE.Vector3(70, 40, 30);
+    var faceOn = 0.95 + 0.72 * keyDir.clone().normalize().z + 0.24 * fillDir.clone().normalize().z;
+    var hemi = new THREE.HemisphereLight(0xffffff, 0x94a1b2, 0.95 / faceOn);
+    hemi.position.copy(hemiDir);
     scene.add(hemi);
-    var dir = new THREE.DirectionalLight(0xffffff, 0.72);
-    dir.position.set(-40, -60, 90);
+    var dir = new THREE.DirectionalLight(0xffffff, 0.72 / faceOn);
+    dir.position.copy(keyDir);
     scene.add(dir);
-    var dir2 = new THREE.DirectionalLight(0xffffff, 0.24);
-    dir2.position.set(70, 40, 30);
+    var dir2 = new THREE.DirectionalLight(0xffffff, 0.24 / faceOn);
+    dir2.position.copy(fillDir);
     scene.add(dir2);
 
     rebuildModeGroups();
@@ -2453,9 +2659,11 @@ App.Viewport = (function () {
       group.traverse(function (part) {
         // Its lines, and the dot a condition at a point is drawn as.
         if (!(part.isLine || part.isMesh) || !part.userData.key || !shown(part)) return;
-        targets.push({ mesh: part, order: part.renderOrder,
-                       distance: G.screenDistance(linePaths3(part), LINE_PICK_STYLE, 0,
-                                                  toScreen, click) });
+        var distance = G.screenDistance(linePaths3(part), LINE_PICK_STYLE, 0, toScreen, click);
+        if (part.userData.pickRadius) {
+          distance = Math.max(0, distance - screenRadius(part, part.userData.pickRadius));
+        }
+        targets.push({ mesh: part, order: part.renderOrder, distance: distance });
       });
     });
     // The line through the tails is not picked by the ray (`noPick`), but it is the
@@ -2481,9 +2689,17 @@ App.Viewport = (function () {
 
   var LINE_PICK_STYLE = { width: 1 };
 
+  /* How many pixels `radius` (model units) round `mesh`'s centre is on screen. */
+  function screenRadius(mesh, radius) {
+    mesh.updateMatrixWorld();
+    var c = new THREE.Vector3().setFromMatrixPosition(mesh.matrixWorld);
+    var a = projectToScreen(c.x, c.y, c.z), b = projectToScreen(c.x + radius, c.y, c.z);
+    return a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 0;
+  }
+
   /* A THREE.Line's points as structure-glyphs.js paths, in world coordinates: one
      polyline, or for LineSegments one path per pair. A mesh -- a point condition's
-     dot -- is its centre. */
+     dot -- is its centre (`pickRadius` widens it, in `screenTargets`). */
   function linePaths3(line) {
     line.updateMatrixWorld();
     var v = new THREE.Vector3(), points = [];
@@ -2589,7 +2805,7 @@ App.Viewport = (function () {
   /* Whether the selected stage takes `key` off the screen. A structure or interface
      the stage has switched off stays, faded (`syncStructureFade`): it is what the
      user is stepping through the stages to see come and go. Any other part stays as
-     a ghost in Staged construction (`stageGhosts`). */
+     a ghost in the tabs that follow the stage (`stageGhosts`). */
   function stageGone(key, hidden, ghosts) {
     return !!hidden[key] && structureKeys.indexOf(key) < 0 && !(ghosts && ghosts[key]);
   }
@@ -2600,11 +2816,13 @@ App.Viewport = (function () {
     });
   }
 
-  /* Whether the eye lets `key` be drawn in `mode`. In Staged construction a boundary
-     condition -- a support or a water pressure -- has the stage's checkbox in place of
-     its eye, and the stage is what is read there: the conditions the selected stage has
-     on are drawn, the others ghosted (`stageGhosts`). Results reads the stage on screen
-     the same way for the water, the only conditions it draws. */
+  /* Whether the eye lets `key` be drawn in `mode`. In Calculation settings (mode id
+     "staged") there is no Model explorer, so no eye to turn a boundary condition back
+     on with: the stage is what is read there, the conditions the selected stage has on
+     drawn, the others ghosted (`stageGhosts`). In Soil, Structures and Flow conditions
+     the eye still counts -- the viewport menu's Hide and Show all set it -- and the
+     stage ghosts what it switched off. Results reads the stage on screen the same way
+     for the water, the only conditions it draws. */
   function eyeOpen(key, mode) {
     if (mode === 'staged' && conditionIds.indexOf(key) >= 0) return true;
     if (mode === 'results' && waterIds.indexOf(key) >= 0) return true;
@@ -2710,14 +2928,21 @@ App.Viewport = (function () {
       ? App.Stages.selectedId(App.PROJECT, phase) : phase;
   }
 
+  /* Whether `mode` shows the model as it is in the stage chosen beside the tabs
+     (stages.js `followsStage`). */
+  function followsStage(mode) {
+    return !!(App.Stages && App.Stages.followsStage && App.Stages.followsStage(mode));
+  }
+
   /* The parts the selected stage has switched off that are still drawn, as ghosts:
-     in Staged construction only, so that a part taken out of a stage can be
-     right-clicked to put it back (patches.js, the viewport menu's Activate). The
-     boundary conditions too -- a support or a water pressure a stage has switched off
-     is switched back on the same way. Not Results, which draws only what was in the
-     run. */
+     in every tab that follows the stage (Soil, Structures, Flow conditions,
+     Calculation settings), so that a part taken out of a stage can still be drawn
+     against, and right-clicked to put it back (patches.js, the viewport menu's
+     Activate). The boundary conditions too -- a support or a water pressure a stage
+     has switched off is switched back on the same way. Not Results, which draws only
+     what was in the run; not Mesh, which hides nothing. */
   function stageGhosts() {
-    if (!App.state || App.state.mode !== 'staged') return {};
+    if (!App.state || !followsStage(App.state.mode)) return {};
     var ghosts = {};
     Object.keys(stageHidden()).forEach(function (key) { ghosts[key] = true; });
     return ghosts;
@@ -2798,16 +3023,24 @@ App.Viewport = (function () {
     contextFaded = [];
   }
 
-  function applyContextFade(mode) {
+  /* A ghost wins over this fade: Soil and Flow conditions follow the stage, so a part
+     can be both context and switched off there, and the two must not meet on one
+     material. The ghost is the fainter of the two, so it is the one drawn. */
+  function applyContextFade(mode, ghosts) {
     var opacity = structureOpacity(mode, false);
     contextFaded = (fadedKeys[mode] || []).filter(function (k) {
-      return groups[k] && structureKeys.indexOf(k) < 0;
+      return groups[k] && structureKeys.indexOf(k) < 0 && !(ghosts && ghosts[k]);
     });
     contextFaded.forEach(function (k) { fadeGroup(groups[k], opacity); });
   }
 
   function setMode(mode) {
     var wanted = modeKeys(mode);
+    // Before anything sets the glyphs' visibility, fade or highlight: a stage with a
+    // phreatic line of its own has them drawn anew, and one that gives a load a force
+    // of its own has its arrows.
+    syncConditionGlyphs(mode);
+    syncLoadGlyphs(mode);
     var hidden = stageHidden();
     var ghosts = stageGhosts();
     revealed = [];
@@ -2817,7 +3050,7 @@ App.Viewport = (function () {
     });
     clearContextFade();
     applyGhosts(ghosts);
-    applyContextFade(mode);
+    applyContextFade(mode, ghosts);
     syncStructureFade(mode, hidden);
     if (mode === 'mesh' && !meshBuilt && groups.mesh) groups.mesh.visible = false;
     if (selected && conditionIds.indexOf(selected) >= 0) select(selected);
@@ -2858,7 +3091,8 @@ App.Viewport = (function () {
   /* ── The water of each soil, in Flow conditions ─────────────────────────
      Each soil is filled with a tint of the water line it takes
      (`App.BoundaryConditions.soilWaterColors`): the phreatic line's blue, a head line's
-     own colour, the interpolated amber. Only in that tab; every other tab, and a
+     own colour, the interpolated amber. Only in that tab; every other tab (Calculation
+     settings included), and a
      project with no water line, keeps the soils in their own colours. The legend over
      the viewport says which colour is which. */
   function soilWaterKeys() {
@@ -2867,23 +3101,92 @@ App.Viewport = (function () {
       .map(function (part) { return part.key; }));
   }
 
+  /* The colour of each soil a tab's stage makes of another material than the model as
+     built (`Stage.soil_material`, stages.js `materialsIn`), by its key: the soil is
+     drawn in it there. Empty in a tab that shows no stage. */
+  function stageMaterialColors(mode) {
+    var S = App.Stages, project = App.PROJECT;
+    if (!followsStage(mode) || !S.materialsIn || !project || project.deck
+        || !(project.stages || []).length) return {};
+    var stage = viewedStage(App.state && App.state.phase);
+    if (stage == null) return {};
+    var built = S.materialsIn(project, null), made = S.materialsIn(project, stage);
+    var out = {};
+    Object.keys(made).forEach(function (key) {
+      if (made[key] !== built[key]) out[key] = App.matById(made[key]).color;
+    });
+    return out;
+  }
+
   function applySoilWaterColors(mode) {
     var BC = App.BoundaryConditions;
     var keys = soilWaterKeys();
-    var colors = mode === 'flow' && App.PROJECT && !App.PROJECT.deck && BC
-      && BC.soilWaterColors ? BC.soilWaterColors(App.PROJECT, keys) : null;
+    // Flow conditions shows the water of the stage chosen beside the tabs, which a stage
+    // may change (`Stage.soil_water`, `Stage.phreatic_line`). Calculation settings keeps
+    // the soils in their material colours, as Structures does.
+    var stage = mode === 'flow' ? viewedStage(App.state && App.state.phase) : null;
+    var colors = mode === 'flow'
+      && App.PROJECT && !App.PROJECT.deck && BC
+      && BC.soilWaterColors ? BC.soilWaterColors(App.PROJECT, keys, stage) : null;
+    var made = stageMaterialColors(mode);
     keys.forEach(function (key) {
       var g = groups[key];
       if (!g) return;
-      var fill = colors && colors[key] ? colors[key].fill : null;
+      var entry = colors && colors[key];
+      // The water's colour where Flow conditions gives one, else the colour of the
+      // material the stage on screen makes the soil of, where that is another.
+      var fill = entry ? entry.fill : made[key] || null;
+      var hatch = entry && entry.pattern === 'hatch' ? entry.color : null;
       g.children.forEach(function (o) {
         var m = o.isMesh && o.material;
         if (!m || Array.isArray(m) || !m.color || (m.userData && m.userData.glyph)) return;
         if (!m.userData.soilBase) m.userData.soilBase = m.color.clone();
         if (fill) m.color.set(fill); else m.color.copy(m.userData.soilBase);
+        setSoilHatch(m, hatch);
       });
     });
-    syncWaterLegend(colors ? BC.waterLegend(App.PROJECT, keys) : []);
+    syncWaterLegend(colors ? BC.waterLegend(App.PROJECT, keys, stage) : []);
+  }
+
+  /* A soil with a uniform pressure of its own is hatched: diagonal stripes of `color`
+     over its fill, a fixed number of pixels apart at any zoom, so it never reads as a
+     plain water tint. Drawn by the shader (the soil meshes carry no texture
+     coordinates); the CPU renderer has no shader and shows the fill alone. `color`
+     null takes the stripes off. */
+  var HATCH_SPACING = 9;     // px between two stripes
+  var HATCH_WIDTH = 2.5;     // px, each stripe
+
+  function hatchFragment(shader, uniform) {
+    var ratio = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    var spacing = (HATCH_SPACING * ratio * Math.SQRT2).toFixed(2);
+    var half = (HATCH_WIDTH * ratio * Math.SQRT2 / 2).toFixed(2);
+    shader.uniforms.soilHatchColor = uniform;
+    shader.fragmentShader = 'uniform vec3 soilHatchColor;\n' + shader.fragmentShader.replace(
+      '#include <color_fragment>',
+      '#include <color_fragment>\n'
+      + '  float soilHatchAt = abs(mod(gl_FragCoord.x + gl_FragCoord.y, ' + spacing + ')'
+      + ' - ' + spacing + ' * 0.5);\n'
+      + '  diffuseColor.rgb = mix(soilHatchColor, diffuseColor.rgb,'
+      + ' smoothstep(' + half + ', ' + half + ' + 1.0, soilHatchAt));\n');
+  }
+
+  function setSoilHatch(m, color) {
+    var on = !!color;
+    if (on) {
+      if (!m.userData.soilHatch) m.userData.soilHatch = { value: new THREE.Color() };
+      m.userData.soilHatch.value.set(color);
+    }
+    if (on === !!m.userData.soilHatched) return;
+    m.userData.soilHatched = on;
+    if (on) {
+      var uniform = m.userData.soilHatch;
+      m.onBeforeCompile = function (shader) { hatchFragment(shader, uniform); };
+      m.customProgramCacheKey = function () { return 'soil-hatch'; };
+    } else {
+      delete m.onBeforeCompile;
+      delete m.customProgramCacheKey;
+    }
+    m.needsUpdate = true;
   }
 
   var waterLegendHost = null;
@@ -2912,7 +3215,10 @@ App.Viewport = (function () {
       item.className = 'vp-water-legend-row';
       var swatch = document.createElement('i');
       swatch.className = 'vp-water-legend-swatch';
-      swatch.style.background = row.fill;
+      swatch.style.background = row.pattern === 'hatch'
+        ? 'repeating-linear-gradient(45deg, ' + row.color + ' 0 2px, ' + row.fill
+          + ' 2px 6px)'
+        : row.fill;
       swatch.style.borderColor = row.color;
       if (row.line) {
         var stroke = document.createElement('b');

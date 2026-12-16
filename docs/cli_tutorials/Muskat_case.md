@@ -252,7 +252,7 @@ above the phreatic line carries a little water too.
 ## In the GUI
 
 Open any of the three files with **File > Open project…** and click **Calculate**. The
-seepage face is in **Model conditions > Boundary conditions** in the Model explorer, with a
+seepage face is in **Model conditions > Water boundary conditions** in the Model explorer, with a
 line and arrows out of the soil when its eye is on. To make one in the GUI:
 
 - In the **Boundary conditions** window, choose **Seepage face** in the water pressure

@@ -211,7 +211,121 @@ def test_a_run_that_died_names_the_stage_it_died_in(runs_root):
     run = catalog.describe("Test_model_2026-09-22_00-49")
 
     assert run["complete"] is False
-    assert run["failed_at"] == {"index": 2, "of": 3, "name": "2_Excavation"}
+    assert run["failed_at"] == {"index": 2, "of": 3, "name": "2_Excavation",
+                                "reason": "not_converged"}
+
+
+def test_the_stage_a_run_failed_in_is_greyed_out_even_with_a_results_file(runs_root):
+    """Kratos opens a stage's `.post.res` before it solves, so a stage that did not
+    converge leaves one: a header and no step, or its first steps only. That stage is
+    not offered as readable, nor is any stage after it; the stages before it are."""
+    make_run(runs_root, "Test_model_2026-09-22_00-49", through=2, log=failed_log(at=2))
+
+    run = catalog.describe("Test_model_2026-09-22_00-49")
+
+    assert [(s["status"], s["results"]) for s in run["stages"]] == [
+        ("done", True), ("failed", False), ("not_run", False)]
+    assert run["results"] == 1
+    assert run["complete"] is False
+    with pytest.raises(catalog.UnknownRun, match="Stage 2 .* failed"):
+        catalog.stage_results("Test_model_2026-09-22_00-49", 2)
+    with pytest.raises(catalog.UnknownRun, match="Stage 3 .* did not run"):
+        catalog.stage_results("Test_model_2026-09-22_00-49", 3)
+
+
+PARTIAL = """GiD Post Results File 1.2
+Result "DISPLACEMENT" "Kratos" 1.25 Vector OnNodes
+Values
+1 0.1 -0.2 0
+End Values
+Result "DISPLACEMENT" "Kratos" 1.5 Vector OnNodes
+Values
+1 0.3 -
+"""
+
+
+def test_the_stage_a_run_failed_in_is_shown_as_far_as_kratos_wrote_it(runs_root):
+    """A stage that converged in some steps before it gave up keeps those steps: it is
+    readable, marked `partial`, with the time of the last complete step and the time the
+    stage would have ended, for the GUI's warning. The stages after it did not run."""
+    directory = make_run(runs_root, "Test_model_2026-09-22_00-49", through=2,
+                         log=failed_log(at=2))
+    (directory / "Test_model_2_Excavation.post.res").write_text(PARTIAL, encoding="utf-8")
+    deck = json.loads((directory / calculation.PARAMETERS_NAME).read_text(encoding="utf-8"))
+    deck["stages"]["2_Excavation"]["stage_settings"]["problem_data"].update(
+        start_time=1.0, end_time=2.0)
+    (directory / calculation.PARAMETERS_NAME).write_text(json.dumps(deck), encoding="utf-8")
+
+    run = catalog.describe("Test_model_2026-09-22_00-49")
+
+    stage = run["stages"][1]
+    assert (stage["status"], stage["results"], stage["partial"]) == ("failed", True, True)
+    assert stage["reason"] == "not_converged"
+    assert (stage["last_time"], stage["start_time"], stage["end_time"]) == (1.25, 1.0, 2.0)
+    assert run["stages"][2]["status"] == "not_run"
+    assert run["results"] == 2
+    assert run["complete"] is False
+    field = catalog.stage_results("Test_model_2026-09-22_00-49", 2).field("DISPLACEMENT")
+    assert field.time == 1.25
+
+
+def test_a_run_whose_last_stage_stopped_part_way_is_not_complete(runs_root):
+    """Every stage has a results file with a step in it, and still the last one did
+    not finish."""
+    directory = make_run(runs_root, "Test_model_2026-09-22_00-49", log=failed_log(at=3))
+    (directory / "Test_model_3_Strut.post.res").write_text(PARTIAL, encoding="utf-8")
+
+    run = catalog.describe("Test_model_2026-09-22_00-49")
+
+    assert all(stage["results"] for stage in run["stages"])
+    assert run["stages"][2]["partial"] is True
+    assert run["stages"][2]["end_time"] is None, "the deck here gives no times"
+    assert run["complete"] is False
+
+
+def test_a_failure_that_is_not_a_convergence_failure_is_an_error(runs_root):
+    log = failed_log(at=2).replace("Error: the solver did not converge",
+                                   "RuntimeError: Error: Singular matrix")
+    make_run(runs_root, "Test_model_2026-09-22_00-49", through=2, log=log)
+
+    run = catalog.describe("Test_model_2026-09-22_00-49")
+
+    assert run["failed_at"]["reason"] == "error"
+    assert run["stages"][1]["status"] == "failed"
+
+
+def test_the_stage_a_run_was_stopped_in_is_greyed_out_as_stopped(runs_root):
+    log = failed_log(at=2).replace("Error: the solver did not converge",
+                                   calculation.stopped_text(3.0, (2, 3, "2_Excavation")))
+    make_run(runs_root, "Test_model_2026-09-22_00-49", through=2, log=log)
+
+    run = catalog.describe("Test_model_2026-09-22_00-49")
+
+    assert run["stopped"] is True
+    assert run["failed_at"]["reason"] == "stopped"
+    assert [s["status"] for s in run["stages"]] == ["done", "stopped", "not_run"]
+    with pytest.raises(catalog.UnknownRun, match="stopped by the user"):
+        catalog.stage_results("Test_model_2026-09-22_00-49", 2)
+
+
+def test_a_failed_stage_s_member_curves_are_left_out(runs_root):
+    """The wall curves of the stage that failed end where Kratos gave up."""
+    directory = make_run(runs_root, "Test_model_2026-09-22_00-49", through=2,
+                         log=failed_log(at=2))
+    for stage in EXECUTION[:2]:
+        (directory / f"{stage}__output_wall.json").write_text("{}", encoding="utf-8")
+
+    files = catalog._member_files("Test_model_2026-09-22_00-49")
+
+    assert [stage["name"] for stage, _ in files["wall"]] == ["1_Initial_stage"]
+
+
+def test_a_finished_run_s_stages_are_all_done(runs_root):
+    make_run(runs_root, "Test_model_2026-09-22_00-49", log=finished_log())
+
+    stages = catalog.describe("Test_model_2026-09-22_00-49")["stages"]
+
+    assert [s["status"] for s in stages] == ["done", "done", "done"]
 
 
 def test_a_run_in_progress_is_running_and_not_failed(runs_root):
@@ -229,7 +343,8 @@ def test_a_run_in_progress_is_running_and_not_failed(runs_root):
     assert run["complete"] is False
     after = catalog.describe("Test_model_2026-09-22_00-49")
     assert after["running"] is False
-    assert after["failed_at"] == {"index": 2, "of": 3, "name": "2_Excavation"}
+    assert after["failed_at"] == {"index": 2, "of": 3, "name": "2_Excavation",
+                                  "reason": "not_converged"}
 
 
 def test_a_run_with_no_log_says_nothing_about_why_it_is_incomplete(runs_root):

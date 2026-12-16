@@ -420,6 +420,35 @@
     });
   });
 
+  /* After a run, Results mode opens when the run has a stage to show: also after a
+     failure or a stop, and never when it wrote nothing. */
+  function endsIn(result, readable) {
+    return withButton(SOIL, function (ctx) {
+      var modes = [];
+      App.setMode = function (mode) { modes.push(mode); };
+      App.Results = { remember: function () { return Promise.resolve(); },
+                      handleCommand: function () { return false; },
+                      ready: function () { return Promise.resolve(); },
+                      stage: function () { return readable ? 2 : null; } };
+      var ran = App.Calculate.run();
+      ctx.pending[0].resolve(Object.assign(finished(), result));
+      return ran.then(tick).then(function () { return modes; });
+    });
+  }
+
+  test('a stopped or failed run with results opens Results mode', function () {
+    var stage = { index: 2, of: 3, name: '2_Dig' };
+    return endsIn({ ok: false, stopped: true, stage: stage }, true).then(function (modes) {
+      T.eq(modes, ['results'], 'stopped');
+      return endsIn({ ok: false, stopped: false, stage: stage, error: 'no' }, true);
+    }).then(function (modes) {
+      T.eq(modes, ['results'], 'failed');
+      return endsIn({ ok: false, stopped: true, stage: stage }, false);
+    }).then(function (modes) {
+      T.eq(modes, [], 'no results: the user stays where they were');
+    });
+  });
+
   test('calculate stop with nothing running says so', function () {
     return withButton(SOIL, function (ctx) {
       var typed = App.Command.run('calculate stop');

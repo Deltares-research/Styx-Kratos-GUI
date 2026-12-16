@@ -19,6 +19,33 @@ Model explorer make (`core.model.stages`), stored the way the GUI stores it
                        after it keep what they had -- with the smallest instruction that
                        does it, as the explorer's checkbox. A stage added later starts
                        with the state of the stage it follows.
+    water ID           the stage's water: its phreatic line, each soil's water and the
+                       values it gives its conditions; --phreatic-line LINE makes a
+                       water line its phreatic line, every other one a head line there
+    soil-water ID SOIL WATER
+                       the water a soil takes in the stage: a water line, interpolate,
+                       dry, phreatic, or inherit for the stage before's
+    soil-material ID SOIL MATERIAL
+                       the material a soil is made of from the stage on -- ground
+                       improved or replaced -- or inherit for the stage before's
+    section ID STRUCTURE SECTION
+                       the material a sheet pile, wall, member, anchor or interface is
+                       made of from the stage on -- a section of its own kind, as
+                       `section list` lists them -- or inherit for the stage before's
+    prestress ID ANCHOR PRESTRESS
+                       an anchor's prestress (TRUSS_PRESTRESS_PK2) from the stage on,
+                       in the project's stress unit, or inherit for the stage before's
+    value ID CONDITION a condition's or a load's value in the stage: --value,
+                       --reference-coordinate, --phreatic-line,
+                       --pressure-tension-cut-off (a water pressure, a flux), --fix
+                       (a support), --components (a point, line or surface load),
+                       --pressure (a normal load), or --inherit for the stage before's
+
+Like activate, each water edit is the stage's alone: the stages after it keep the water
+they had, and a stage added later starts with the water of the stage it follows. A
+soil's material, a structure's and an anchor's prestress are the same: the stages after
+keep theirs. The deck gives a stage made of other materials, or of other prestresses,
+than the model as built a materials file of its own.
 
 A sequence that would branch, or a part the model does not have, is refused. So is
 --reset-displacements or --keep-displacements on a flow stage, which has no
@@ -40,10 +67,15 @@ import argparse
 
 from cli.terminal.files import add_project, add_writing, read, written
 from cli.terminal.output import Answer, CommandError
-from cli.terminal.words import NAME_HELP, existing, file_of, given, id_and_name, id_help, named_ids
+from cli.terminal.words import (NAME_HELP, coordinates, existing, file_of, given,
+                                id_and_name, id_help, named_ids)
 from core import session
 from core.model import solver, stages, units
-from core.model.schemas import Project
+from core.model.schemas import DRY, INTERPOLATE, PHREATIC, STAGE_VALUES, Project
+
+INHERIT = "inherit"
+"""What `stages water --phreatic-line`, `soil-water`, `soil-material`, `section`,
+`prestress` and `value --inherit` say for what the stage before has."""
 
 CALCULATIONS = {"mechanical": "mechanical", "upw": "mechanical", "u_pw": "mechanical",
                 "flow": stages.FLOW, "pw": stages.FLOW, "groundwater flow": stages.FLOW,
@@ -117,6 +149,90 @@ def register(commands, common: argparse.ArgumentParser) -> None:
                             help="part keys, as `kratos-cli parts` lists them")
         add_writing(switch)
         switch.set_defaults(handler=switch_parts, wanted=wanted)
+
+    water = actions.add_parser("water", parents=[common],
+                               help="a stage's water: its phreatic line, each soil's water "
+                                    "and its conditions' values")
+    existing(water, "stage", "stages")
+    water.add_argument("--phreatic-line", metavar="LINE",
+                       help="the water line that is the phreatic line from this stage, "
+                            f"every other one a head line there; {INHERIT} for the stage "
+                            "before's")
+    add_writing(water)
+    water.set_defaults(handler=stage_water)
+
+    soil = actions.add_parser("soil-water", parents=[common],
+                              help="the water a soil takes from a stage")
+    existing(soil, "stage", "stages")
+    soil.add_argument("soil", metavar="SOIL",
+                      help="a soil, as `parts` lists it: a layer soil_<id> with all its "
+                           "pieces, one body, or a custom part with a material")
+    soil.add_argument("water", metavar="WATER",
+                      help=f"a water line's id, {INTERPOLATE}, {DRY}, phreatic, or "
+                           f"{INHERIT} for the stage before's")
+    add_writing(soil)
+    soil.set_defaults(handler=stage_soil_water)
+
+    made = actions.add_parser("soil-material", parents=[common],
+                              help="the material a soil is made of from a stage")
+    existing(made, "stage", "stages")
+    made.add_argument("soil", metavar="SOIL",
+                      help="a soil, as `parts` lists it: a layer soil_<id> with all its "
+                           "pieces, one body, or a custom part with a material")
+    made.add_argument("material", metavar="MATERIAL",
+                      help=f"a material's id, as `materials list` lists it, or {INHERIT} "
+                           "for the stage before's")
+    add_writing(made)
+    made.set_defaults(handler=stage_soil_material)
+
+    made_of = actions.add_parser("section", parents=[common],
+                                 help="the material a structure is made of from a stage")
+    existing(made_of, "stage", "stages")
+    made_of.add_argument("structure", metavar="STRUCTURE",
+                         help="a sheet pile, wall panel, member, anchor or interface, by "
+                              "id, as `beam list`, `wall list`, `member list`, "
+                              "`anchor list` or `interface list` lists it")
+    made_of.add_argument("section", metavar="SECTION",
+                         help="a section of the structure's own kind, by id, as `section "
+                              f"list` lists it, or {INHERIT} for the stage before's")
+    add_writing(made_of)
+    made_of.set_defaults(handler=stage_section)
+
+    tensioned = actions.add_parser("prestress", parents=[common],
+                                   help="an anchor's prestress from a stage")
+    existing(tensioned, "stage", "stages")
+    tensioned.add_argument("anchor", metavar="ANCHOR",
+                           help="an anchor, by id, as `anchor list` lists it")
+    tensioned.add_argument("prestress", metavar="PRESTRESS",
+                           help="its TRUSS_PRESTRESS_PK2, in the project's stress unit, or "
+                                f"{INHERIT} for the stage before's")
+    add_writing(tensioned)
+    tensioned.set_defaults(handler=stage_prestress)
+
+    value = actions.add_parser("value", parents=[common],
+                               help="a condition's or a load's value from a stage")
+    existing(value, "stage", "stages")
+    value.add_argument("condition", metavar="CONDITION",
+                       help="a water pressure, a flux or a support, as `boundary list` "
+                            "lists it, or a load or a normal load")
+    value.add_argument("--value", type=float,
+                       help="a uniform water pressure's (its stress), or a flux's rate")
+    value.add_argument("--reference-coordinate", type=float, metavar="Y",
+                       help="a hydrostatic water pressure's or normal load's level, in "
+                            "metres")
+    value.add_argument("--fix", nargs="+", choices=("x", "y", "z"), metavar="AXIS",
+                       help="the components a support holds: x, y, z")
+    value.add_argument("--components", type=float, nargs="+", metavar="F",
+                       help="a point, line or surface load's force: x y (z)")
+    value.add_argument("--pressure", type=float, metavar="STRESS",
+                       help="a uniform normal load's pressure, compression positive")
+    value.add_argument("--phreatic-line", nargs="+", metavar="N",
+                       help="a phreatic or head line's points, x y x y ..., x increasing")
+    value.add_argument("--pressure-tension-cut-off", type=float, metavar="STRESS")
+    value.add_argument("--inherit", action="store_true",
+                       help="the values of the stage before")
+    add_writing(value)
+    value.set_defaults(handler=stage_value)
 
 
 def _choice(words: dict[str, str], what: str, use: str):
@@ -217,6 +333,10 @@ def show_stage(args: argparse.Namespace) -> Answer:
         lines.append("  switches on: " + ", ".join(stage.activate))
     if stage.deactivate:
         lines.append("  switches off: " + ", ".join(stage.deactivate))
+    lines += water_lines(project, stage.id)
+    lines += material_lines(project, stage.id)
+    lines += section_lines(project, stage.id)
+    lines += prestress_lines(project, stage.id)
     rows = _solver_rows(project, stage)
     lines.append("  expert solver settings (* set on this stage; --solver KEY=VALUE "
                  "changes one):")
@@ -274,6 +394,188 @@ def update_stage(args: argparse.Namespace) -> Answer:
 def remove_stage(args: argparse.Namespace) -> Answer:
     project = session.remove_stage(read(args), args.id)
     return _edited(args, project, f"removed stage {args.id}")
+
+
+def water_lines(project: Project, id: str) -> list[str]:
+    """The water of stage `id`, as `stages show` and `stages water` print it: its
+    phreatic line and head lines, each soil that takes a water of its own, and the values
+    the stage gives its conditions -- each marked * where the stage itself says it."""
+    stage = session.find_stage(project, id)
+    water = stages.water_in(project, id)
+    own = " *" if stage.phreatic_line is not None else ""
+    lines = ["  phreatic line: " + (f"{water.phreatic.name} ({water.phreatic.id}){own}"
+                                   if water.phreatic is not None else "none")]
+    heads = water.head_lines()
+    if heads:
+        lines.append("  head lines: " + ", ".join(f"{line.name} ({line.id})"
+                                                  for line in heads))
+    for soil, taken in water.soil_water.items():
+        said = {INTERPOLATE: "interpolated", DRY: "dry"}.get(taken, f"head line {taken}")
+        lines.append(f"  soil {soil}: {said}" + (" *" if soil in stage.soil_water else ""))
+    for condition, fields in stages.stage_values(project, id).items():
+        given_here = stage.condition_values.get(condition, {})
+        lines.append(f"  {condition}: " + ", ".join(
+            f"{field} = {value}" + (" *" if field in given_here else "")
+            for field, value in fields.items()))
+    return lines
+
+
+def stage_water(args: argparse.Namespace) -> Answer:
+    project = read(args)
+    session.find_stage(project, args.id)
+    if args.phreatic_line is not None:
+        line = None if args.phreatic_line == INHERIT else args.phreatic_line
+        project = session.set_stage_phreatic(project, args.id, line)
+        answer = _edited(args, project,
+                         f"stage {args.id} has the phreatic line of the stage before"
+                         if line is None else
+                         f"{line} is the phreatic line from stage {args.id}")
+    else:
+        answer = Answer(data={}, lines=[])
+    water = stages.water_in(project, args.id)
+    edited_data = answer.data if isinstance(answer.data, dict) else {}
+    answer.data = {**edited_data, "stage": args.id, "water": {
+        "phreatic_line": water.phreatic.id if water.phreatic is not None else None,
+        "soil_water": water.soil_water,
+        "condition_values": stages.stage_values(project, args.id)}}
+    answer.lines += water_lines(project, args.id)
+    return answer
+
+
+def stage_soil_water(args: argparse.Namespace) -> Answer:
+    project = read(args)
+    water = {INHERIT: None, "phreatic": PHREATIC}.get(args.water, args.water)
+    project = session.set_stage_soil_water(project, args.id, args.soil, water)
+    did = (f"soil {args.soil} takes the water of the stage before in stage {args.id}"
+           if water is None else
+           f"soil {args.soil} takes the phreatic line from stage {args.id}"
+           if water == PHREATIC else
+           f"soil {args.soil} is {water} from stage {args.id}" if water in (DRY,
+                                                                           INTERPOLATE)
+           else f"soil {args.soil} takes head line {water} from stage {args.id}")
+    answer = _edited(args, project, did)
+    answer.lines += water_lines(project, args.id)
+    return answer
+
+
+def material_lines(project: Project, id: str) -> list[str]:
+    """Each soil stage `id` makes of another material than the model as built's, as
+    `stages show` and `stages soil-material` print it -- marked * where the stage itself
+    says it."""
+    stage = session.find_stage(project, id)
+    built = stages.materials_in(project, None)
+    names = {material.id: material.name for material in project.materials}
+    return [f"  soil {soil}: {names.get(material, material)} ({material})"
+            + (" *" if soil in stage.soil_material else "")
+            for soil, material in stages.materials_in(project, id).items()
+            if material != built.get(soil)]
+
+
+def stage_soil_material(args: argparse.Namespace) -> Answer:
+    project = read(args)
+    material = None if args.material == INHERIT else args.material
+    project = session.set_stage_soil_material(project, args.id, args.soil, material)
+    did = (f"soil {args.soil} is made of the stage before's material in stage {args.id}"
+           if material is None else
+           f"soil {args.soil} is made of {material} from stage {args.id}")
+    answer = _edited(args, project, did)
+    answer.data = {**(answer.data if isinstance(answer.data, dict) else {}),
+                   "soil_material": stages.materials_in(project, args.id)}
+    answer.lines += material_lines(project, args.id)
+    return answer
+
+
+def section_lines(project: Project, id: str) -> list[str]:
+    """Each structure stage `id` makes of another material than the model as built's,
+    as `stages show` and `stages section` print it -- marked * where the stage itself
+    says it."""
+    stage = session.find_stage(project, id)
+    built = stages.sections_in(project, None)
+    structures = project.sectioned_structures()
+    lines = []
+    for key, section in stages.sections_in(project, id).items():
+        if section == built.get(key):
+            continue
+        kind, library = project.section_library(structures[key])
+        name = next((each.name for each in library if each.id == section), section)
+        lines.append(f"  {key}: {name} ({section})"
+                     + (" *" if key in stage.structure_section else ""))
+    return lines
+
+
+def stage_section(args: argparse.Namespace) -> Answer:
+    project = read(args)
+    section = None if args.section == INHERIT else args.section
+    project = session.set_stage_section(project, args.id, args.structure, section)
+    did = (f"{args.structure} is made of the stage before's material in stage {args.id}"
+           if section is None else
+           f"{args.structure} is made of {section} from stage {args.id}")
+    answer = _edited(args, project, did)
+    answer.data = {**(answer.data if isinstance(answer.data, dict) else {}),
+                   "structure_section": stages.sections_in(project, args.id)}
+    answer.lines += section_lines(project, args.id)
+    return answer
+
+
+def prestress_lines(project: Project, id: str) -> list[str]:
+    """Each anchor stage `id` gives another prestress than its own, as `stages show` and
+    `stages prestress` print it -- marked * where the stage itself says it."""
+    stage = session.find_stage(project, id)
+    built = stages.prestress_in(project, None)
+    unit = units.label(units.STRESS, project.unit_system)
+    return [f"  anchor {key} prestress: {value:g} {unit}"
+            + (" *" if key in stage.anchor_prestress else "")
+            for key, value in stages.prestress_in(project, id).items()
+            if value != built.get(key)]
+
+
+def stage_prestress(args: argparse.Namespace) -> Answer:
+    project = read(args)
+    if args.prestress == INHERIT:
+        prestress = None
+    else:
+        try:
+            prestress = float(args.prestress)
+        except ValueError:
+            raise CommandError(f"{args.prestress!r} is not a prestress: give a number, "
+                               f"or {INHERIT}") from None
+    project = session.set_stage_prestress(project, args.id, args.anchor, prestress)
+    did = (f"anchor {args.anchor} has the stage before's prestress in stage {args.id}"
+           if prestress is None else
+           f"anchor {args.anchor} has a prestress of {prestress:g} from stage {args.id}")
+    answer = _edited(args, project, did)
+    answer.data = {**(answer.data if isinstance(answer.data, dict) else {}),
+                   "anchor_prestress": stages.prestress_in(project, args.id)}
+    answer.lines += prestress_lines(project, args.id)
+    return answer
+
+
+def stage_value(args: argparse.Namespace) -> Answer:
+    project = read(args)
+    fields = given(args, "value", "reference_coordinate", "pressure_tension_cut_off",
+                   "pressure")
+    if args.fix is not None:
+        fields["fixed"] = ["x" in args.fix, "y" in args.fix, "z" in args.fix]
+    if args.components is not None:
+        fields["components"] = list(args.components)
+    if args.phreatic_line is not None:
+        points = coordinates(args.phreatic_line, 2, "--phreatic-line")
+        fields.update({"x_coordinates": [x for x, _ in points],
+                       "y_coordinates": [y for _, y in points]})
+    if args.inherit and fields:
+        raise CommandError("--inherit takes the stage before's values; give no value with "
+                           "it")
+    if not args.inherit and not fields:
+        kinds = ", ".join(f"{kind.replace('_', ' ')}: {', '.join(names)}"
+                          for kind, names in STAGE_VALUES.items())
+        raise CommandError(f"give a value, or --inherit; a stage can change ({kinds})")
+    project = session.set_stage_values(project, args.id, args.condition,
+                                       None if args.inherit else fields)
+    did = (f"{args.condition} has the values of the stage before in stage {args.id}"
+           if args.inherit else f"{args.condition} changed from stage {args.id}")
+    answer = _edited(args, project, did)
+    answer.lines += water_lines(project, args.id)
+    return answer
 
 
 def switch_parts(args: argparse.Namespace) -> Answer:

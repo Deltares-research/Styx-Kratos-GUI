@@ -159,6 +159,71 @@
     } finally { await new Promise(function (resolve) { setTimeout(resolve, 0); }); ctx.restore(); }
   });
 
+  test('draw: a click snaps to the status bar\'s snapping distance', async function () {
+    var ctx = rig(SOLID, TOP_DOWN);
+    try {
+      App.state.snap = true;
+      App.state.snapDistance = 0.25;
+      App.DrawInput.start('line');
+      at(ctx, 'click', 13, 7);
+      at(ctx, 'click', 57, 31);
+      at(ctx, 'contextmenu');
+      ctx.posted[0].vertices.forEach(function (point) {
+        point.forEach(function (c) {
+          T.eq(c * 4, Math.round(c * 4), 'on a quarter metre: ' + point);
+        });
+      });
+      T.ok(ctx.posted[0].vertices.some(function (point) {
+        return point.some(function (c) { return c !== Math.round(c); });
+      }), 'not merely whole metres: ' + JSON.stringify(ctx.posted[0].vertices));
+    } finally { await new Promise(function (resolve) { setTimeout(resolve, 0); }); ctx.restore(); }
+  });
+
+  function key(target, name) {
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true }));
+  }
+
+  test('draw: Enter applying a typed value in a field does not finish the line',
+       async function () {
+    var ctx = rig(SOLID, TOP_DOWN);
+    var field = document.createElement('input');
+    field.value = field.defaultValue = '1';
+    document.body.appendChild(field);
+    try {
+      App.DrawInput.start('line');
+      at(ctx, 'click', 13, 7);
+      at(ctx, 'click', 57, 31);
+      field.value = '0.5';                       // typed, not yet applied
+      key(field, 'Enter');
+      T.eq(ctx.posted.length, 0, 'the Enter applying the edit is the field\'s');
+      field.defaultValue = '0.5';                // applied, as app.js does on change
+      key(field, 'Enter');
+      T.eq(ctx.posted.length, 1, 'with nothing pending, Enter in the field finishes it');
+    } finally {
+      field.remove();
+      await new Promise(function (resolve) { setTimeout(resolve, 0); }); ctx.restore();
+    }
+  });
+
+  test('draw: Escape in a field cancels the drawing', async function () {
+    var ctx = rig(SOLID, TOP_DOWN);
+    var field = document.createElement('input');
+    field.value = '0.5';                         // even with an edit pending
+    document.body.appendChild(field);
+    try {
+      App.DrawInput.start('polygon');
+      at(ctx, 'click', 13, 7);
+      at(ctx, 'click', 57, 31);
+      at(ctx, 'click', -20, 31);
+      key(field, 'Escape');
+      key(document, 'Enter');
+      T.eq(ctx.posted.length, 0, 'cancelled, so a later Enter has nothing to finish');
+    } finally {
+      field.remove();
+      await new Promise(function (resolve) { setTimeout(resolve, 0); }); ctx.restore();
+    }
+  });
+
   test('draw: a keyboard "click" (detail 0) places nothing', function () {
     var ctx = rig(SOLID, TOP_DOWN);
     try {
@@ -259,6 +324,44 @@
       T.ok(completed, 'one click places the point');
       T.near(completed[0][0], 15, 1e-6);
       T.near(completed[0][1], -16, 1e-6, 'at the click, below the ground at y = 3');
+    } finally { ctx.restore(); }
+  });
+
+  /* A flow boundary condition's points (js/boundary-conditions.js `boundarySnapper`):
+     the tool moves the pointer onto the soil's boundary and snaps along it itself, so it
+     is handed the pointer as it is, not rounded to the grid first, and the snapping
+     distance. Here the "boundary" is the line y = 0. */
+  test('draw: a tool that snaps onto something gets the pointer and the snapping distance',
+       function () {
+    var ctx = rig(SECTION, sectionCamera());
+    var asked = [], completed = null;
+    try {
+      App.state.snap = true;
+      App.state.snapDistance = 0.25;
+      App.DrawInput.start('line', {
+        count: 1, atPointer: true,
+        snapPoint: function (point, step) { asked.push([point, step]); return [point[0], 0]; },
+        onComplete: function (points) { completed = points; }
+      });
+      at(ctx, 'mousemove', 13, 7);
+      var marker = preview(ctx).children.filter(function (c) {
+        return c.userData.snapMarker;
+      })[0];
+      T.ok(marker, 'where a click would land is marked before the first click');
+      T.near(marker.position.y, 0, 1e-9, 'on the boundary, not under the pointer');
+      T.near(asked[0][0][0], 12.6, 1e-6, 'x as pointed at: not rounded to a quarter metre');
+      T.near(asked[0][0][1], -7.4, 1e-6);
+      T.eq(asked[0][1], 0.25, 'the snapping distance, for the tool to snap along it');
+      at(ctx, 'click', 13, 7);
+      App.state.snap = false;
+      at(ctx, 'click', 50, 25);
+      T.eq(asked[asked.length - 1][1], null, 'with snapping off, no distance');
+      App.DrawInput.handleCommand('3 -4');
+      T.eq(asked[asked.length - 1], [[3, -4], null], 'a typed point too, not rounded');
+      at(ctx, 'contextmenu');
+      T.ok(completed, 'the line is handed back');
+      T.eq(completed.map(function (p) { return p[1]; }), [0, 0, 0], 'every point moved');
+      T.eq(completed[2][0], 3);
     } finally { ctx.restore(); }
   });
 

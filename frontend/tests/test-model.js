@@ -1157,8 +1157,10 @@
   test('a model with nothing but soil lists only Soil', function () {
     withProject(project(TWO, [], true), function () {
       T.eq(topLabels(App.TREES.soil), ['Soil']);
-      T.ok(!nodeLabelled(App.TREES.soil, 'Boundary conditions'),
-           'no "Boundary conditions [0]" row for a model without any');
+      T.ok(!nodeLabelled(App.TREES.soil, 'Mechanical boundary conditions'),
+           'no "Mechanical boundary conditions [0]" row for a model without any');
+      T.ok(!nodeLabelled(App.TREES.soil, 'Water boundary conditions'),
+           'no "Water boundary conditions [0]" row for a model without any');
     });
   });
 

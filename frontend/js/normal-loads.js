@@ -21,6 +21,12 @@
 
    Plane strain only, like a free interface -- see NORMAL_LOAD_CONDITIONS in
    core/kratos/writer.py.
+
+   The Create normal load tool draws one (`draw`) along lines the model already has
+   (js/model-lines.js): each click is moved onto the nearest line, and with snapping
+   on along it to a corner or a round coordinate; a drawing that cuts across the soil
+   between two clicks is refused. The window opens on the drawn points, which can still
+   be typed there; `start` opens it with nothing drawn (the tool outside the section).
    ══════════════════════════════════════════════════════════════════ */
 
 var App = window.App || {};
@@ -168,31 +174,120 @@ App.NormalLoads = (function () {
     });
   }
 
-  /* Click the points, then right-click or Enter, as a line is drawn; "x y" in the
-     command box places one too (App.DrawInput). The window opens on what was drawn,
-     and `source`, when given, keeps its name and its pressure. */
-  function pick(source) {
-    if (!App.DrawInput || !App.DrawInput.start) return;
+  /* The lines a normal load is drawn on (App.ModelLines.edges): the soil's -- its
+     ground, a pit's floor and faces, a layer boundary -- and the drawn lines. */
+  function drawEdges(project, sections) {
+    return App.ModelLines ? App.ModelLines.edges(project, {}, sections) : [];
+  }
+
+  /* The normal load through the drawn `points` (each already on a line of `edges`),
+     which must run along `edges` all the way. `base`, when given, is the load the
+     window was editing: its name and its pressure are kept. Throws with what to do
+     when the drawing leaves the lines. */
+  function fromDrawing(project, points, edges, base) {
+    var drawn = App.ModelLines.drawn(points);
+    if (drawn.length < 2) {
+      throw new Error('A normal load needs two points or more along a line of the model; '
+                      + 'the clicks were on one point.');
+    }
+    if ((edges || []).length && !App.ModelLines.follows(edges, drawn)) {
+      throw new Error('A normal load runs along lines of the model -- the ground, the '
+                      + 'faces of a pit, a layer boundary, a line -- and part of this one '
+                      + 'cuts across the soil. Click each bend of the line it follows.');
+    }
+    var record = base ? copy(base) : draft(project);
+    record.points = drawn;
+    return record;
+  }
+
+  /* The Create normal load tool: click points along a line of the model, each moved
+     onto it, then right-click or Enter; "x y" in the command box places one too
+     (App.DrawInput). The window opens on what was drawn, and `source`, when given,
+     keeps its name and its pressure. True when the drawing started. */
+  function draw(source) {
+    var project = App.PROJECT;
+    if (!project) return false;
+    if (!available(project)) {
+      if (App.Command) App.Command.note(unavailableMessage(project));
+      return false;
+    }
+    if (!App.DrawInput || !App.DrawInput.start || !App.ModelLines) return false;
+    var edges = drawEdges(project);
+    if (!edges.length) {
+      if (App.Command && App.Command.err) {
+        App.Command.err('There is no line to draw a normal load on: the model has no soil '
+                        + 'built and no line. Give its points in its window instead.');
+      }
+      return false;
+    }
     App.DrawInput.start('line', {
+      snapPoint: App.ModelLines.snapper(edges),
+      noun: 'normal load along a line of the model (it presses on the soil to the right '
+        + 'of the drawing direction)',
       onComplete: function (points) {
-        var record = source ? copy(source) : draft(App.PROJECT);
-        record.points = points.map(function (point) { return [point[0], point[1]]; });
-        open(record);
+        var record;
+        try {
+          record = fromDrawing(App.PROJECT, points, edges, source);
+        } catch (error) {
+          if (App.Command && App.Command.err) App.Command.err(error.message);
+          return null;
+        }
+        return open(record);
       }
     });
+    return true;
+  }
+
+  /* The window's Pick on model…: draw it again, keeping its name and its pressure. */
+  function pick(source) {
+    return draw(source);
   }
 
   /* The same form a line load gets (frontend/js/loads.js): where it is, how big it is,
      and whether it counts -- asked once when the load is made, and reachable again
      from the explorer. Everything on it is editable in the properties panel too, so
-     nothing here is the only way to set a field. */
-  function open(source) {
+     nothing here is the only way to set a field.
+
+     With `stageId`, the load in that stage (`Stage.condition_values`): only its pressure,
+     or the reference level of a hydrostatic one, can be edited, and Save gives the stage
+     that value over the one the stage before gives it; "As the stage before" takes it
+     back. */
+  function open(source, stageId) {
     if (!App.Dialogs || !App.Dialogs.open) return;
-    var record = copy(source);
+    var S = App.Stages;
+    var staged = stageId != null && !!S && !!source && !!S.valuedRecord(App.PROJECT, source.id);
+    var record = copy(staged ? S.valuesIn(App.PROJECT, stageId, source) : source);
     var el = App.UI.el, controls = {};
     var shell, message;
 
+    /* The pressure of a uniform load, or the level of a hydrostatic one, from the stage
+       on: the type is the load's own. */
+    function submitInStage() {
+      var fields = {};
+      if (record.fluid_pressure_type === 'Uniform') {
+        var pressure = controls.pressure.value.trim();
+        if (pressure === '' || !Number.isFinite(Number(pressure))) {
+          message.textContent = 'Give the load a pressure in ' + App.Units.label('stress')
+            + '.';
+          return null;
+        }
+        fields.pressure = Number(pressure);
+      } else {
+        var level = controls.level.value.trim();
+        if (level === '' || !Number.isFinite(Number(level))) {
+          message.textContent = 'The reference level must be a number.';
+          return null;
+        }
+        fields.reference_coordinate = Number(level);
+      }
+      return App.Loads.saveInStage(source, stageId, fields)
+        .then(function () { shell.close(); }, function (error) {
+          message.textContent = error.message;
+        });
+    }
+
     function submit() {
+      if (staged) return submitInStage();
       record.name = controls.name.value.trim();
       record.points = controls.points.read();
       record.fluid_pressure_type = controls.type.value;
@@ -211,9 +306,8 @@ App.NormalLoads = (function () {
           return null;
         }
       }
-      // A uniform load is asked for its pressure every time: a load whose magnitude was
-      // never given is one nobody has finished describing, and Number('') would quietly
-      // read a blank box as a load of zero. A hydrostatic one does not read it.
+      // A uniform load needs its pressure: Number('') would quietly read a box cleared
+      // by hand as a load of zero. A hydrostatic one does not read it.
       var pressure = controls.pressure.value.trim();
       if (record.fluid_pressure_type === 'Uniform') {
         if (pressure === '') {
@@ -236,11 +330,24 @@ App.NormalLoads = (function () {
     }
 
     var known = collection().some(function (item) { return item.id === source.id; });
+    var stageName = staged ? ((App.PROJECT.stages || []).filter(function (stage) {
+      return stage.id === stageId;
+    })[0] || {}).name || stageId : '';
     shell = App.Dialogs.open({
-      title: (known ? 'Edit' : 'Create') + ' normal load',
+      title: staged ? source.name + ' in ' + stageName
+        : (known ? 'Edit' : 'Create') + ' normal load',
       width: 590, height: 580,
-      buttons: [
-        { label: 'Pick on model…', onClick: function () { pick(record); } },
+      buttons: staged ? [
+        { label: 'As the stage before', onClick: function () {
+          return App.Loads.saveInStage(source, stageId, null);
+        } },
+        { label: 'Save', primary: true, keepOpen: true, onClick: submit },
+        { label: 'Cancel' }
+      ] : [
+        // Open until the drawing starts: with no line to draw on, the window stays.
+        { label: 'Pick on model…', keepOpen: true, onClick: function () {
+          if (pick(record)) shell.close();
+        } },
         { label: 'Save', primary: true, keepOpen: true, onClick: submit },
         { label: 'Cancel' }
       ],
@@ -273,9 +380,8 @@ App.NormalLoads = (function () {
             + 'the pressure from the reference level instead, growing with depth.');
 
 
-        // Blank on a new load rather than pre-filled with nought, so the magnitude is
-        // something the user states rather than something they can walk past.
-        controls.pressure = input(known ? record.pressure : (record.pressure || ''));
+        // Nought on a new load (`draft`), as a new point or line load's force is.
+        controls.pressure = input(record.pressure);
         row('Pressure', controls.pressure,
             'Uniform: required. Magnitude [' + App.Units.label('stress')
             + '], normal to the line, compression positive.');
@@ -305,8 +411,26 @@ App.NormalLoads = (function () {
 
         message = el('div.mesh-settings-message');
         row('', message, '');
+        if (staged) {
+          // A stage changes the pressure, never what the load is or where it acts.
+          [controls.name, controls.type, controls.active].forEach(function (control) {
+            control.disabled = true;
+          });
+          Array.prototype.forEach.call(
+            controls.points.element.querySelectorAll('input, button, select, textarea'),
+            function (control) { control.disabled = true; });
+          message.textContent = 'The ' + (record.fluid_pressure_type === 'Uniform'
+            ? 'pressure' : 'reference level') + ' from ' + stageName
+            + ' on; the stages after it keep theirs.';
+        }
       }
     });
+  }
+
+  /* The window on normal load `id` in stage `stageId`. */
+  function editInStage(id, stageId) {
+    var record = storedNormalLoads().filter(function (item) { return item.id === id; })[0];
+    if (record) return open(record, stageId);
   }
 
   function length(record) {
@@ -354,8 +478,8 @@ App.NormalLoads = (function () {
     available: available, unavailableMessage: unavailableMessage,
     draft: draft, length: length,
     validate: validate,
-    save: save, remove: remove, start: start, edit: edit,
-    pick: pick, open: open,
+    save: save, remove: remove, start: start, edit: edit, editInStage: editInStage,
+    draw: draw, pick: pick, open: open, drawEdges: drawEdges, fromDrawing: fromDrawing,
     isNormalLoadKey: isNormalLoadKey
   };
 })();

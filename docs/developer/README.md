@@ -88,7 +88,7 @@ The export makes the mesh and writes a deck folder. Kratos starts with
 | `ProjectParameters.json` | One Kratos stage for each stage: what is active, water, constraints, loads, solver settings, output processes | The stage tree, made into a list of Kratos stages with Activate and Deactivate steps. The solver block of each stage comes from its calculation type and its expert solver settings (`model/stages.py`, `model/solver.py`, `kratos/parameters.py`). |
 | `initial_materials.json` | The materials, plus the K0 variables | Written only when the first stage runs the K0 procedure (`kratos/deck_files.py`) |
 | `kratos_gui_units.json` | The unit system, for the labels of the results. Kratos does not read it. | The project (`kratos/deck_files.py`) |
-| `kratos_gui_prestress_workaround.py` | A temporary Kratos process that stops Kratos from adding an anchor's prestress again in each stage | Copied from `kratos/prestress_workaround.py`, only into a deck that carries a prestressed anchor into a later stage (`kratos/deck_files.py`) |
+| `kratos_gui_carried_stress.py` | A Kratos process that has Kratos measure a carried stress with the stiffness of the stage before, for a structure a stage makes of another material, and without the prestress of a prestressed anchor (that part is temporary) | Copied from `kratos/carried_stress.py`, only into a deck that needs it (`kratos/deck_files.py`) |
 
 ## Run Kratos and read the results
 

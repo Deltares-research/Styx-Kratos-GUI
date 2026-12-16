@@ -74,13 +74,13 @@ def test_the_three_input_files_are_written_under_the_deck_name(tmp_path):
 
 
 def test_a_process_file_of_the_deck_is_written_beside_it(tmp_path):
-    """The temporary prestress workaround is a Python process that Kratos imports from
-    the directory the deck runs in."""
-    deck = dict(DECK, process_files={"kratos_gui_prestress_workaround.py": "x = 1\n"})
+    """What a carried stress is measured with is a Python process that Kratos imports
+    from the directory the deck runs in."""
+    deck = dict(DECK, process_files={"kratos_gui_carried_stress.py": "x = 1\n"})
     written = calculation.write_deck(deck, tmp_path)
 
-    assert written[-1] == "kratos_gui_prestress_workaround.py"
-    assert (tmp_path / "kratos_gui_prestress_workaround.py").read_text(
+    assert written[-1] == "kratos_gui_carried_stress.py"
+    assert (tmp_path / "kratos_gui_carried_stress.py").read_text(
         encoding="utf-8") == "x = 1\n"
 
 
@@ -557,7 +557,8 @@ def test_a_stopped_run_ends_at_once_and_keeps_what_it_wrote(runs, monkeypatch):
 
     described = catalog.describe(directory)
     assert described["stopped"] is True
-    assert described["failed_at"] == {"index": 2, "of": 2, "name": "2_Dig"}
+    assert described["failed_at"] == {"index": 2, "of": 2, "name": "2_Dig",
+                                     "reason": "stopped"}
 
     assert calculation.running() is False and calculation.current_run() is None
     stand_in(monkeypatch, "pass")

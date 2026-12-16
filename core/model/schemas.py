@@ -22,7 +22,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Annotated, Any, Literal, NamedTuple
 
 from pydantic import (AfterValidator, BaseModel, Field, SerializerFunctionWrapHandler,
-                      computed_field, field_validator, model_serializer, model_validator)
+                      ValidationError, computed_field, field_validator, model_serializer,
+                      model_validator)
 
 from core.model import migration, polylines, regions, soil_models, solver, units
 
@@ -227,16 +228,14 @@ class Material(KratosPropertySet):
     @model_validator(mode="after")
     def _the_water_is_the_project_s(self) -> Material:
         """Every soil has the same water in its pores, so its density, bulk modulus and
-        viscosity are the project's (`Project.fluid`, `WaterLevel.specific_weight`),
-        written into every soil by the export. One a soil carried would be a second
-        water nobody sees."""
+        viscosity are the project's (`Project.fluid`), written into every soil by the
+        export. One a soil carried would be a second water nobody sees."""
         own = [name for name in soil_models.WATER if name in self.variables]
         if own:
             raise ValueError(
                 f"{', '.join(own)} belong{'s' if len(own) == 1 else ''} to the project's "
-                "water, not to a soil: set the water's specific weight on the water level, "
-                "its bulk modulus and viscosity under Water in the material window "
-                "(`kratos-cli fluid`)")
+                "water, not to a soil: set the water's unit weight, bulk modulus and "
+                "viscosity under Water in the material window (`kratos-cli fluid`)")
         return self
 
 
@@ -531,8 +530,13 @@ class LineLoad(Base):
     x0: float
     x1: float
     y: float
+    """The elevation at `x0`."""
+    y1: float | None = None
+    """The elevation at `x1` of a load on a sloping line: the straight line from
+    `(x0, y)` to `(x1, y1)`. None -- what every load saved before this field reads as --
+    is a level load at `y`."""
     thickness: float = Field(default=0.15, gt=0)
-    components: tuple[float, float]  # in-plane x/y, a force per length
+    components: tuple[float, float]  # in-plane x/y, a force per length along the line
     distribution: Literal["Uniform"] = "Uniform"
     active: bool = True
     derived_from: Ident | None = None
@@ -546,11 +550,28 @@ class LineLoad(Base):
     def _valid_condition(self) -> LineLoad:
         if self.x1 <= self.x0:
             raise ValueError("line load extents must be strictly increasing")
-        if not all(math.isfinite(value) for value in (self.x0, self.x1, self.y)):
+        if not all(math.isfinite(value) for value in (self.x0, self.x1, self.y, self.end_y)):
             raise ValueError("line load coordinates must be finite")
         if not all(math.isfinite(value) for value in self.components):
             raise ValueError("load components must be finite")
         return self
+
+    @property
+    def end_y(self) -> float:
+        """The elevation at `x1`."""
+        return self.y if self.y1 is None else self.y1
+
+    @property
+    def level(self) -> bool:
+        """Whether the load lies level, at `y` all the way."""
+        return self.end_y == self.y
+
+    def distance_to(self, x: float, y: float) -> float:
+        """How far `(x, y)` is from the loaded stretch, ends included."""
+        dx, dy = self.x1 - self.x0, self.end_y - self.y
+        t = ((x - self.x0) * dx + (y - self.y) * dy) / (dx * dx + dy * dy)
+        t = min(1.0, max(0.0, t))
+        return math.hypot(x - (self.x0 + t * dx), y - (self.y + t * dy))
 
 
 class SurfaceLoad(Base):
@@ -1178,10 +1199,16 @@ WATER_SPECIFIC_WEIGHT_SI = soil_models.WATER_SPECIFIC_WEIGHT_SI
 
 class Fluid(Base):
     """The water in every soil's pores: one for the whole project, as every soil holds
-    the same water. The export writes it into each soil as `BULK_MODULUS_FLUID` and
-    `DYNAMIC_VISCOSITY`, with `DENSITY_WATER` from the water's specific weight
-    (`WaterLevel.specific_weight`). In the project's units; None is water's at 20 C
-    (`soil_models.water`). Edited under Water in the material window."""
+    the same water. The export writes it into each soil as `DENSITY_WATER` (the specific
+    weight over g), `BULK_MODULUS_FLUID` and `DYNAMIC_VISCOSITY`. In the project's units;
+    None is water's at 20 C (`soil_models.water`). Edited under Water in the material
+    window, and in the Water properties window of the Flow conditions tab."""
+    specific_weight: float | None = Field(default=None, gt=0)
+    """The water's unit weight. None is water's 10 kN/m3 in whatever system the project
+    uses (`Project.water_specific_weight`). Besides `DENSITY_WATER`, read by a
+    `NormalLoad` in `"Hydrostatic"` mode (`core/kratos/parameters.py:_normal_load`) and
+    by every `WaterPressureCondition` (`_water_pressure`). A document saved before
+    2026-11-24 kept it on the water level (`migration.lift_water_weight`)."""
     bulk_modulus: float | None = Field(default=None, gt=0)
     dynamic_viscosity: float | None = Field(default=None, gt=0)
 
@@ -1193,12 +1220,8 @@ class WaterLevel(Base):
     # (js/viewport.js:201). It takes no part in the geometry booleans.
     margin: float = Field(default=3.0, ge=0)
     thickness: float = Field(default=0.06, gt=0)
-    specific_weight: float | None = Field(default=None, gt=0)
-    """In the project's units. None is water's 10 kN/m3 in whatever system the project
-    uses (`Project.water_specific_weight`). Read by a `NormalLoad` in `"Hydrostatic"` mode
-    (`core/kratos/parameters.py:_normal_load`) and by every `WaterPressureCondition`
-    (`_water_pressure`). One value for the whole project, the same way `y` is one
-    phreatic level -- not a per-load setting."""
+    # The water's specific weight is not the level's: it is the water's
+    # (`Fluid.specific_weight`), which a project with no water level has too.
 
 
 # ── Boundary conditions ─────────────────────────────────────────────────────
@@ -1246,12 +1269,59 @@ INTERPOLATE = "interpolate"
 """What `Project.soil_water` says for a soil whose water pressure is interpolated between
 the pressures of the soils above and below it: Kratos' `Interpolate_Line`."""
 
+DRY = "dry"
+"""What `Project.soil_water` says for a dry soil: no water in its pores, its water
+pressure held at zero in every stage it is dry (a fixed `Uniform` 0 on its nodes). In a
+groundwater flow stage a dry soil next to a wet one is a region of atmospheric pressure,
+which the water around it may drain into."""
+
+PHREATIC = ""
+"""What `Stage.soil_water` says for a soil that goes back to the phreatic line from that
+stage on: the empty string, which no condition's id can be. `Project.soil_water` has no
+need of it: a soil it does not name takes the phreatic line; a stage's missing entry
+means "as the stage before"."""
+
+SOIL_WATERS = (INTERPOLATE, DRY)
+"""The waters a soil can take that are no water line (`Project.soil_water`)."""
+
+RESERVED_IDS = (INTERPOLATE, DRY)
+"""What a soil's water can say that is no water line's id, so no water line may be called
+(`Project.water_lines`, which a soil's water names). No condition at all may be called
+`INTERPOLATE`, as before a water line could be told from another condition; `DRY` came
+later, and a condition called "dry" -- the Uniform 0 a dry model was told to add -- that
+is no water line keeps its name."""
+
 TARGET_ORDER = ("domain", "part", "face", "line", "point")
 """The order fixed conditions are written in, least specific first: where two act on
 one node, Kratos keeps the value written last, so the more specific target wins."""
 
-STAGED_CONDITIONS = ("displacement", "water_pressure", "seepage")
+STAGED_CONDITIONS = ("displacement", "water_pressure", "seepage", "flux")
 """The boundary condition kinds a stage switches on and off (`Project.stageable_keys`)."""
+
+STAGE_VALUES = {
+    "water_pressure": ("value", "reference_coordinate", "x_coordinates", "y_coordinates",
+                       "z_coordinates", "pressure_tension_cut_off"),
+    "flux": ("value",),
+    "displacement": ("fixed",),
+    "point": ("components",),
+    "line": ("components",),
+    "surface": ("components",),
+    "normal": ("pressure", "reference_coordinate"),
+}
+"""The fields of a boundary condition or a load a stage may give a value of its own
+(`Stage.condition_values`), by kind: its numbers -- a water pressure's values, a flux, the
+components a support holds, a load's force or pressure -- never what it is or where it
+acts. A seepage face and an impermeable line have none: a stage switches them on or off."""
+
+
+LOAD_NOUNS = {"point": "point load", "line": "line load", "surface": "surface load",
+              "normal": "normal load"}
+
+
+def valued_noun(record: Any) -> str:
+    """What a record a stage gives values (`STAGE_VALUES`) is called in a message: "line
+    load", "water pressure condition"."""
+    return LOAD_NOUNS.get(record.kind) or f"{record.kind.replace('_', ' ')} condition"
 
 
 class WaterPressureCondition(Base):
@@ -1364,8 +1434,8 @@ class WaterPressureCondition(Base):
                              "points of the line (x_coordinates and y_coordinates)")
         return self
 
-def _check_target(record: WaterPressureCondition | DisplacementCondition | SeepageCondition,
-                  noun: str) -> None:
+def _check_target(record: WaterPressureCondition | DisplacementCondition | SeepageCondition
+                  | FluxCondition | ImpermeableCondition, noun: str) -> None:
     """`on` and the one field it names, and none of the others: the target check both
     kinds of condition share."""
     named = {"face": record.face, "part": record.part, "points": record.points}
@@ -1436,8 +1506,8 @@ class DisplacementCondition(Base):
 
 
 SeepageTarget = Literal["face", "line"]
-"""Where a seepage face can be: a face of the domain, or a line drawn along the soil's
-outer boundary."""
+"""Where a seepage face or a flux can be: a face of the domain, or a drawn line -- along
+the soil's outer boundary for a seepage face, anywhere in the soil for a flux."""
 
 
 class SeepageCondition(Base):
@@ -1477,7 +1547,75 @@ class SeepageCondition(Base):
         return self
 
 
-AnyCondition = DisplacementCondition | WaterPressureCondition | SeepageCondition
+class FluxCondition(Base):
+    """A prescribed flux: water flowing into the soil through a line at a given rate --
+    rain on the crest, a recharge, a leaking pipe or a drain, or a pumped outflow.
+
+    `value` is a discharge per unit area of the line (a velocity), in the project's
+    length over its time (`core.model.units`): positive flows into the soil, negative out
+    of it. The deck writes a normal flux condition on each mesh edge of the target --
+    `PwNormalFluxCondition2D2N` in a groundwater flow deck, `UPwNormalFluxCondition2D2N`
+    in a coupled one (`2D3N` in a quadratic mesh) -- and sets Kratos' nodal
+    `NORMAL_FLUID_FLUX` on them (`core/kratos/parameters.py:_normal_flux`).
+
+    The target is `on` and the field it names, as for a `SeepageCondition`: the face
+    `face`, or the polyline `points` drawn in the 2D section. Unlike a seepage face's, the
+    line may run through the soil -- along a line between two soils, or across one:
+    there it is a line source, and the water it lets in leaves it to both sides, `value`
+    per unit area of the line in all (`core.kratos.writer._flux_conditions`). A 3D export
+    leaves it out with a warning. A stage switches it on and off, and may give it a value
+    of its own (`Stage.condition_values`).
+    """
+    id: Ident
+    name: str
+    kind: Literal["flux"] = "flux"
+    on: SeepageTarget
+    face: Face | None = None
+    part: str | None = None
+    points: list[tuple[float, float]] | None = None
+    value: float = 0.0
+    active: bool = True
+
+    @model_validator(mode="after")
+    def _usable(self) -> FluxCondition:
+        noun = f"flux condition {self.id!r}"
+        _check_target(self, noun)
+        if not math.isfinite(self.value):
+            raise ValueError(f"{noun} has a non-finite value")
+        return self
+
+
+class ImpermeableCondition(Base):
+    """An impermeable line: a screen in the soil that no water flows through, such as a
+    sealed sheet-pile screen or a clay cut-off. Water can only flow round it.
+
+    In a groundwater flow calculation only. The deck cuts the mesh along the polyline
+    `points`, drawn in the 2D section: each soil on either side of it gets nodes of its
+    own there, so the water pressure may jump across the line and nothing flows over
+    it (`core.kratos.writer._impermeable_cut`). Where the line stops inside the soil the
+    two sides meet in one node again, and the water flows round its end. Along the soil's
+    outer boundary a line cuts nothing: no water flows out there anyway. A coupled or
+    deformation calculation leaves it out, with a warning: cut without a contact the
+    soil would come apart. It acts in every stage, as the mesh it cuts is one for all of
+    them; no stage switches it.
+    """
+    id: Ident
+    name: str
+    kind: Literal["impermeable"] = "impermeable"
+    on: Literal["line"] = "line"
+    face: None = None
+    part: None = None
+    points: list[tuple[float, float]] | None = None
+    active: bool = True
+
+    @model_validator(mode="after")
+    def _usable(self) -> ImpermeableCondition:
+        _check_target(self, f"impermeable condition {self.id!r}")
+        return self
+
+
+AnyCondition = (DisplacementCondition | WaterPressureCondition | SeepageCondition
+                | FluxCondition | ImpermeableCondition)
 """Any one boundary condition, for a type annotation (`BoundaryCondition` is the same
 union, told apart by `kind` when a project is read)."""
 
@@ -1500,7 +1638,8 @@ def standard_conditions() -> list[AnyCondition]:
 
 
 BoundaryCondition = Annotated[DisplacementCondition | WaterPressureCondition
-                              | SeepageCondition, Field(discriminator="kind")]
+                              | SeepageCondition | FluxCondition | ImpermeableCondition,
+                              Field(discriminator="kind")]
 """One record of `Project.boundary_conditions`, told apart by its `kind`."""
 
 
@@ -1595,6 +1734,52 @@ class Stage(Base):
 
     activate: list[Ident] = Field(default_factory=list)
     deactivate: list[Ident] = Field(default_factory=list)
+
+    # The water of the stage, each a diff on the stage before as `activate` is: what it
+    # says holds from this stage on, until a later stage says otherwise. Resolved by
+    # `core.model.stages.water_in`, the one place that walks the chain for them.
+    phreatic_line: Ident | None = None
+    """The water line (`Project.water_lines`) that is the phreatic line from this stage on,
+    or None for the one the stage before has. Every other water line on in the stage is
+    a head line there, for the soils that take it. A stage that names none, and no stage
+    before it does, has the phreatic line the model has on in it
+    (`Project.phreatic_lines`)."""
+    soil_water: dict[str, str] = Field(default_factory=dict)
+    """The water a soil takes from this stage on, as `Project.soil_water` says it, over
+    what the stage before gave it: a water line's id, `INTERPOLATE`, `DRY`, or `PHREATIC`
+    for the phreatic line again. A soil it does not name keeps the water of the stage
+    before."""
+    soil_material: dict[str, Ident] = Field(default_factory=dict)
+    """The material a soil is made of from this stage on, over what the stage before
+    gave it: a soil part key (`Project.soil_part_keys`) to a material's id -- ground
+    improved, or replaced, in that stage. A soil it does not name keeps the material of
+    the stage before, and the first stage starts from the model as built's. A layer's or
+    a soil surface's entry is that of every piece of it with no entry of its own, as in
+    `soil_water`. Resolved by `core.model.stages.materials_in`; the deck gives each stage
+    whose soils differ a materials file of its own (`core.kratos.writer`)."""
+    structure_section: dict[Ident, Ident] = Field(default_factory=dict)
+    """The material a structure is made of from this stage on, over what the stage
+    before gave it: a sheet pile's, wall panel's, member's, anchor's or interface's id to
+    a section of its own kind's library (`Project.section_library`) -- a sheet pile or a
+    member a beam section, a wall panel a panel section, an anchor an anchor section, an
+    interface an interface section. As a soil's material (`soil_material`): a structure
+    it does not name keeps the material of the stage before, and the first stage starts
+    from the model as built's. Resolved by `core.model.stages.sections_in`; the deck
+    writes it into the materials file of the stage."""
+    anchor_prestress: dict[Ident, float] = Field(default_factory=dict)
+    """The prestress an anchor has from this stage on (`Anchor.prestress`, its
+    `TRUSS_PRESTRESS_PK2`), over what the stage before gave it: an anchor's id to a
+    stress -- an anchor tensioned, re-tensioned or released in that stage. An anchor it
+    does not name keeps the prestress of the stage before, and the first stage starts
+    from the anchor's own. Resolved by `core.model.stages.prestress_in`; the deck writes
+    it into the materials file of the stage, as it does `structure_section`. The anchor
+    is locked off at it: it starts the stage at that stress, whatever it carried before,
+    as an anchor installed in the stage does (`core.kratos.writer._Deck.tensioned`)."""
+    condition_values: dict[Ident, dict[str, Any]] = Field(default_factory=dict)
+    """The values a boundary condition or a load has from this stage on, over the ones of
+    the stage before: its id to some of its fields (`STAGE_VALUES`), so one water pressure
+    can be 10 kPa in one stage and 25 kPa in a later one, a phreatic line can drop, a
+    surcharge can grow, or a support can hold x alone from a stage on."""
 
     # The three the reference deck actually varies between its stages (see
     # plan sec 0.2). Their defaults are its initial stage's own values, so a stage that
@@ -1767,15 +1952,12 @@ class LayersUpdate(Base):
     # The plan extents, edited from the Selection explorer's Geometry rows. They ride
     # along so one request gets one validation of the resulting model.
     domain: Domain | None = None
-    # The phreatic level and the fluid's specific weight, edited from the same
-    # explorer. One object for the whole project, exactly like `domain`, and carried
+    # The phreatic level, edited from the same explorer. One object for the whole project, exactly like `domain`, and carried
     # here rather than on an endpoint of its own for the same reason: the water level
     # is validated against the model it belongs to, not on its own.
     #
-    # It is not merely cosmetic. Every hydrostatic water pressure condition and normal
-    # load with no level of its own is measured from `y` (`core.kratos.parameters.
-    # _water_pressure`, `_normal_load`), the specific weight scales all of them, and
-    # `core.kratos.materials` derives DENSITY_WATER from it.
+    # It is not merely cosmetic. Every hydrostatic normal load with no level of its own
+    # is measured from `y` (`core.kratos.parameters._normal_load`).
     water: WaterLevel | None = None
     # Custom soil bodies, so reassigning one's material is validated against the
     # same library in the same request.
@@ -2055,12 +2237,15 @@ class Project(Base):
     (`core.model.drafts`), which the record then keeps as its own. Only a hydrostatic
     normal load saved without a level still reads it at export."""
     fluid: Fluid = Field(default_factory=Fluid)
-    """The water in every soil's pores: its bulk modulus and viscosity. Its weight is
-    `water`'s (`water_specific_weight`)."""
+    """The water in every soil's pores: its unit weight, bulk modulus and viscosity
+    (`water_specific_weight`, `water_variables`)."""
     soil_water: dict[str, str] = Field(default_factory=dict)
     """The water each soil takes, for an aquifer under an aquitard: a soil part key
     (`soil_part_keys`: a layer, a body cut off one, or a custom soil part) to the id of a
-    head line (`head_lines`), or `INTERPOLATE`.
+    water line (`water_lines`) that acts as a head line for it, `INTERPOLATE`, or `DRY`.
+    This is the model as built; a stage may give a soil another water from then on
+    (`Stage.soil_water`, resolved by `core.model.stages.water_in`). An entry naming the
+    phreatic line of a stage is the phreatic line there.
 
     A soil that is not in it takes the phreatic line its stage has on (`phreatic_lines`),
     which is the water of the whole soil wherever it was drawn. A head line acts only on the soils
@@ -2082,7 +2267,7 @@ class Project(Base):
     """The gravitational acceleration g, in m/s2: both unit systems measure length in
     metres and time in seconds. The deck's self weight (`VOLUME_ACCELERATION`) is g, and
     the water's density is its specific weight over g (`water_variables`), so the water
-    pressures stay those of `WaterLevel.specific_weight` whatever g is. Whether the self
+    pressures stay those of `Fluid.specific_weight` whatever g is. Whether the self
     weight acts at all is the initial stage's (`core.model.stages.gravity`)."""
     mesh: MeshSettings = Field(default_factory=MeshSettings)
     custom_parts: list[CustomPart] = Field(default_factory=list)
@@ -2106,7 +2291,8 @@ class Project(Base):
         switches gravity itself (`migration.drop_gravity`), and one saved before 2026-11
         has flow stages with no absolute tolerance (`migration.flow_tolerance`). One
         saved before 2026-11-18 sets a phreatic line drawn on a line on that line only
-        (`migration.drawn_water_lines`)."""
+        (`migration.drawn_water_lines`), and one saved before 2026-11-24 keeps the
+        water's specific weight on the water level (`migration.lift_water_weight`)."""
         return migration.upgraded(value)
 
     @model_serializer(mode="wrap")
@@ -2268,7 +2454,9 @@ class Project(Base):
 
         Unstaged, every active line is on in the one stage there is. Staged, the first
         stage that has two on is named; a stage tree that does not linearise is the
-        stages' own error to say, so it is let through here."""
+        stages' own error to say, so it is let through here. A stage that names its
+        phreatic line, or follows one that does (`Stage.phreatic_line`), has the one it
+        names, and every other line is a head line there, so it has no two."""
         from core.model import stages        # which imports this module
 
         lines = [c for c in self.phreatic_lines() if c.active]
@@ -2281,6 +2469,9 @@ class Project(Base):
         except stages.StageError:
             return None
         for stage in order:
+            if any(each.phreatic_line is not None
+                   for each in stages._chain_to(self, stage)):
+                continue
             on = stages.active_parts(self, stage)
             both = [c.name for c in lines if c.id in on]
             if len(both) > 1:
@@ -2316,8 +2507,8 @@ class Project(Base):
     def water_specific_weight(self) -> float:
         """The water's specific weight in the project's units: the project's own, or
         10 kN/m3 in its system -- a dry model's materials still describe water."""
-        if self.water is not None and self.water.specific_weight is not None:
-            return self.water.specific_weight
+        if self.fluid.specific_weight is not None:
+            return self.fluid.specific_weight
         return units.from_si(WATER_SPECIFIC_WEIGHT_SI, units.SPECIFIC_WEIGHT,
                              self.unit_system)
 
@@ -2449,13 +2640,16 @@ class Project(Base):
                 + " and ".join(repr(name) for name in names) + f" are both on {where}: "
                 "switch one off there, or make it a head line (Head_Line) and give it to "
                 "its soils in Soil water")
-        if any(c.id == INTERPOLATE for c in self.boundary_conditions):
-            raise ValueError(f"a boundary condition cannot be called {INTERPOLATE!r}: a "
-                             "soil's water says that for interpolated")
+        reserved = sorted({c.id for c in self.boundary_conditions if c.id == INTERPOLATE}
+                          | {line.id for line in self.water_lines() if line.id in RESERVED_IDS})
+        if reserved:
+            raise ValueError(f"a {'water line' if reserved[0] == DRY else 'boundary condition'} "
+                             f"cannot be called {reserved[0]!r}: a soil's water says that for "
+                             + {INTERPOLATE: "interpolated", DRY: "a dry soil"}[reserved[0]])
         # What the soil or the line it named took with it goes too.
-        lines = {line.id for line in self.head_lines()}
+        lines = {line.id for line in self.water_lines()}
         self.soil_water = {key: water for key, water in self.soil_water.items()
-                           if key in soil and (water == INTERPOLATE or water in lines)}
+                           if key in soil and (water in SOIL_WATERS or water in lines)}
 
         # Interfaces are the one collection whose references are checked here rather
         # than left to blow up in the exporter: an interface names a section *and* a
@@ -2509,6 +2703,7 @@ class Project(Base):
             )
 
         self._check_stages()
+        self._check_stage_water()
 
         known = {m.id for m in self.materials}
         for layer in self.layers:
@@ -2519,6 +2714,14 @@ class Project(Base):
                 raise ValueError(
                     f"custom part {part.key} references unknown material {part.mat!r}"
                 )
+        # A material a stage makes a soil of is in use as a layer's is: deleting it is
+        # refused, naming the stage, rather than the stage quietly losing its soil.
+        for each in self.stages:
+            for soil_key, material in each.soil_material.items():
+                if material not in known:
+                    raise ValueError(
+                        f"stage {each.id!r} makes soil {soil_key} of unknown material "
+                        f"{material!r}")
         # Structures are placed against the *extent*, not the domain: a load or a pile
         # standing on a drawn embankment above `y_top` is on model geometry, and the
         # domain is only the layer block. See `Project.extent`.
@@ -2540,7 +2743,8 @@ class Project(Base):
                 )
             if load.kind == "line" and not (
                 extent.x0 <= load.x0 < load.x1 <= extent.x1
-                and extent.y_bottom <= load.y <= extent.y_top
+                and extent.y_bottom <= min(load.y, load.end_y)
+                and max(load.y, load.end_y) <= extent.y_top
             ):
                 raise ValueError(f"line load {load.id!r} lies outside the domain")
 
@@ -2620,6 +2824,7 @@ class Project(Base):
                         raise ValueError(
                             f"panel {panel.id!r} lies outside the domain at ({x}, {y}, {z})"
                         )
+        self._check_stage_sections()
         validate_layer_stack(self.layers)
 
         if self.dimension == 2:
@@ -2770,6 +2975,57 @@ class Project(Base):
 
     def interface_section(self, section_id: str) -> InterfaceSection:
         return next(s for s in self.interface_sections if s.id == section_id)
+
+    def sectioned_structures(self) -> dict[str, Beam | Panel | Member | Anchor
+                                           | SpaceAnchor | Interface]:
+        """Every structure that is made of a section, by id: the sheet piles, wall
+        panels and members, the anchors, and the interfaces -- what a stage may make of
+        another material (`Stage.structure_section`)."""
+        return {record.id: record
+                for record in [*self.beams, *self.anchors, *self.interfaces]}
+
+    def section_library(self, structure: Beam | Panel | Member | Anchor | SpaceAnchor
+                        | Interface) -> tuple[str, Sequence[BeamSection | PanelSection
+                                                          | AnchorSection
+                                                          | InterfaceSection]]:
+        """(its kind of section, as `section add` names it, the sections of that kind)
+        `structure` may be made of: a sheet pile and a member the beam sections, a wall
+        panel the panel sections, either kind of anchor the anchor sections, an interface
+        the interface sections. A structure takes a material of its own kind only."""
+        if isinstance(structure, Panel):
+            return "panel", list(self.panel_sections)
+        if isinstance(structure, (Beam, Member)):
+            return "beam", list(self.beam_sections)
+        if isinstance(structure, (Anchor, SpaceAnchor)):
+            return "anchor", list(self.anchor_sections)
+        return "interface", list(self.interface_sections)
+
+    def _check_stage_sections(self) -> None:
+        """The material each stage makes a structure of (`Stage.structure_section`) is a
+        section of that structure's own kind, and the prestress it gives an anchor
+        (`Stage.anchor_prestress`) a number. A structure that is gone takes its entries
+        with it, as a soil takes its material; a section a stage uses is in use as a
+        structure's is, so deleting it is refused, naming the stage."""
+        structures = self.sectioned_structures()
+        anchors = {anchor.id for anchor in self.anchors}
+        for stage in self.stages:
+            stage.structure_section = {key: section
+                                       for key, section in stage.structure_section.items()
+                                       if key in structures}
+            # An anchor that is gone takes its prestress with it, as it takes its material.
+            stage.anchor_prestress = {key: value
+                                      for key, value in stage.anchor_prestress.items()
+                                      if key in anchors}
+            for key, value in stage.anchor_prestress.items():
+                if not math.isfinite(value):
+                    raise ValueError(f"stage {stage.id!r} gives anchor {key} a prestress "
+                                     "that is not a number")
+            for key, section in stage.structure_section.items():
+                kind, library = self.section_library(structures[key])
+                if section not in {each.id for each in library}:
+                    raise ValueError(
+                        f"stage {stage.id!r} makes {key} of {section!r}, which is no "
+                        f"{kind} section")
 
     def interface_path(self, interface: Interface) -> list[tuple[float, float]]:
         """The polyline `interface` runs along: its own points, the whole of its pile,
@@ -3016,6 +3272,61 @@ class Project(Base):
                 raise ValueError(
                     f"stage {stage.id!r} names no such part: {', '.join(unknown)}"
                 )
+
+    def _check_stage_water(self) -> None:
+        """The water each stage gives (`Stage.phreatic_line`, `soil_water`,
+        `condition_values`) names real lines, soils and conditions, and its values make
+        records that hold. So does the material it makes a soil of (`soil_material`),
+        whose soil is pruned here as the water's is; its material is checked with the
+        layers'.
+
+        What a deleted line, soil or condition took with it goes, as it does from
+        `Project.soil_water`: a stage's phreatic line that is no water line any more is
+        the stage before's again. A value a condition of its kind does not have, or one
+        that makes it unusable -- a phreatic line whose x no longer increases -- is the
+        user's to fix, and refused."""
+        if not self.stages:
+            return
+        from core.model import stages        # which imports this module
+
+        lines = {line.id for line in self.water_lines()}
+        soil = set(self.soil_part_keys())
+        conditions = self.valued_records()
+        for stage in self.stages:
+            if stage.phreatic_line is not None and stage.phreatic_line not in lines:
+                stage.phreatic_line = None
+            stage.soil_water = {key: water for key, water in stage.soil_water.items()
+                                if key in soil and (water in SOIL_WATERS or water == PHREATIC
+                                                    or water in lines)}
+            # A soil a line no longer cuts off, or a deleted surface, takes its material
+            # with it, as it takes its water.
+            stage.soil_material = {key: mat for key, mat in stage.soil_material.items()
+                                   if key in soil}
+            kept: dict[str, dict[str, Any]] = {}
+            for id, fields in stage.condition_values.items():
+                condition = conditions.get(id)
+                if condition is None:
+                    continue
+                allowed = STAGE_VALUES.get(condition.kind, ())
+                stray = sorted(set(fields) - set(allowed))
+                if stray:
+                    raise ValueError(
+                        f"stage {stage.id!r} gives {valued_noun(condition)} {id!r} a "
+                        f"value of {', '.join(stray)}, which a stage cannot change"
+                        + (f"; it can change {', '.join(allowed)}" if allowed
+                           else "; switch it on or off instead"))
+                if fields:
+                    kept[id] = dict(fields)
+            stage.condition_values = kept
+        for stage in self.stages:
+            values = stages.stage_values(self, stage)
+            for id, fields in values.items():
+                try:
+                    stages.with_values(conditions[id], fields)
+                except ValidationError as failure:
+                    reason = "; ".join(error["msg"].removeprefix("Value error, ")
+                                       for error in failure.errors())
+                    raise ValueError(f"in stage {stage.id!r}: {reason}") from None
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -3342,6 +3653,14 @@ class Project(Base):
                 seen.add(condition.id)
                 keys.append(condition.id)
         return keys
+
+    def valued_records(self) -> dict[str, Any]:
+        """Every record a stage may give values of its own (`Stage.condition_values`), by
+        id: the boundary conditions, the loads and the normal loads."""
+        records: dict[str, Any] = {c.id: c for c in self.boundary_conditions}
+        for load in [*self.loads, *self.normal_loads]:
+            records.setdefault(load.id, load)
+        return records
 
     def _staged_parts_and_loads(self) -> list[str]:
         """`stageable_keys` without the conditions: the parts, then every load id."""

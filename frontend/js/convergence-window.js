@@ -34,7 +34,8 @@
    and `tests/e2e/test_convergence.py`).
 
    Its Save button saves what it shows, as `results convergence png | pdf | svg | csv`
-   from the command box does while it is open.
+   from the command box does while it is open. Its Calculation log button opens Kratos'
+   output for the same run (`calculation-log.js`).
    ══════════════════════════════════════════════════════════════════ */
 
 var App = window.App || {};
@@ -70,6 +71,9 @@ App.ConvergenceWindow = (function () {
       width: SIZE.width, height: SIZE.height,
       buttons: [
         { label: 'Save ▾', keepOpen: true, onClick: function () { saveMenu.toggle(); } },
+        // Kratos' own output for the run shown here (calculation-log.js).
+        { label: 'Calculation log', keepOpen: true,
+          onClick: function () { if (App.CalculationLog) App.CalculationLog.open(run); } },
         { label: 'Stop calculation', keepOpen: true,
           onClick: function () { if (App.Calculate) App.Calculate.askStop(); } },
         { label: 'Close', primary: true }
@@ -84,8 +88,9 @@ App.ConvergenceWindow = (function () {
     });
     handle.dialog.classList.add('dlg-convergence');
     var footButtons = handle.dialog.querySelectorAll('.dlg-foot .btn');
-    footButtons[1].classList.add('cv-stop');
-    footButtons[1].hidden = true;
+    footButtons[1].classList.add('cv-log');
+    footButtons[2].classList.add('cv-stop');
+    footButtons[2].hidden = true;
     // The same Save button as the plot window: a pick runs `results convergence png`
     // and the like, which saves what this window shows (see `App.ConvergencePlot`).
     // Before any run is shown there is nothing to save, and the command says so.
@@ -152,7 +157,7 @@ App.ConvergenceWindow = (function () {
                                              : 'The run has no log.');
     var failed = (ending && ending.stage) || data.failed_at;
     var byUser = !!((ending && ending.stopped) || data.stopped);
-    var stopped = failed ? (byUser ? 'Stopped by the user in stage ' : 'Stopped in stage ')
+    var stopped = failed ? (byUser ? 'Stopped by the user in stage ' : 'Failed in stage ')
                            + failed.index + ' of ' + failed.of
                            + (failed.name ? ', ' + P.tidy(failed.name) : '')
                 : byUser ? 'Stopped by the user' : '';

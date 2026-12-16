@@ -174,7 +174,8 @@ App.LivePatches = (function () {
       createSheetPile: is2d ? 'Create sheet pile…' : 'Create wall panel…',
       createMember: 'Create member…',
       createAnchor: is2d ? 'Create anchor…' : 'Create anchor in space…',
-      interface: 'Create interface…'
+      interface: 'Create interface…',
+      createLineLoad: is2d ? 'Create line load…' : 'Create surface load…'
     };
     Object.keys(labels).forEach(function (action) {
       ((App.RAILS && App.RAILS.structures) || []).forEach(function (tool) {
@@ -193,7 +194,13 @@ App.LivePatches = (function () {
   function nameSoilBodyActions(mode) {
     var noun = mode === '2d' ? 'surface' : 'volume';
     ((App.RAILS && App.RAILS.soil) || []).forEach(function (tool) {
-      if (tool && tool.action === 'createSoilVolume') tool.tip = 'Create soil ' + noun + '…';
+      if (!tool || tool.action !== 'createSoilVolume') return;
+      tool.tip = 'Create soil ' + noun + '…';
+      (tool.flyout || []).forEach(function (item) {
+        if (item.action === 'createSoilBodyByCoordinates') {
+          item.label = 'Soil ' + noun + ' by coordinates…';
+        }
+      });
     });
     (App.MENUS || []).forEach(function (menu) {
       (menu.items || []).forEach(function (item) {
@@ -201,6 +208,19 @@ App.LivePatches = (function () {
           item.label = 'Create soil ' + noun + '…';
         }
       });
+    });
+  }
+
+  /* Create soil surface… in 2D: the outline is clicked corner by corner in the
+     section, then the soil-surface window opens on those corners, so the name, the
+     material and any corner the click did not land exactly can be set before it is
+     built. Without the draw tool the window opens on its worked example. */
+  function drawSoilSurface() {
+    if (!App.SoilVolumeDialog) return;
+    if (!App.DrawInput) { App.SoilVolumeDialog.open(); return; }
+    App.DrawInput.start('polygon', {
+      noun: 'a soil surface',
+      onComplete: function (vertices) { App.SoilVolumeDialog.open(null, { vertices: vertices }); }
     });
   }
 
@@ -659,9 +679,10 @@ App.LivePatches = (function () {
     });
   }
 
-  /* ── The Model explorer in Staged construction mode ──────────────────────
-     The row's checkbox stops being "shown" and becomes "in the model in the selected
-     stage". Ticking or unticking edits that stage alone
+  /* ── The Model explorer in the tabs that follow the stage ────────────────
+     In Soil, Structures and Flow conditions (`App.Stages.followsStage`) the row's
+     checkbox stops being "shown" and becomes "in the model in the stage chosen beside
+     the tabs". Ticking or unticking edits that stage alone
      (`App.Stages.setActive`): the other stages keep what they had, and a stage added
      afterwards starts with the state of the one before it. Every part keeps its row and
      its checkbox in every stage, so a part an earlier stage took out can be put back
@@ -673,7 +694,7 @@ App.LivePatches = (function () {
      so what this stage decided stands out from what it was handed. */
   function addStageChecks(mode) {
     var host = document.getElementById('tree-model');
-    if (!host || mode !== 'staged' || !App.Stages || !App.PartColors) return;
+    if (!host || !App.Stages || !App.Stages.followsStage(mode) || !App.PartColors) return;
     if (!selectedStageId()) return;
     var stageable = App.Stages.stageableKeys(App.PROJECT);
     var rows = host.querySelectorAll('.tree-row');
@@ -716,9 +737,9 @@ App.LivePatches = (function () {
      and a click switches it. It is not the eye: a condition is not drawn until the
      user selects its row or picks Show on it, so a box meaning "drawn" would be empty
      on every condition the model uses. The group row switches every condition under
-     it and shows a dash while they differ. In Staged construction a condition row --
-     support or water pressure -- keeps its stage check (addStageChecks), which says
-     more: in the model in the selected stage. */
+     it and shows a dash while they differ. In a tab that follows the stage a condition
+     row -- support or water pressure -- has its stage check (addStageChecks) instead,
+     which says more: in the model in the selected stage. */
   function addConditionChecks(mode) {
     var host = document.getElementById('tree-model');
     if (!host || !App.BoundaryConditions) return;
@@ -739,7 +760,8 @@ App.LivePatches = (function () {
   function conditionIdsUnder(node) {
     var isCondition = App.BoundaryConditions.isConditionKey;
     if (isCondition(node.obj)) return [node.obj];
-    if (node.obj !== 'group:conditions') return [];
+    if (node.obj !== 'group:conditions_mechanical'
+        && node.obj !== 'group:conditions_water') return [];
     return (node.children || []).map(function (child) { return child.obj; })
       .filter(isCondition);
   }
@@ -765,11 +787,11 @@ App.LivePatches = (function () {
   function syncStageChecks() {
     if (typeof document === 'undefined') return;
     var host = document.getElementById('tree-model');
-    if (!host || !App.state || App.state.mode !== 'staged') return;
+    if (!host || !App.state || !App.Stages.followsStage(App.state.mode)) return;
     var stage = selectedStageId();
     var present = !!host.querySelector('.stage-check');
     if (!!stage !== present) {
-      if (App.Explorer) App.Explorer.mountTree('staged');
+      if (App.Explorer) App.Explorer.mountTree(App.state.mode);
       return;
     }
     paintStageChecks();
@@ -850,20 +872,18 @@ App.LivePatches = (function () {
 
   /* The boundary conditions come in two groups, each in its own mode: the
      mechanical ones (supports) in Structures, the flow ones (water pressure, seepage
-     face) in Flow conditions. Each mode has a button that opens the window of one new
-     condition of its group, and one that opens the window of all of its group.
-     The rail button of the boundary conditions, in Structures mode. A new
-     object each call: a rail item is one button, and the dimension gate below sets each
-     flyout's items on their own. */
+     face) in Flow conditions. Each mode has a button that opens the window of all of
+     its group.
+     The rail button of the boundary conditions, in Structures mode. Like the Loads
+     button, its menu opens while the pointer rests on it (`hoverFlyout`), and a click
+     opens that menu too: the condition is always picked from it. A new object each
+     call: a rail item is one button, and the dimension gate below sets each flyout's
+     items on their own. */
   function conditionTool() {
     return {
       icon: 'prescribed', action: 'createBoundaryCondition',
-      tip: 'Create boundary condition',
+      tip: 'Boundary conditions', hoverFlyout: true,
       flyout: [
-        { icon: 'prescribed', label: 'Create boundary condition…',
-          action: 'createBoundaryCondition' },
-        { icon: 'conditionlist', label: 'Mechanical boundary conditions…',
-          action: 'mechanicalConditions' },
         { icon: 'prescribed', label: 'Line prescribed displacement',
           action: 'createSupportLine' },
         { icon: 'prescribed', label: 'Point prescribed displacement',
@@ -872,17 +892,132 @@ App.LivePatches = (function () {
     };
   }
 
+  /* The loads, one rail button: a point load, a line load and a normal load, each
+     drawn on a line of the model in the 2D section (js/model-lines.js), and the solid
+     model's surface load. A drawn load's window opens on what was drawn, where its
+     coordinates can still be typed, so there is no "by coordinates" entry. Its menu
+     opens while the pointer rests on the button (`hoverFlyout`, wireHoverFlyouts) --
+     there is no corner to aim for. A new object each call, as `conditionTool`'s. */
+  var LOADS_ACTION = 'loads';
+
+  function loadsTool() {
+    return { icon: 'load', tip: 'Loads', action: LOADS_ACTION, hoverFlyout: true,
+             flyout: [
+               { icon: 'pointload', label: 'Draw point load', action: 'createPointLoad' },
+               { icon: 'load', label: 'Draw line load (2D section)', action: 'createLineLoad',
+                 loadKind: 'line' },
+               { icon: 'normalload', label: 'Draw normal load', action: 'createNormalLoad' },
+               '-',
+               { icon: 'surface', label: 'Surface load (3D)', action: 'createSurfaceLoad' } ] };
+  }
+
+  /* A rail tool marked `hoverFlyout` opens its menu as the pointer enters it, and the
+     menu closes a moment after the pointer has left both the button and the menu. The
+     frozen rail (js/toolbars.js) opens a flyout only from the button's corner or on a
+     long press; this is added after each mount, the buttons matched positionally as
+     gateRail matches them. A click on the button, or the `loads` action, opens the same
+     menu, for a pointer or a keyboard that did not hover first. The Loads and the
+     boundary condition buttons are such tools. */
+  var HOVER_CLOSE_MS = 250;
+  var railFlyout = { menu: null, button: null, timer: null };
+
+  function railFlyoutOpen() { return !!(railFlyout.menu && railFlyout.menu.parentNode); }
+
+  function markRailActive(button) {
+    var rail = document.getElementById('toolrail');
+    if (rail) {
+      rail.querySelectorAll('.rail-btn').forEach(function (b) { b.classList.remove('active'); });
+    }
+    button.classList.add('active');
+  }
+
+  function openRailFlyout(button, tool) {
+    clearTimeout(railFlyout.timer);
+    if (railFlyoutOpen() && railFlyout.button === button) return;
+    if (App.UI.hideTip) App.UI.hideTip();
+    App.UI.closePopups(0);
+    var r = button.getBoundingClientRect();
+    var menu = App.Menu.build(tool.flyout, function (item) {
+      if (item.action) App.runAction(item);
+      markRailActive(button);
+    });
+    menu.addEventListener('mouseenter', function () { clearTimeout(railFlyout.timer); });
+    menu.addEventListener('mouseleave', closeRailFlyoutSoon);
+    App.UI.popup(menu, r.right - 2, r.top + 4);
+    railFlyout.menu = menu;
+    railFlyout.button = button;
+  }
+
+  function closeRailFlyoutSoon() {
+    clearTimeout(railFlyout.timer);
+    railFlyout.timer = setTimeout(function () {
+      if (railFlyoutOpen()) App.UI.closePopups(0);
+      railFlyout.menu = null;
+      railFlyout.button = null;
+    }, HOVER_CLOSE_MS);
+  }
+
+  function wireHoverFlyouts(mode) {
+    var rail = document.getElementById('toolrail');
+    if (!rail) return;
+    var tools = (App.RAILS || {})[mode || (App.state || {}).mode] || [];
+    var buttons = rail.querySelectorAll('.rail-btn');
+    var i = 0;
+    tools.forEach(function (tool) {
+      if (tool === '-') return;
+      var button = buttons[i++];
+      if (!button || !tool.hoverFlyout || !tool.flyout) return;
+      button.addEventListener('mouseenter', function () {
+        if (!button.disabled) openRailFlyout(button, tool);
+      });
+      button.addEventListener('mouseleave', closeRailFlyoutSoon);
+      // A click anywhere on it, its corner too, opens this same menu: captured ahead
+      // of the frozen handler, which would open an untracked copy that stays open.
+      button.addEventListener('click', function (e) {
+        e.stopImmediatePropagation();
+        if (!button.disabled) openRailFlyout(button, tool);
+      }, true);
+      // And the frozen long press, which would open such a copy too.
+      button.addEventListener('mousedown', function (e) { e.stopImmediatePropagation(); }, true);
+    });
+  }
+
+  /* The `loads` action: the menu of the Loads button, opened from a click on it. */
+  function openLoadsFlyout() {
+    var button = document.querySelector('#toolrail .rail-btn[data-action="' + LOADS_ACTION + '"]');
+    var tool = (((App.RAILS || {}).structures) || []).filter(function (t) {
+      return t && t.action === LOADS_ACTION;
+    })[0];
+    if (button && tool) openRailFlyout(button, tool);
+  }
+
   /* The Structures rail button of the window of all mechanical conditions. */
   function mechanicalConditionsTool() {
     return { icon: 'conditionlist', tip: 'Mechanical boundary conditions…',
              action: 'mechanicalConditions' };
   }
 
-  /* The Flow conditions rail and menu: the water pressure conditions. The frozen
-     "Create water level" draws nothing -- the water level is the `water` command and
-     its explorer row -- so the rail's water tools are the conditions' instead: a new
-     flow condition in its window, one drawn along a line or at a point, and the
-     window of them all. */
+  /* The Flow conditions rail and menu. The frozen "Create water level" draws nothing --
+     the water level is the `water` command and its explorer row -- so it is the water
+     line tool instead: the first line drawn is the phreatic line, the next ones head
+     lines. Then a flow boundary condition drawn on a line of the soil -- its boundary,
+     or a line between two soils: one point clicked is a condition at that point, more a
+     line through them (seepage, flux, impermeable, hydrostatic or uniform) -- a uniform
+     pressure on a soil, the window of them all, and the water's own properties -- the
+     Water box of the Soil materials window, on its own (App.MaterialSets.openWater). A
+     new condition of any kind in its window is in the menu. */
+  var FLOW_TOOLS = [
+    { icon: 'watercondition', tip: 'Create flow boundary condition: click one point on a '
+      + 'line of the soil for a point, more for a line; right-click or Enter to finish -- '
+      + 'seepage, flux, impermeable, hydrostatic or uniform',
+      action: 'createFlowBoundary' },
+    { icon: 'water', tip: 'Uniform soil pressure: click a soil, give its water pressure',
+      action: 'createSoilPressure' },
+    { icon: 'conditionlist', tip: 'Flow boundary conditions…', action: 'flowConditions' },
+    { icon: 'waterproperties', tip: 'Water properties…: unit weight, bulk modulus and '
+      + 'viscosity of the water in every soil', action: 'waterProperties' }
+  ];
+
   function installBoundaryConditionTools() {
     var flow = (App.RAILS || {}).flow;
     if (flow && !flow.some(function (tool) { return tool && tool.action === 'flowConditions'; })) {
@@ -890,34 +1025,30 @@ App.LivePatches = (function () {
       flow.forEach(function (tool) {
         if (tool && tool.icon === 'waterlevel' && !tool.action) {
           drawTool = tool;
-          tool.action = 'createWaterPressureLine';
-          tool.tip = 'Create water pressure line';
-          tool.flyout = [
-            { icon: 'waterlevel', label: 'Water pressure line',
-              action: 'createWaterPressureLine' },
-            { icon: 'waterlevel', label: 'Water pressure point',
-              action: 'createWaterPressurePoint' },
-            { icon: 'waterlevel', label: 'Seepage line',
-              action: 'createSeepageLine' }
-          ];
+          tool.action = 'drawWaterLine';
+          tool.tip = 'Draw water line: the first is the phreatic line, the next ones head '
+            + 'lines';
         }
       });
-      // New in its window, then drawn, then the window of them all.
-      var at = drawTool ? flow.indexOf(drawTool) : Math.min(2, flow.length);
-      flow.splice(at, 0, { icon: 'watercondition', tip: 'Create flow boundary condition…',
-                           action: 'createFlowCondition' });
-      flow.splice(at + (drawTool ? 2 : 1), 0, { icon: 'conditionlist',
-                                                tip: 'Flow boundary conditions…',
-                                                action: 'flowConditions' });
+      var at = drawTool ? flow.indexOf(drawTool) + 1 : Math.min(2, flow.length);
+      FLOW_TOOLS.forEach(function (tool, i) {
+        flow.splice(at + i, 0, JSON.parse(JSON.stringify(tool)));
+      });
     }
     var menus = App.MENUS || [];
     var flowMenu = menus.filter(function (m) { return m.label === 'Flow conditions'; })[0];
     if (flowMenu && !flowMenu.items.some(function (i) { return i && i.action === 'flowConditions'; })) {
       flowMenu.items.unshift(
-        { label: 'Create flow boundary condition…', icon: 'watercondition',
+        { label: 'Create flow boundary condition', icon: 'watercondition',
+          action: 'createFlowBoundary' },
+        { label: 'Uniform soil pressure', icon: 'water', action: 'createSoilPressure' },
+        '-',
+        { label: 'New flow condition…', icon: 'watercondition',
           action: 'createFlowCondition' },
         { label: 'Flow boundary conditions…', icon: 'conditionlist',
-          action: 'flowConditions' }, '-');
+          action: 'flowConditions' },
+        { label: 'Water properties…', icon: 'waterproperties', action: 'waterProperties' },
+        '-');
     }
     var structuresMenu = menus.filter(function (m) { return m.label === 'Structures'; })[0];
     var items = structuresMenu ? structuresMenu.items : [];
@@ -927,9 +1058,6 @@ App.LivePatches = (function () {
         item.icon = 'conditionlist';
         item.action = 'mechanicalConditions';
         item.sub = false;
-        items.splice(items.indexOf(item), 0, { label: 'Create boundary condition…',
-                                               icon: 'prescribed',
-                                               action: 'createBoundaryCondition' });
       }
     });
   }
@@ -1135,14 +1263,18 @@ App.LivePatches = (function () {
       { label: 'Rename…', action: 'renameObject' },
       { label: 'Delete', icon: 'delete', action: 'deleteObject', disabled: kind === 'body' }
     ];
+    // A load's or a condition's values in the stage the tab shows.
+    var values = stageValueRow(key);
     App.Menu.openAt([
       { label: 'Zoom to object', icon: 'zoomfit', action: 'zoomFit' },
       { label: App.Viewport.isVisible(key) ? 'Hide' : 'Show', icon: 'eye' },
       '-'
     ].concat(edits, [
-      '-',
+      '-'
+    ], values ? [values] : [], [
       { label: 'Properties…', icon: 'settings' }
     ]), event.clientX, event.clientY, function (it) {
+      if (it.action === 'stageValues') return openStageValues(it.conditionKey, it.stageId);
       if (it.action === 'deleteObject') return deleteObject(kind, key);
       if (it.action === 'renameObject') return renameObject(kind, key);
       if (it.action === 'deleteOwner') return deleteBodyOwner(key);
@@ -1173,17 +1305,23 @@ App.LivePatches = (function () {
      solid model alone. `createSheetPile` is not here: it makes the wall of whichever
      dimension is open. */
   var THREE_D_ONLY = ['viewFront', 'viewTop', 'viewSide', 'viewIso',
-                      'toggleProjection', 'navRotate', 'createMember'];
+                      'toggleProjection', 'navRotate', 'createMember', 'createSurfaceLoad'];
 
   /* And the mirror of it. An interface is a zero-thickness contact along a line in
      the section: every reference deck that has one is plane strain, and the 3D
      element is a surface with a different node layout and no fixture to pin it. */
   /* The rulers measure two named axes of one plane. In 3D the screen edges are three
      axes mixed by the orbit, so a number on an edge would be a number for nothing. */
-  var TWO_D_ONLY = ['interface', 'createNormalLoad', 'drawLine', 'createLineByCoordinates',
+  /* A point load and a normal load are plane strain; a line load is too, but its tool
+     makes a surface load in the solid model (`createLineLoad`), so it is not gated. */
+  var TWO_D_ONLY = ['interface', 'createNormalLoad',
+                    'createPointLoad',
+                    'drawLine',
+                    'drawSoilSurface',
                     'toggleRuler', 'createSupportLine',
                     'createSupportPoint', 'createWaterPressureLine',
-                    'createWaterPressurePoint', 'createSeepageLine'];
+                    'createWaterPressurePoint', 'createSeepageLine',
+                    'drawWaterLine', 'createFlowBoundary', 'createSoilPressure'];
 
   function availableIn2D(action) { return THREE_D_ONLY.indexOf(action) < 0; }
 
@@ -1246,7 +1384,9 @@ App.LivePatches = (function () {
        drawPoint          draws a point, which the server then refuses: the creation
                           recipes (core/geometry/primitives.py) have no `point` kind.
        drawPolygon        "Create surface": a flat surface with no material. The mesh
-                          leaves it out, with a note, so Kratos never sees it.
+                          leaves it out, with a note, so Kratos never sees it. Drawing
+                          a surface is Soil > Create soil surface… now, which asks for
+                          the material once the outline is drawn.
        drawBox,           a solid with no material, and the Selection explorer offers
        drawCylinder,      no way to give it one: the deck gets a body that no material
        importModel        is assigned to. Soil comes from Soil > Create soil surface…,
@@ -1392,9 +1532,7 @@ App.LivePatches = (function () {
       }));
       // A soil's row in Flow conditions: the water it takes, as in the viewport.
       return openAt(withSoilWaterRows(kept, key), x, y, function (item) {
-        if (item && item.action === 'soilWater') {
-          return App.BoundaryConditions.setSoilWater(item.soilKey, item.soilWater);
-        }
+        if (runWaterItem(item)) return null;
         if (onPick) return onPick(item);
         return App.runAction(item);
       });
@@ -1413,10 +1551,12 @@ App.LivePatches = (function () {
      tools. Groups become the separators the rail draws between them. */
   var STRUCTURES_RAIL_GROUPS = [
     ['select', 'selectmulti'],
+    // What the structures are made of, as the Soil rail opens on the soil materials.
+    ['structureMaterials'],
     ['drawLine'],
     ['plate', 'beam', 'embedded', 'createSheetPile', 'createMember', 'createAnchor',
      'interface'],
-    ['createLoad', 'createBoundaryCondition', 'mechanicalConditions'],
+    [LOADS_ACTION, 'createBoundaryCondition', 'mechanicalConditions'],
     ['tunnel']
   ];
 
@@ -1576,13 +1716,19 @@ App.LivePatches = (function () {
       menuItemsFor(action).forEach(function (item) { item.disabled = !is2d; });
     });
 
+    // The Loads tool's menu: drawn and typed point, line and normal loads are plane
+    // strain, a surface load is the solid model's.
     (((App.RAILS || {}).structures || []).filter(function (tool) {
-      return tool && tool.icon === 'load';
-    })[0] || { flyout: [] }).flyout.forEach(function (item) {
-      // A normal load is plane strain like an interface, and carries no loadKind to
-      // sort it by -- see TWO_D_ONLY, which gates its menu twin the same way.
-      if (item.action === 'createNormalLoad') { item.disabled = !is2d; return; }
-      item.disabled = is2d ? item.loadKind === 'surface' : item.loadKind !== 'surface';
+      return tool && tool.action === LOADS_ACTION;
+    })).forEach(function (tool) {
+      (tool.flyout || []).forEach(function (item) {
+        if (!item || typeof item !== 'object') return;
+        if (TWO_D_ONLY.indexOf(item.action) >= 0 || item.loadKind === 'line') {
+          item.disabled = !is2d;
+        } else {
+          item.disabled = THREE_D_ONLY.indexOf(item.action) >= 0 ? !!is2d : false;
+        }
+      });
     });
     // A support drawn along a line or at a point is plane strain; the windows are not.
     ['structures', 'mesh'].forEach(function (mode) {
@@ -1600,6 +1746,14 @@ App.LivePatches = (function () {
     })[0] || {}).flyout || [];
     sheetPile.forEach(function (item) {
       item.disabled = item.beamKind === 'beam' ? !is2d : !!is2d;
+    });
+
+    // An outline is drawn in the section; a 3D body has no plane to draw it on, so
+    // there it is typed. Greyed rather than dropped: the flyout is mounted once.
+    (((App.RAILS || {}).soil || []).filter(function (tool) {
+      return tool && tool.action === 'createSoilVolume';
+    })[0] || { flyout: [] }).flyout.forEach(function (item) {
+      item.disabled = TWO_D_ONLY.indexOf(item.action) >= 0 ? !is2d : false;
     });
 
     // Neither structure tool is gated by dimension any more: each dimension has its
@@ -2296,10 +2450,12 @@ App.LivePatches = (function () {
       App.Menu.openAt = function (items, x, y, onPick) {
         App.Menu.openAt = openAt;
         openAt(gateViewportItems(withPictureRows(withSoilWaterRows(
-          withStageRows(withLabelRows(items), key), key))), x, y, function (item) {
-          if (item && item.action === 'soilWater') {
-            return App.BoundaryConditions.setSoilWater(item.soilKey, item.soilWater);
+          withStageRows(withIntersectRows(withLabelRows(items), key), key), key))),
+               x, y, function (item) {
+          if (item && item.action === 'intersectSurface') {
+            return intersectSurfaces(item.surfaceKey, item.otherKey);
           }
+          if (runWaterItem(item)) return null;
           if (item && item.action === 'stageActivate') {
             return switchPartInStage(item.stageKey, true);
           }
@@ -2374,6 +2530,9 @@ App.LivePatches = (function () {
      same thing -- so the reply replaces the list rather than the request confirming
      it. On a refusal the project is reloaded, which is what puts the panel back in
      step after an edit that could not be kept. */
+  /* For the water edits a stage makes (js/boundary-conditions.js). */
+  App.saveStages = function (list, note) { return saveStages(list, note); };
+
   function saveStages(list, note) {
     return App.Api.patch('/api/project/stages', { stages: list })
       .then(function (response) {
@@ -2384,11 +2543,17 @@ App.LivePatches = (function () {
         stageRun = null;
         if (note) App.Command.ok(note);
         mountLiveStages();
+        // What a stage gives the selected record -- its values, whether it is on -- is
+        // what the Selection explorer shows.
+        remountSelection();
         return App.Viewport.refresh();
       })
       .catch(function (error) {
         App.Command.err(error.message);
-        return App.Model.load().then(mountLiveStages);
+        return App.Model.load().then(function () {
+          mountLiveStages();
+          remountSelection();
+        });
       });
   }
 
@@ -2409,6 +2574,18 @@ App.LivePatches = (function () {
       return App.Stages.removed(App.PROJECT, selected);
     }, 'Stage deleted.', 'deleteStage', 'The initial stage is always there.']
   ];
+
+  /* Save `list`, an edit of the stages, with the stage it makes (if any) selected: a
+     stage just made is the one to fill in next. After a delete, selectedStageId falls
+     back to the first. */
+  function saveSelectingNew(list, note) {
+    var before = ((App.PROJECT && App.PROJECT.stages) || []).map(function (stage) {
+      return stage.id;
+    });
+    var made = list.filter(function (stage) { return before.indexOf(stage.id) < 0; })[0];
+    if (made) App.state.phase = made.id;
+    return saveStages(list, note);
+  }
 
   /* The stage buttons, added to `bar`: the same in the Stages panel and the Stages
      window. Each acts on the stage selected when it is clicked. `saved`, if given,
@@ -2432,15 +2609,7 @@ App.LivePatches = (function () {
           App.Command.err(spec[5]);
           return;
         }
-        var before = ((App.PROJECT && App.PROJECT.stages) || []).map(function (stage) {
-          return stage.id;
-        });
-        var list = spec[2](selected);
-        // A stage just made is the one to fill in next, so it is selected; after a
-        // delete, selectedStageId falls back to the first.
-        var made = list.filter(function (stage) { return before.indexOf(stage.id) < 0; })[0];
-        if (made) App.state.phase = made.id;
-        var done = saveStages(list, spec[3]);
+        var done = saveSelectingNew(spec[2](selected), spec[3]);
         if (saved) done.then(saved);
       });
       bar.appendChild(button);
@@ -2481,8 +2650,8 @@ App.LivePatches = (function () {
     return wrap;
   }
 
-  /* In Staged construction a click on a part in the viewport selects it, and nothing
-     more: switching a part in or out of a stage is asked for by name, with a right
+  /* In a tab that follows the stage a click on a part in the viewport selects it, and
+     nothing more: switching a part in or out of a stage is asked for by name, with a right
      click (Activate / Deactivate in the viewport menu) or with the part's check box in
      the Model explorer. A click that also switched the part made every look at a part
      an edit, and one that could switch a part off but not reliably back on.
@@ -2491,8 +2660,8 @@ App.LivePatches = (function () {
      stages keep what they had. */
   function stagePartKey(key) {
     if (!key || !App.PROJECT || App.PROJECT.deck) return null;
-    if (!App.state || App.state.mode !== 'staged') return null;
-    if (!(App.PROJECT.stages || []).length || !App.Stages) return null;
+    if (!App.state || !App.Stages || !App.Stages.followsStage(App.state.mode)) return null;
+    if (!(App.PROJECT.stages || []).length) return null;
     return App.Stages.stageableKeys(App.PROJECT).indexOf(key) >= 0 ? key : null;
   }
 
@@ -2516,32 +2685,294 @@ App.LivePatches = (function () {
                       + (stageById(stage) || {}).name + '.');
   }
 
-  /* The viewport menu's two rows for a stageable part, in Staged construction: the
+  /* The viewport menu's two rows for a stageable part, in a tab that follows the stage: the
      state the part does not have in the selected stage is offered, the other greyed,
      so the menu also says which one it is in. */
   /* A soil right-clicked in Flow conditions: the water it takes, a submenu of the
-     phreatic line, each head line and interpolated, the one it takes now ticked -- the
-     same choice as its row of Soil water in the Boundary conditions window
-     (`App.BoundaryConditions.soilWaterMenu`). */
+     phreatic line, each head line, interpolated and dry, the one it takes now ticked --
+     the same choice as its row of Soil water in the Boundary conditions window
+     (`App.BoundaryConditions.soilWaterMenu`) -- and a uniform pressure of its own. In a
+     staged project, in Flow conditions as in Calculation settings, the water is the
+     selected stage's, from it on (`Stage.soil_water`).
+
+     A water line right-clicked: in a staged project, in Flow conditions as in
+     Calculation settings, the phreatic line from the selected stage
+     (`Stage.phreatic_line`); in an unstaged one, Make phreatic line (the model as
+     built's, `kratos-cli boundary phreatic`). And a condition or a load with
+     values a stage may change: its values in the selected stage (`stageValueRow`). */
+  function waterMode() {
+    var mode = App.state && App.state.mode;
+    if (!App.PROJECT || App.PROJECT.deck || !App.BoundaryConditions) return null;
+    if (mode === 'flow') return 'flow';
+    if (mode === 'staged' && selectedStageId()) return 'staged';
+    return null;
+  }
+
   function soilWaterKey(key) {
     var BC = App.BoundaryConditions;
-    if (!key || !App.PROJECT || App.PROJECT.deck || !BC || !BC.soilWaterMenu) return null;
-    if (!App.state || App.state.mode !== 'flow') return null;
+    if (!key || !waterMode() || !BC.soilWaterMenu) return null;
     return BC.soilPartKeys(App.PROJECT).indexOf(key) >= 0 ? key : null;
   }
 
   function withSoilWaterRows(items, key) {
-    var soil = soilWaterKey(key);
-    if (!soil) return items;
+    var mode = waterMode();
     var BC = App.BoundaryConditions;
-    var choices = BC.soilWaterMenu(App.PROJECT, soil);
-    var now = choices.filter(function (choice) { return choice.checked; })[0];
-    var rows = [
-      { label: 'Water: ' + (now ? now.label : 'phreatic line'), sub: choices },
-      '-'
-    ];
+    var rows = [];
+    var soil = soilWaterKey(key);
+    // Both tabs show the stage chosen beside the tabs: in a staged project the water a
+    // soil takes, and the phreatic line, are that stage's (and the stages after it).
+    var stage = mode ? selectedStageId() : null;
+    var stageName = stage ? (stageById(stage) || {}).name || stage : '';
+    if (soil) {
+      var choices = BC.soilWaterMenu(App.PROJECT, soil, stage);
+      // A uniform pressure of its own is a condition, drawn in Flow conditions only.
+      if (stage && mode === 'flow') {
+        choices.push('-', { label: 'Uniform pressure…', action: 'soilPressure', soilKey: soil });
+      }
+      var now = choices.filter(function (choice) { return choice && choice.checked; })[0];
+      rows.push({ label: (stage ? 'Water from ' + stageName + ': ' : 'Water: ')
+                    + (now ? now.label : 'phreatic line'), sub: choices }, '-');
+    }
+    var record = mode && key ? BC.find(key, App.PROJECT) : null;
+    if (record && BC.waterLines([record]).length) {
+      if (!stage) {
+        var phreatic = record.fluid_pressure_type === 'Phreatic_Multi_Line';
+        rows.push({ label: phreatic ? 'The phreatic line' : 'Make phreatic line',
+                    action: 'makePhreatic', conditionKey: record.id, disabled: phreatic,
+                    checked: phreatic });
+      } else {
+        var water = App.Stages.waterIn(App.PROJECT, stage);
+        var already = !!water.phreatic && water.phreatic.id === record.id;
+        rows.push({ label: 'Phreatic line from ' + stageName, action: 'stagePhreatic',
+                    conditionKey: record.id, stageId: stage, checked: already,
+                    disabled: already });
+      }
+    }
+    var values = stageValueRow(key);
+    if (values) rows.push(values);
+    if (rows.length && rows[rows.length - 1] !== '-') rows.push('-');
+    if (!rows.length) return items;
     var at = items.length && items[0] && items[0].title ? 1 : 0;
     return items.slice(0, at).concat(rows, items.slice(at));
+  }
+
+  /* The kinds whose values each tab edits in a stage: a support and the loads in
+     Structures, the water pressures and fluxes in Flow conditions, and all of them in
+     Calculation settings, where the stage is set up. */
+  var STAGE_VALUE_TABS = {
+    structures: ['displacement', 'point', 'line', 'surface', 'normal'],
+    flow: ['water_pressure', 'flux']
+  };
+
+  /* "Values in <stage>…" for a boundary condition or a load right-clicked in a tab that
+     shows the stage chosen beside the tabs: the window on its values in that stage
+     (`Stage.condition_values`), which hold from it on. Null for a record a stage gives
+     no values (a seepage face, an impermeable line), a tab that does not edit its kind,
+     and a project with no stages. Ticked when the stage, or one before it, gives it
+     values of its own. */
+  function stageValueRow(key) {
+    var project = App.PROJECT;
+    var mode = App.state && App.state.mode;
+    var S = App.Stages;
+    if (!key || !project || project.deck || !S || !S.valuedRecord) return null;
+    if (mode !== 'staged' && !STAGE_VALUE_TABS[mode]) return null;
+    var stage = selectedStageId();
+    var record = stage ? S.valuedRecord(project, key) : null;
+    if (!record || !(S.STAGE_VALUES || {})[record.kind]) return null;
+    if (mode !== 'staged' && STAGE_VALUE_TABS[mode].indexOf(record.kind) < 0) return null;
+    return { label: 'Values in ' + ((stageById(stage) || {}).name || stage) + '…',
+             action: 'stageValues', conditionKey: record.id, stageId: stage,
+             checked: S.hasValuesIn(project, stage, record) };
+  }
+
+  /* The window on the values of the condition or load `key` in stage `stageId`: the
+     load windows for a load, the boundary condition's for a condition. */
+  function openStageValues(key, stageId) {
+    var record = App.Stages.valuedRecord(App.PROJECT, key);
+    if (!record) return;
+    if (record.kind === 'normal') {
+      if (App.NormalLoads) App.NormalLoads.editInStage(key, stageId);
+    } else if (['point', 'line', 'surface'].indexOf(record.kind) >= 0) {
+      if (App.Loads) App.Loads.editInStage(key, stageId);
+    } else if (App.BoundaryConditions) {
+      App.BoundaryConditions.openRecord(record, App.BoundaryConditions.groupOf(record.kind),
+                                        stageId);
+    }
+  }
+
+  /* The load, normal load or condition `key` saved from its working copy, which the
+     Selection explorer edits in place: the record is the whole write. Null for a key
+     that is none of them. */
+  function saveValuedRecord(key) {
+    function working(list) {
+      return (list || []).filter(function (item) { return item.id === key; })[0];
+    }
+    var record;
+    if (App.Loads && App.Loads.isLoadKey(key) && (record = working(App.LOADS))) {
+      return App.Loads.save(record);
+    }
+    if (App.BoundaryConditions && App.BoundaryConditions.isConditionKey(key)
+        && (record = working(App.BOUNDARY_CONDITIONS))) {
+      return App.BoundaryConditions.save(record);
+    }
+    if (App.NormalLoads && App.NormalLoads.isNormalLoadKey(key)
+        && (record = working(App.NORMAL_LOADS))) {
+      return App.NormalLoads.save(record);
+    }
+    return null;
+  }
+
+  /* A Selection explorer edit of `key`, shown as it is in a stage (App.Model
+     `stagedEdit`): a field of its own saved on the record, then the values the stage
+     gives it saved on the stage (App.Stages.editedValues), as its "Values in <stage>…"
+     window saves them. */
+  function commitStagedEdit(key, edit) {
+    var own = null;
+    if (edit.base && edit.record) {
+      Object.assign(edit.record, edit.base);
+      own = saveValuedRecord(key);
+    }
+    return Promise.resolve(own).then(function () {
+      var record = edit.stage && App.Stages.valuedRecord(App.PROJECT, key);
+      if (!record) return null;
+      return saveStages(App.Stages.editedValues(App.PROJECT, edit.stageId, record, edit.stage),
+                        record.name + ' has its values in ' + edit.stageName + '.');
+    }).then(remountSelection, function (error) {
+      remountSelection();
+      throw error;
+    });
+  }
+
+  /* A soil's material chosen in the Selection explorer while it shows a stage
+     (App.Model `stagedSoilEdit`): the soil is made of it from that stage on, the stages
+     after it keeping theirs (App.Stages.setSoilMaterial), as `kratos-cli stages
+     soil-material` does. */
+  function commitStagedSoilMaterial(edit) {
+    var labels = (App.PROJECT && App.PROJECT.soil_body_labels) || {};
+    var layer = (App.LAYERS || []).filter(function (each) {
+      return 'soil_' + each.id === edit.soil;
+    })[0];
+    var part = ((App.PROJECT && App.PROJECT.custom_parts) || []).filter(function (each) {
+      return each.key === edit.soil;
+    })[0];
+    var name = labels[edit.soil] || (layer && layer.name) || (part && part.label)
+      || edit.soil;
+    return saveStages(
+      App.Stages.setSoilMaterial(App.PROJECT, edit.stageId, edit.soil, edit.material),
+      name + ' is made of ' + App.matById(edit.material).name + ' from '
+        + edit.stageName + '.')
+      .then(remountTree);
+  }
+
+  /* A structure's material, or an anchor's prestress, chosen in the Selection explorer
+     or its Edit window while it shows a stage (App.Model `stagedStructureEdit`): the
+     structure has it from that stage on, the stages after it keeping theirs
+     (App.Stages.setStructureSection, setAnchorPrestress), as `kratos-cli stages section`
+     and `stages prestress` do. Both in one write of the stages. */
+  function commitStagedStructure(edit) {
+    var record = null;
+    [App.BEAMS || [], App.ANCHORS || [], App.INTERFACES || []].forEach(function (list) {
+      list.forEach(function (each) { if (each.id === edit.structure) record = each; });
+    });
+    var name = (record && record.name) || edit.structure;
+    var project = App.PROJECT, said = [];
+    if (edit.section !== undefined) {
+      var list = record && App.Stages.sectionListOf ? App.Stages.sectionListOf(record) : null;
+      var section = ((list && project[list]) || []).filter(function (each) {
+        return each.id === edit.section;
+      })[0];
+      project = Object.assign({}, project, { stages: App.Stages.setStructureSection(
+        project, edit.stageId, edit.structure, edit.section) });
+      said.push(name + ' is made of ' + ((section && section.name) || edit.section)
+                + ' from ' + edit.stageName + '.');
+    }
+    if (edit.prestress !== undefined) {
+      project = Object.assign({}, project, { stages: App.Stages.setAnchorPrestress(
+        project, edit.stageId, edit.structure, edit.prestress) });
+      said.push(name + ' has a prestress of ' + edit.prestress + ' '
+                + App.Units.label('stress') + ' from ' + edit.stageName + '.');
+    }
+    if (!said.length) return Promise.resolve();
+    return saveStages(project.stages, said.join(' '));
+  }
+  App.commitStagedStructure = commitStagedStructure;
+
+  /* The Model explorer mounted again, where it is on screen: its soil rows name the
+     material of the stage shown (App.Model.relabelSoil, run as it is mounted). Where it
+     was scrolled to is kept. */
+  function remountTree() {
+    if (typeof document === 'undefined' || !App.Explorer || !App.Explorer.mountTree
+        || !App.state) return;
+    var host = document.getElementById('tree-model');
+    var scroll = host ? host.scrollTop : 0;
+    App.Explorer.mountTree(App.state.mode);
+    if (host) host.scrollTop = scroll;
+  }
+
+  /* The Selection explorer drawn again for what is selected: after the stage on screen
+     or what a stage gives a record changed. */
+  function remountSelection() {
+    if (typeof document === 'undefined' || !document.getElementById('grid-selection')
+        || !App.Explorer || !App.Explorer.mountSelection || !App.state
+        || !App.state.selection) return;
+    App.Explorer.mountSelection(App.state.selection);
+  }
+
+  /* The water rows' edits; false for an item that is none of them. */
+  function runWaterItem(item) {
+    var BC = App.BoundaryConditions;
+    if (!item || !BC) return false;
+    if (item.action === 'soilWater') {
+      BC.setSoilWater(item.soilKey, item.soilWater);
+    } else if (item.action === 'stageSoilWater') {
+      BC.setStageSoilWater(item.stageId, item.soilKey, item.soilWater);
+    } else if (item.action === 'soilPressure') {
+      BC.openSoilPressure(item.soilKey);
+    } else if (item.action === 'makePhreatic') {
+      BC.makePhreatic(item.conditionKey);
+    } else if (item.action === 'stagePhreatic') {
+      BC.setStagePhreatic(item.stageId, item.conditionKey);
+    } else if (item.action === 'stageValues') {
+      openStageValues(item.conditionKey, item.stageId);
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  /* Right-click on a drawn soil surface: Intersect with > each other soil surface it
+     overlaps. The two become the part of each outside the other and the overlap, which
+     takes the material of the one clicked (POST /api/geometry/intersect). A surface
+     nothing overlaps says so rather than leaving the row out, so the action is found. */
+  function withIntersectRows(items, key) {
+    var D = App.SoilVolumeDialog;
+    if (!key || !App.PROJECT || App.PROJECT.deck || !D || !D.overlappingSurfaces) return items;
+    if (App.state && App.state.mode === 'results') return items;
+    var others = D.overlappingSurfaces(App.PROJECT, key);
+    if (!others) return items;
+    var own = String(key).split('__')[0];
+    var row = others.length
+      ? { label: 'Intersect with', sub: others.map(function (other) {
+          return { label: other.label, action: 'intersectSurface', surfaceKey: own,
+                   otherKey: other.key };
+        }) }
+      : { label: 'Intersect with (no overlapping surface)', disabled: true };
+    var at = items.length && items[0] && items[0].title ? 1 : 0;
+    return items.slice(0, at).concat([row, '-'], items.slice(at));
+  }
+
+  function intersectSurfaces(key, other) {
+    var named = '"' + partLabel(key) + '" with "' + partLabel(other) + '"';
+    App.Command.note('Intersecting ' + named + '…');
+    return App.Api.post('/api/geometry/intersect', { key: key, other: other })
+      .then(function () { return App.Model.load(); })
+      .then(function () { return App.Viewport.refresh(); })
+      .then(function () {
+        if (App.Explorer && App.state) App.Explorer.mountTree(App.state.mode);
+        App.Command.ok('Intersected ' + named + ': the overlap is a soil surface of its '
+                       + 'own, of the material of "' + partLabel(key) + '".');
+      })
+      .catch(function (error) { App.Command.err('Intersect failed: ' + error.message); });
   }
 
   function withStageRows(items, key) {
@@ -2566,6 +2997,9 @@ App.LivePatches = (function () {
      away from the control just used. */
   function mountLiveStages() {
     if (typeof document === 'undefined') return;
+    // The stage list beside the mode tabs follows every change of the stage or of the
+    // sequence, and every one of those comes through here.
+    syncStagePicker();
     var host = document.getElementById('list-phases');
     if (!host) return;
     var scroll = host.scrollTop;
@@ -2607,14 +3041,7 @@ App.LivePatches = (function () {
       node.appendChild(el('span.phase-dot.' + row.state));
       node.appendChild(el('span.phase-name', { text: row.name }));
       node.appendChild(el('span.phase-kind', { text: row.kind }));
-      node.addEventListener('click', function () {
-        App.state.phase = row.id;
-        mountLiveStages();
-        // Staged mode draws the model as of the selected stage, so moving the
-        // selection moves the viewport with it.
-        if (App.Viewport.applyStageVisibility) App.Viewport.applyStageVisibility();
-        App.Command.note('Current stage: ' + row.name);
-      });
+      node.addEventListener('click', function () { selectStage(row.id); });
       list.appendChild(node);
     });
     host.appendChild(list);
@@ -2628,6 +3055,328 @@ App.LivePatches = (function () {
     grid.appendChild(head);
     appendStageGroups(grid, stage);
     host.appendChild(grid);
+  }
+
+  /* ── The stage list beside the mode tabs ─────────────────────────────────
+     One stage is on screen in every tab: the one chosen in this list, which sits
+     beside Soil, Structures and Flow conditions. Those three tabs show the model as it
+     is in that stage -- a part the stage switched off faded, its check box in the
+     Model explorer switching it in that stage only -- and Calculation settings sets
+     the stage up. The Mesh tab greys the list: Kratos cannot change the mesh between
+     stages, so one mesh, with every part in it, serves them all. In Results the list
+     is the open run's stages, and choosing one runs `results stage`, as the Results
+     explorer's own list does.
+
+     `App.state.phase` is the one record of the choice: the stages panel's rows and
+     this list both set it through `selectStage`. What the list offers is
+     `App.Stages.picker`, which has no DOM and is tested without a browser.
+
+     It is a button and a menu of the app's own, not a <select>: a browser draws an
+     open <select> itself, so a button in it, or a right click on one of its rows,
+     never reaches the page. In a model tab the open list ends in a "+ New stage"
+     button, and a right click on a stage offers to delete it. The button's `value`
+     is the stage it shows. */
+  var STAGE_PICKER_ID = 'stage-picker';
+  var stagePickerMenu = null;
+  // Whether the list was open when the button was pressed: ui.js closes every popup
+  // on a press outside them, before the button's click, which would reopen it.
+  var stagePickerWasOpen = false;
+
+  function selectStage(id) {
+    var stage = stageById(id);
+    if (!stage) return;
+    App.state.phase = id;
+    // A stage may make a soil of another material: the soil rows then name it.
+    if (App.Model && App.Model.relabelSoil && App.Model.relabelSoil()) remountTree();
+    // Redraws the stages panel, the Model explorer's check boxes and this list.
+    mountLiveStages();
+    // The model tabs draw the model as of the selected stage, so moving the
+    // selection moves the viewport with it.
+    if (App.Viewport.applyStageVisibility) App.Viewport.applyStageVisibility();
+    // And the selected record's values are the ones it has in that stage.
+    remountSelection();
+    App.Command.note('Current stage: ' + stage.name);
+  }
+
+  function stagePickerModel() {
+    var mode = App.state && App.state.mode;
+    var results = mode === 'results' && App.Results && App.Results.state
+      ? App.Results.state() : null;
+    return App.Stages.picker(App.PROJECT, mode, App.state && App.state.phase, results);
+  }
+
+  function syncStagePicker() {
+    if (typeof document === 'undefined' || !App.Stages || !App.Stages.picker) return;
+    var button = document.getElementById(STAGE_PICKER_ID);
+    if (!button) return;
+    var model = stagePickerModel();
+    button.querySelector('.stage-picker-label').textContent = model.label;
+    button.value = model.value;
+    button.disabled = !!model.disabled;
+    button.title = model.title;
+    var group = button.closest ? button.closest('.stage-picker-group') : null;
+    if (group) group.classList.toggle('disabled', !!model.disabled);
+  }
+
+  /* One row of the open list or of its right-click menu, drawn as App.Menu draws
+     its rows (base/js/menubar.js), which this cannot use: a row of its menus takes
+     no right click. */
+  function stageMenuRow(label, options) {
+    var el = App.UI.el;
+    options = options || {};
+    var row = el('div.menu-item' + (options.disabled ? '.disabled' : ''));
+    var mark = el('span.mi-icon');
+    if (options.checked) mark.appendChild(el('span.mi-check', { text: '✓' }));
+    else if (options.icon) mark.appendChild(App.UI.icon(options.icon));
+    row.appendChild(mark);
+    row.appendChild(el('span', { text: label }));
+    if (options.pick && !options.disabled) {
+      row.addEventListener('click', function () {
+        App.UI.closePopups(0);
+        options.pick();
+      });
+    }
+    return row;
+  }
+
+  function openStagePicker(button) {
+    var model = stagePickerModel();
+    if (model.disabled) return;
+    var el = App.UI.el;
+    App.UI.closePopups(0);
+    var menu = el('div.menu.stage-picker-menu', { role: 'listbox', 'aria-label': 'Stage' });
+    model.options.forEach(function (option) {
+      var row = stageMenuRow(option.label, {
+        checked: option.value === model.value, disabled: option.disabled,
+        pick: function () { onStagePicked(option.value); }
+      });
+      row.classList.add('stage-picker-option');
+      row.setAttribute('role', 'option');
+      row.setAttribute('data-value', option.value);
+      row.setAttribute('aria-selected', String(option.value === model.value));
+      if (model.edit) {
+        row.addEventListener('contextmenu', function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          openStageRowMenu(option.value, event.clientX, event.clientY);
+        });
+      }
+      menu.appendChild(row);
+    });
+    if (!model.options.length) menu.appendChild(stageMenuRow(model.label, { disabled: true }));
+    if (model.add) {
+      menu.appendChild(el('div.menu-sep'));
+      var foot = el('div.stage-picker-foot');
+      var add = el('button.btn.btn-sm.stage-picker-add', { type: 'button', text: '+ New stage' });
+      add.setAttribute('data-action', 'pickerAddStage');
+      add.addEventListener('click', function () {
+        App.UI.closePopups(0);
+        addStageFromPicker();
+      });
+      foot.appendChild(add);
+      menu.appendChild(foot);
+    }
+    var box = button.getBoundingClientRect();
+    menu.style.minWidth = Math.round(box.width) + 'px';
+    App.UI.popup(menu, box.left, box.bottom);
+    stagePickerMenu = menu;
+    button.classList.add('open');
+    button.setAttribute('aria-expanded', 'true');
+    App.UI.whenClosed(function () {
+      stagePickerMenu = null;
+      button.classList.remove('open');
+      button.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  /* Right click on a stage in the open list: Delete stage, above the list. Greyed for
+     the initial stage, which is always there (App.Stages.removed). */
+  function openStageRowMenu(id, x, y) {
+    App.UI.closePopups(1);
+    var initial = App.Stages.isInitial(App.PROJECT, id);
+    var menu = App.UI.el('div.menu.stage-picker-row-menu');
+    menu.appendChild(stageMenuRow(
+      initial ? 'Delete stage (the initial stage is always there)' : 'Delete stage',
+      { icon: 'delete', disabled: initial, pick: function () { deleteStageFromPicker(id); } }));
+    App.UI.popup(menu, x, y);
+  }
+
+  function redrawStageInViewport() {
+    if (App.Viewport.applyStageVisibility) App.Viewport.applyStageVisibility();
+  }
+
+  function addStageFromPicker() {
+    return saveSelectingNew(App.Stages.added(App.PROJECT), 'Stage added.')
+      .then(redrawStageInViewport);
+  }
+
+  function deleteStageFromPicker(id) {
+    var stage = stageById(id);
+    if (!stage || App.Stages.isInitial(App.PROJECT, id)) return null;
+    // A deleted stage that was on screen leaves the first one on screen, as the
+    // Stages panel's Delete does (selectedId falls back).
+    return saveSelectingNew(App.Stages.removed(App.PROJECT, id),
+                            'Stage "' + stage.name + '" deleted.')
+      .then(redrawStageInViewport);
+  }
+
+  function onStagePicked(value) {
+    if (!value) return;
+    if (App.state && App.state.mode === 'results') {
+      // The Results explorer and the Results menu follow by themselves: they redraw
+      // on every change of App.Results.
+      if (App.Results && App.Results.handleCommand) {
+        App.Results.handleCommand('results stage ' + value);
+      }
+      return;
+    }
+    selectStage(value);
+  }
+
+  /* Put the list in the tab bar, after the Calculation group: Soil, Structures,
+     Flow conditions | Mesh, Calculation settings, Results | Stage. The
+     frozen toolbar draws the bar afresh on every `mountModes`, so this runs after
+     each (installStageTabs). */
+  function mountStagePicker() {
+    if (typeof document === 'undefined') return;
+    var bar = document.getElementById('modetabs');
+    if (!bar || document.getElementById(STAGE_PICKER_ID)) return;
+    var el = App.UI.el;
+    var group = el('div.mode-group.stage-picker-group');
+    group.appendChild(el('span.mode-group-label', { text: 'Stage' }));
+    var holder = el('div.mode-group-tabs');
+    var button = el('button.stage-picker#' + STAGE_PICKER_ID,
+                    { type: 'button', 'aria-label': 'Stage', 'aria-haspopup': 'listbox',
+                      'aria-expanded': 'false' });
+    button.appendChild(el('span.stage-picker-label'));
+    button.appendChild(el('span.stage-picker-caret', { text: '▾' }));
+    button.addEventListener('pointerdown', function () {
+      stagePickerWasOpen = !!(stagePickerMenu && stagePickerMenu.parentNode);
+    });
+    button.addEventListener('click', function () {
+      var wasOpen = stagePickerWasOpen;
+      stagePickerWasOpen = false;
+      // A press on the button of an open list closes it, and that is all.
+      if (!wasOpen) openStagePicker(button);
+    });
+    holder.appendChild(button);
+    group.appendChild(holder);
+    var divider = el('span.mode-group-divider');
+    var calculation = bar.querySelector('.mode-tab[data-mode="staged"]');
+    var after = calculation && calculation.closest ? calculation.closest('.mode-group') : null;
+    if (after && after.parentNode === bar) {
+      bar.insertBefore(group, after.nextSibling);
+      bar.insertBefore(divider, group);
+    } else {
+      bar.appendChild(divider);
+      bar.appendChild(group);
+    }
+  }
+
+  /* Calculation settings (mode id "staged") is the stages and their settings, and
+     nothing else: the Stages explorer takes the whole dock, without the Model and
+     Selection explorers. Switching parts on and off in a stage is done in Soil,
+     Structures and Flow conditions. */
+  var CALCULATION_HIDES = ['panel-model', 'split-dock1', 'panel-selection'];
+
+  function syncCalculationDock(mode) {
+    if (typeof document === 'undefined') return;
+    var dock = document.getElementById('dock');
+    if (!dock) return;
+    var only = mode === 'staged';
+    dock.classList.toggle('stages-only', only);
+    CALCULATION_HIDES.forEach(function (id) {
+      var node = document.getElementById(id);
+      if (node) node.hidden = only;
+    });
+    // The bar between the Selection and the Stages explorer: nothing to resize.
+    var bar = document.getElementById('split-dock2');
+    if (bar && only) bar.hidden = true;
+    if (App.UI && App.UI.syncDock) App.UI.syncDock(dock);
+  }
+
+  /* The project's stage the result on screen is of, or null: none, or a run that is
+     not of the project as it is now (App.Results.projectStage). */
+  function resultsProjectStage() {
+    var shown = App.Results && App.Results.projectStage
+      ? App.Results.projectStage(App.PROJECT) : null;
+    return shown && shown.stage ? shown.stage : null;
+  }
+
+  /* In Results, the stage chosen there is the stage on screen everywhere: back in
+     Soil the model is shown as it is in the stage whose result was just read. */
+  function followResultsStage() {
+    if (!App.state || App.state.mode !== 'results') return;
+    var stage = resultsProjectStage();
+    if (stage) App.state.phase = stage;
+    syncStagePicker();
+  }
+
+  /* On the way into Results: the result of the stage chosen in the other tabs, when
+     the run is of this project and that stage wrote one. */
+  function showSelectedStageResult() {
+    if (!App.Results || !App.Results.state || !App.Results.handleCommand) return;
+    var shown = resultsProjectStage();
+    var wanted = selectedStageId();
+    if (!shown || !wanted || shown === wanted) return;
+    var ids = (App.Stages.order(App.PROJECT) || []).map(function (stage) { return stage.id; });
+    var number = ids.indexOf(wanted) + 1;
+    var entry = (App.Results.state().stages || []).filter(function (each) {
+      return each.index === number;
+    })[0];
+    if (entry && entry.results) App.Results.handleCommand('results stage ' + number);
+  }
+
+  /* The Staged construction tab becomes Calculation settings, and the stage list
+     goes beside the tabs. Run after Results mode is installed, so this `setMode`
+     wraps the one that knows about Results and sees the whole switch. */
+  /* Short: the status bar shows it on one line, and a longer one widens the page. */
+  var CALCULATION_HINT = 'Calculation settings mode — add stages and set how each one '
+    + 'is calculated.';
+
+  function installStageTabs() {
+    (App.MODES || []).forEach(function (mode) {
+      if (mode.id !== 'staged') return;
+      mode.label = 'Calculation settings';
+      mode.hint = CALCULATION_HINT;
+    });
+    if (App.Toolbars && App.Toolbars.mountModes && !App.Toolbars.mountModes.__stagePicker) {
+      var frozenMountModes = App.Toolbars.mountModes;
+      App.Toolbars.mountModes = function () {
+        frozenMountModes.apply(this, arguments);
+        mountStagePicker();
+        syncStagePicker();
+      };
+      App.Toolbars.mountModes.__stagePicker = true;
+    }
+    if (typeof App.setMode === 'function' && !App.setMode.__stageTabs) {
+      var innerSetMode = App.setMode;
+      App.setMode = function (mode) {
+        var before = App.state && App.state.mode;
+        innerSetMode(mode);
+        var now = App.state && App.state.mode;
+        syncCalculationDock(now);
+        if (now === 'results' && before !== 'results') showSelectedStageResult();
+        syncStagePicker();
+      };
+      App.setMode.__stageTabs = true;
+      App.setMode.__results = innerSetMode.__results;
+    }
+    // A project opened, reloaded or undone has stages of its own.
+    if (App.Model && App.Model.apply && !App.Model.apply.__stagePicker) {
+      var innerApply = App.Model.apply;
+      App.Model.apply = function () {
+        var result = innerApply.apply(this, arguments);
+        syncStagePicker();
+        return result;
+      };
+      App.Model.apply.__stagePicker = true;
+    }
+    if (App.Results && App.Results.onChange && !installStageTabs.listening) {
+      App.Results.onChange(followResultsStage);
+      installStageTabs.listening = true;
+    }
+    syncCalculationDock(App.state && App.state.mode);
   }
 
   /* The property grid's groups for `stage`, then its expert settings, collapsed until
@@ -2875,7 +3624,7 @@ App.LivePatches = (function () {
         ['Loading type', 'static', stage.loading || 'Staged construction'],
         ['Water conditions', 'static', App.BoundaryConditions
           ? App.BoundaryConditions.waterIn(App.PROJECT, stage.id) : '']
-      ], timing, [
+      ], phreaticRow(stage), timing, [
         ['Stage duration', 'number', 'duration', { exclusiveMin: 0 }, second],
         ['Time step', 'number', 'time_step', { exclusiveMin: 0 }, second]
       ]),
@@ -2900,6 +3649,25 @@ App.LivePatches = (function () {
     return groups;
   }
 
+  /* The stage's phreatic line, as a choice: as the stage before (what that is in
+     brackets), or each water line. None when the model has no water line. Set by
+     `App.BoundaryConditions.setStagePhreatic`, which also switches the line on there
+     and keeps the stages after as they were. */
+  function phreaticRow(stage) {
+    var BC = App.BoundaryConditions;
+    var lines = BC ? BC.waterLines((App.PROJECT && App.PROJECT.boundary_conditions) || [])
+      : [];
+    if (!lines.length) return [];
+    var before = stage.parent == null ? App.Stages.waterIn(App.PROJECT, null)
+      : App.Stages.waterIn(App.PROJECT, stage.parent);
+    var inherited = before.phreatic ? before.phreatic.name : 'none';
+    return [['Phreatic line', 'select', 'phreatic_line',
+             [['', (stage.parent == null ? 'As built' : 'As the stage before')
+                   + ' (' + inherited + ')']].concat(lines.map(function (line) {
+               return [line.id, line.name];
+             }))]];
+  }
+
   /* One row, and the edit behind it.
 
      Every committed edit PATCHes the whole stage list, because that is what the
@@ -2912,8 +3680,11 @@ App.LivePatches = (function () {
     var key = el('div.pgrid-key', { text: label });
 
     function commit(value) {
-      var list = App.Stages.edited(App.PROJECT, stage.id, spec[2], value);
-      var saved = saveStages(list);
+      // The phreatic line is a water edit: it switches the line on and keeps the stages
+      // after as they were (`App.Stages.setPhreaticLine`).
+      var saved = spec[2] === 'phreatic_line'
+        ? App.BoundaryConditions.setStagePhreatic(stage.id, value === '' ? null : value)
+        : saveStages(App.Stages.edited(App.PROJECT, stage.id, spec[2], value));
       if (after) saved.then(after);
     }
 
@@ -2955,7 +3726,7 @@ App.LivePatches = (function () {
         var value = Array.isArray(option) ? option[0] : option;
         var node = el('option', { value: value,
                                   text: Array.isArray(option) ? option[1] : option });
-        if (value === stage[spec[2]]) node.selected = true;
+        if (value === (stage[spec[2]] == null ? '' : stage[spec[2]])) node.selected = true;
         control.appendChild(node);
       });
       control.addEventListener('change', function () { commit(control.value); });
@@ -3249,6 +4020,7 @@ App.LivePatches = (function () {
     ['units [SI|kN]', 'show the unit system, or convert the project to another'],
     ['soillayers', 'open the Modify soil layers window'],
     ['materials', 'open the Soil materials window'],
+    ['structurematerials', 'open the Structural materials window'],
     ['cleargeometry', 'remove the drawn and imported solids'],
     ['clearmesh', 'clear the mesh; its settings stay'],
     ['colour <part>|all|off', 'draw a part of the mesh in its own colour'],
@@ -3424,6 +4196,12 @@ App.LivePatches = (function () {
         return;
       }
 
+      // The materials the structures are made of.
+      if (item && item.action === 'structureMaterials') {
+        if (App.StructureMaterials) App.StructureMaterials.open();
+        return;
+      }
+
       // A page on the web, in a tab of its own so the model stays open here.
       if (item && item.action === 'kratosDocs') {
         window.open(KRATOS_DOCS_URL, '_blank', 'noopener');
@@ -3454,6 +4232,12 @@ App.LivePatches = (function () {
       // wrote no results at all.
       if (item && item.action === 'showConvergence') {
         resultsCommand('results convergence');
+        return;
+      }
+      // The Results menu's "Calculation log": `results log`, also without Results mode,
+      // for the same reasons.
+      if (item && item.action === 'showCalculationLog') {
+        resultsCommand('results log');
         return;
       }
       // The rail's "Plot along the wall": the same `results plot` the command box runs,
@@ -3509,10 +4293,6 @@ App.LivePatches = (function () {
         if (App.Lines) App.Lines.start();
         return;
       }
-      if (item && item.action === 'createLineByCoordinates') {
-        if (App.Lines) App.Lines.typed();
-        return;
-      }
       if (item && item.action === 'clearMesh') {
         clearMesh();
         return;
@@ -3523,16 +4303,50 @@ App.LivePatches = (function () {
         requestMesh(!item.keepSelection, 'mesh ' + size);
         return;
       }
-      if (item && item.action === 'createSoilVolume') {
+      // In 2D the soil surface is drawn first and its window opens on the corners;
+      // a 3D volume has no plane to draw on, so its window opens straight away.
+      if (item && (item.action === 'drawSoilSurface'
+                   || (item.action === 'createSoilVolume' && in2D()))) {
+        drawSoilSurface();
+        return;
+      }
+      if (item && (item.action === 'createSoilVolume'
+                   || item.action === 'createSoilBodyByCoordinates')) {
         if (App.SoilVolumeDialog) App.SoilVolumeDialog.open();
+        return;
+      }
+      if (item && item.action === LOADS_ACTION) {
+        openLoadsFlyout();
         return;
       }
       if (item && item.action === 'createLoad') {
         if (App.Loads) App.Loads.start(item.loadKind || (in2D() ? 'line' : 'surface'));
         return;
       }
+      // The load tools draw on a line of the model in the 2D section; the window then
+      // opens on what was drawn. In the solid model the line load's tool is the surface
+      // load's, whose window opens straight away.
+      var loadTools = {
+        createPointLoad: function (L) { if (L.draw) L.draw('point'); else L.start('point'); },
+        createLineLoad: function (L) {
+          if (!in2D()) L.start('surface');
+          else if (L.draw) L.draw('line');
+          else L.start('line');
+        },
+        createSurfaceLoad: function (L) { L.start('surface'); }
+      };
+      if (item && loadTools[item.action]) {
+        if (App.Loads) loadTools[item.action](App.Loads);
+        return;
+      }
+      // The structure tools draw in the 2D section; the window then opens on what was
+      // drawn. A wall panel and a member have no plane to draw on, so their windows open
+      // straight away.
       if (item && item.action === 'createSheetPile') {
-        if (App.Beams) App.Beams.start(item.beamKind);
+        var pile = item.beamKind ? item.beamKind === 'beam'
+          : !!(App.PROJECT && App.PROJECT.dimension === 2);
+        if (App.Beams && pile && App.Beams.draw) App.Beams.draw();
+        else if (App.Beams) App.Beams.start(item.beamKind);
         return;
       }
       if (item && item.action === 'createMember') {
@@ -3540,15 +4354,18 @@ App.LivePatches = (function () {
         return;
       }
       if (item && item.action === 'createAnchor') {
-        if (App.Anchors) App.Anchors.start();
+        if (App.Anchors && App.Anchors.draw) App.Anchors.draw();
+        else if (App.Anchors) App.Anchors.start();
         return;
       }
       if (item && item.action === 'interface') {
-        if (App.Interfaces) App.Interfaces.start();
+        if (App.Interfaces && App.Interfaces.draw) App.Interfaces.draw();
+        else if (App.Interfaces) App.Interfaces.start();
         return;
       }
       if (item && item.action === 'createNormalLoad') {
-        if (App.NormalLoads) App.NormalLoads.start();
+        if (App.NormalLoads && App.NormalLoads.draw) App.NormalLoads.draw();
+        else if (App.NormalLoads) App.NormalLoads.start();
         return;
       }
       // The window of all conditions, of the mechanical ones, or of the flow ones.
@@ -3564,6 +4381,19 @@ App.LivePatches = (function () {
       }
       if (item && item.action === 'createFlowCondition') {
         if (App.BoundaryConditions) App.BoundaryConditions.openRecord(null, 'flow');
+        return;
+      }
+      if (item && item.action === 'waterProperties') {
+        if (App.MaterialSets) App.MaterialSets.openWater();
+        return;
+      }
+      var flowTools = {
+        drawWaterLine: function (BC) { BC.drawWaterLine(); },
+        createFlowBoundary: function (BC) { BC.drawFlowBoundary(); },
+        createSoilPressure: function (BC) { BC.pickSoilPressure(); }
+      };
+      if (item && flowTools[item.action]) {
+        if (App.BoundaryConditions) flowTools[item.action](App.BoundaryConditions);
         return;
       }
       var drawnConditions = {
@@ -3672,7 +4502,7 @@ App.LivePatches = (function () {
                     'Create surface': 'drawPolygon', 'Create anchor': 'createAnchor' },
       Mesh: { 'Refine mesh': 'refineMesh', 'Coarsen mesh': 'coarsenMesh',
               'Reset local refinement': 'resetMeshRefinement', 'View mesh': 'viewMesh' },
-      'Flow conditions': { 'Create water level': 'createWaterPressureLine' }
+      'Flow conditions': { 'Create water level': 'drawWaterLine' }
     };
     // Clear mesh, under Generate mesh: the two are a pair.
     var meshMenu = (App.MENUS || []).filter(function (m) { return m.label === 'Mesh'; })[0];
@@ -3697,9 +4527,7 @@ App.LivePatches = (function () {
       (menu.items || []).forEach(function (item) {
         if (item && !item.action && wanted[item.label]) item.action = wanted[item.label];
         // Named as the rail button is, since that is what it makes.
-        if (item && item.action === 'createWaterPressureLine') {
-          item.label = 'Create water pressure line';
-        }
+        if (item && item.action === 'drawWaterLine') item.label = 'Draw water line';
       });
     });
 
@@ -3713,6 +4541,7 @@ App.LivePatches = (function () {
       App.Toolbars.mountRail = function (mode) {
         frozenMountRail(mode);
         gateRail(mode);
+        wireHoverFlyouts(mode);
       };
     }
 
@@ -3758,9 +4587,20 @@ App.LivePatches = (function () {
     App.ICONS.watercondition = '<path d="M8 3.5h8L12 9.5z"/><path d="M3 9.5h18"/>'
                              + '<path d="M3 14.5c3-3 6 3 9 0s6-3 9 0"/>'
                              + '<path d="M3 19.5c3-3 6 3 9 0s6-3 9 0"/>';
+    /* The three loads, in the family of data.js's 'load' (three arrows down onto a
+       line, now the line load's): one arrow onto a line for a point load, and three
+       arrows square onto a sloping line for a normal load. */
+    App.ICONS.pointload = '<path d="M12 3v12M12 15l-3-4M12 15l3-4"/><path d="M3 18h18"/>';
+    App.ICONS.normalload = '<path d="M3 20L21 8"/>'
+                         + '<path d="M3.1 11.5L7 17.3l.1-3M7 17.3l-2.8-1.1"/>'
+                         + '<path d="M8.1 8.2L12 14l.1-3M12 14l-2.8-1.1"/>'
+                         + '<path d="M13.1 4.9L17 10.7l.1-3M17 10.7l-2.8-1.1"/>';
     // The window of all conditions of a group: a table of rows.
     App.ICONS.conditionlist = '<path d="M3 4h18v16H3z"/>'
                             + '<path d="M3 9h18M3 14.5h18M8.5 4v16"/>';
+    // The water's properties: a drop beside the lines of a property sheet.
+    App.ICONS.waterproperties = '<path d="M8 3s5 5.5 5 9a5 5 0 01-10 0c0-3.5 5-9 5-9z"/>'
+                              + '<path d="M16 8h5M16 12.5h5M16 17h5"/>';
 
     // A rule with three ticks: the thing itself, not a metaphor for it.
     if (!App.ICONS.ruler) {
@@ -3929,6 +4769,14 @@ App.LivePatches = (function () {
 
     // Add Import model to Structures menu
     var structuresMenu = App.MENUS.find(function(m) { return m.label === 'Structures'; });
+    // First in it: what the structures are made of (App.StructureMaterials).
+    if (structuresMenu && !structuresMenu.items.some(function (item) {
+      return item && item.action === 'structureMaterials';
+    })) {
+      structuresMenu.items.unshift('-');
+      structuresMenu.items.unshift({ label: 'Structural materials…', icon: 'materials',
+                                     action: 'structureMaterials' });
+    }
     if (structuresMenu && !structuresMenu.items.some(function (item) { return item && item.action === 'importModel'; })) {
       structuresMenu.items.push('-');
       structuresMenu.items.push({ label: 'Import model…', icon: 'open', action: 'importModel' });
@@ -3941,7 +4789,12 @@ App.LivePatches = (function () {
       return tool && tool.action === 'createSoilVolume';
     })) {
       App.RAILS.soil.push('-');
-      App.RAILS.soil.push({ icon: 'cube', tip: 'Create soil volume…', action: 'createSoilVolume' });
+      App.RAILS.soil.push({ icon: 'cube', tip: 'Create soil volume…', action: 'createSoilVolume',
+        flyout: [
+          { icon: 'polygon', label: 'Draw soil surface', action: 'drawSoilSurface' },
+          { icon: 'cube', label: 'Soil volume by coordinates…',
+            action: 'createSoilBodyByCoordinates' }
+        ] });
     }
     if (App.RAILS.soil) App.RAILS.soil = orderSoilRail(App.RAILS.soil);
     var soilMenu = (App.MENUS || []).filter(function (m) { return m.label === 'Soil'; })[0];
@@ -3965,45 +4818,27 @@ App.LivePatches = (function () {
       App.RAILS.structures.forEach(function(tool) {
         if (!tool || !tool.icon) return;
         if (tool.icon === 'point') tool.action = 'drawPoint';
-        // A line that splits the soil: drawn, or typed in its window.
+        // A line that splits the soil, drawn; its window opens on what was drawn.
         if (tool.icon === 'line') {
           tool.action = 'drawLine';
-          tool.flyout = [
-            { icon: 'line', label: 'Draw line', action: 'drawLine' },
-            { icon: 'line', label: 'Line by coordinates…', action: 'createLineByCoordinates' }
-          ];
+          delete tool.flyout;
         }
         if (tool.icon === 'polygon') tool.action = 'drawPolygon';
-        // The frozen rail drew an interface button but had nothing to hang on it.
-        if (tool.icon === 'interface') tool.action = 'interface';
-        // And a prescribed displacement tool, which is a boundary condition: the button
-        // opens the window of one new condition, the flyout the window of them all, or
-        // draws one along a line or at a point.
-        if (tool.icon === 'prescribed') Object.assign(tool, conditionTool());
-        if (tool.icon === 'load') {
-          tool.action = 'createLoad';
-          (tool.flyout || []).forEach(function (item) {
-            // The normal load below is not one of the three vector kinds: it is
-            // owned by App.NormalLoads and carries its own action, so the label
-            // test that sorts the frozen three must not claim it.
-            if (item.action === 'createNormalLoad') return;
-            item.action = 'createLoad';
-            item.loadKind = /point/i.test(item.label) ? 'point'
-              : (/line/i.test(item.label) ? 'line' : 'surface');
-          });
-          // A pressure normal to a polyline rather than a vector on a flat run, so
-          // App.Loads cannot make it -- but a user looking for a load looks here,
-          // not in a tool of its own, so it joins the flyout the other three are in.
-          if (!(tool.flyout || []).some(function (item) {
-            return item && item.action === 'createNormalLoad';
-          })) {
-            tool.flyout = (tool.flyout || []).concat([
-              { icon: 'load', label: 'Normal load', action: 'createNormalLoad' }
-            ]);
-          }
+        // The frozen rail drew an interface button but had nothing to hang on it. It
+        // draws one along a line of the model.
+        if (tool.icon === 'interface') {
+          tool.action = 'interface';
+          delete tool.flyout;
         }
+        // And a prescribed displacement tool, which is a boundary condition: its menu
+        // opens on hover, as the Loads tool's, and offers one drawn along a line or at
+        // a point. The window of them all is the rail button beside it.
+        if (tool.icon === 'prescribed') Object.assign(tool, conditionTool());
+        // The frozen load button is the Loads tool: every load in a menu that opens on
+        // hover.
+        if (tool.icon === 'load') Object.assign(tool, loadsTool());
       });
-      
+
       // A sheet-pile tool of its own: the frozen rail has no structural-member
       // action, only the aggregate wall the mockup drew from constants.
       if (!App.RAILS.structures.some(function (tool) {
@@ -4016,11 +4851,18 @@ App.LivePatches = (function () {
         // still be asked for.
         App.RAILS.structures.push({ icon: 'wall', tip: 'Create sheet pile…',
                                     action: 'createSheetPile', flyout: [
-          { icon: 'wall', label: 'Sheet pile (2D section)',
+          { icon: 'wall', label: 'Draw sheet pile (2D section)',
             action: 'createSheetPile', beamKind: 'beam' },
           { icon: 'wall', label: 'Wall panel (3D)',
             action: 'createSheetPile', beamKind: 'panel' },
           { icon: 'beam', label: 'Member (3D)', action: 'createMember' } ] });
+      }
+
+      if (!App.RAILS.structures.some(function (tool) {
+        return tool && tool.action === 'structureMaterials';
+      })) {
+        App.RAILS.structures.push({ icon: 'materials', tip: 'Structural materials…',
+                                    action: 'structureMaterials' });
       }
 
       if (!App.RAILS.structures.some(function (tool) {
@@ -4054,12 +4896,32 @@ App.LivePatches = (function () {
     }
 
     if (structuresMenu) {
+      // The frozen "Create load" is the line load's, beside a point load and a normal
+      // load of their own, as on the rail.
       structuresMenu.items.forEach(function (item) {
         if (item && item.label === 'Create load') {
-          item.action = 'createLoad';
+          item.label = 'Create line load';
+          item.action = 'createLineLoad';
           item.sub = false;
         }
       });
+      var lineLoadAt = structuresMenu.items.map(function (item) {
+        return item && item.action;
+      }).indexOf('createLineLoad');
+      if (lineLoadAt >= 0 && !structuresMenu.items.some(function (item) {
+        return item && item.action === 'createPointLoad';
+      })) {
+        structuresMenu.items.splice(lineLoadAt, 0, { label: 'Create point load',
+                                                    action: 'createPointLoad', sub: false });
+        lineLoadAt += 1;
+      }
+      if (lineLoadAt >= 0 && !structuresMenu.items.some(function (item) {
+        return item && item.action === 'createNormalLoad';
+      })) {
+        structuresMenu.items.splice(lineLoadAt + 1, 0, { label: 'Create normal load',
+                                                        action: 'createNormalLoad',
+                                                        sub: false });
+      }
       if (!structuresMenu.items.some(function (item) {
         return item && item.action === 'createSheetPile';
       })) {
@@ -4103,6 +4965,7 @@ App.LivePatches = (function () {
     orderFlowBeforeMesh();
     installResultsMode();
     installStagesOverview();
+    installStageTabs();
     // The tabs and the bar were drawn at boot, before the reorder above.
     if (App.Toolbars && App.Toolbars.mountModes && document.getElementById('modetabs')) {
       App.Toolbars.mountModes();
@@ -4133,20 +4996,26 @@ App.LivePatches = (function () {
 
        And then the app goes to Results. A calculation that produced something to look
        at and left you on the stage editor is a calculation you have to go and find the
-       output of -- which is exactly what this whole milestone exists to stop. The
-       switch waits for `ready()`, because until the run has been read there are no
-       stages to show; and it is gated on there being a readable stage, so a run that
-       died before writing anything leaves you where you were, next to the error. */
+       output of. The same after a run that failed or was stopped: the stages it
+       finished, and what it wrote of the stage it ended in, are what there is to look
+       at. The switch waits for `ready()`, because until the run has been read there
+       are no stages to show; and it is gated on there being a readable stage, so a run
+       that ended before writing anything leaves you where you were, next to the
+       error. */
     if (App.Calculate && App.Calculate.run && !App.Calculate.run.__stages) {
       var frozenCalcRun = App.Calculate.run;
       App.Calculate.run = function (done) {
         return frozenCalcRun(function (result) {
           rememberRun(result);
           if (done) done(result);
-          // A run the user stopped leaves them where they were, at the model.
-          if (!result || result.stopped || !App.Results || !App.Results.ready) return;
+          if (!result || !App.Results || !App.Results.ready) return;
           App.Results.ready().then(function () {
-            if (App.Results.stage()) App.setMode('results');
+            if (!App.Results.stage()) return;
+            // The run opens on its last stage, and that is then the stage on screen
+            // in every tab -- rather than Results turning to the one chosen before.
+            var shown = resultsProjectStage();
+            if (shown) App.state.phase = shown;
+            App.setMode('results');
           });
         });
       };
@@ -4157,6 +5026,8 @@ App.LivePatches = (function () {
     if (App.Explorer && App.Explorer.mountTree) {
       var frozenMountTree = App.Explorer.mountTree;
       App.Explorer.mountTree = function (mode) {
+        // The soil rows name the material of the tab's stage (`Stage.soil_material`).
+        if (App.Model && App.Model.relabelSoil) App.Model.relabelSoil();
         frozenMountTree(mode);
         tagTreeRowsWithObjKeys(mode);
         addPartColorToggles(mode);
@@ -4242,6 +5113,7 @@ App.LivePatches = (function () {
         App.setMode = function (mode) {
           frozenSetMode(mode);
           syncResultsPanel(mode === 'results');
+          syncStageWarning();
         };
         App.setMode.__results = true;
       }
@@ -4267,6 +5139,7 @@ App.LivePatches = (function () {
         App.Results.onChange(function () {
           mountResultsPanel();
           refreshResultsMenu();
+          syncStageWarning();
           followRunInPlot();
           // The loads and the water over the contour follow the stage on screen.
           if (App.state && App.state.mode === 'results' && App.Viewport
@@ -4399,6 +5272,7 @@ App.LivePatches = (function () {
           '-',
           { label: 'Value at a node…', action: 'resultsAtNode' },
           { label: 'Convergence…', icon: 'convergence', action: 'showConvergence' },
+          { label: 'Calculation log…', action: 'showCalculationLog' },
           { label: 'Plot along the wall…', icon: 'wallplot', action: 'resultsRun',
             cmd: 'results plot' },
           { label: 'Save field as CSV', action: 'resultsRun', cmd: 'results csv' },
@@ -4446,7 +5320,7 @@ App.LivePatches = (function () {
 
       stage.sub = (state.stages || []).map(function (s) {
         return {
-          label: s.index + '  ' + s.stage, checked: s.index === state.stage,
+          label: stageLabel(s), checked: s.index === state.stage,
           disabled: !s.results, action: 'resultsRun',
           cmd: 'results stage ' + s.index
         };
@@ -4797,6 +5671,35 @@ App.LivePatches = (function () {
       renderResultsControls(resultsWindow && resultsWindow.body, false);
     }
 
+    /* The red box at the top centre of the model view, where the eye already is,
+       while the stage on screen is the one a run failed or was stopped in: what is
+       drawn is the last step Kratos wrote, not the stage's result
+       (`App.Results.state().warning`). */
+    function syncStageWarning() {
+      if (typeof document === 'undefined' || !App.Results || !App.Results.state) return;
+      var viewport = document.getElementById('viewport');
+      if (!viewport) return;
+      var box = document.getElementById('vp-stage-warning');
+      if (!box) {
+        box = document.createElement('div');
+        box.id = 'vp-stage-warning';
+        box.className = 'vp-hud vp-stage-warning';
+        box.setAttribute('role', 'alert');
+        viewport.appendChild(box);
+      }
+      var text = App.state && App.state.mode === 'results' ? App.Results.state().warning
+                                                           : null;
+      box.hidden = !text;
+      box.textContent = text || '';
+    }
+
+    /* A stage as the Stage menu and the Stage list name it: the stage a run ended in,
+       and the stages after it, say so (`App.Results.stageState`). */
+    function stageLabel(s) {
+      var why = App.Results.stageState ? App.Results.stageState(s) : '';
+      return s.index + '  ' + s.stage + (why ? '  — ' + why : '');
+    }
+
     function renderResultsControls(body, withActions) {
       if (!body || !App.Results) return;
       var run = App.Results.current();
@@ -4814,7 +5717,7 @@ App.LivePatches = (function () {
       rows.push(row('Run', '<span class="res-run" title="' + esc(run) + '">'
                            + esc(run) + '</span>'));
       rows.push(row('Stage', select('stage', (state.stages || []).map(function (s) {
-        return { value: s.index, label: s.index + '  ' + s.stage,
+        return { value: s.index, label: stageLabel(s),
                  selected: s.index === state.stage, disabled: !s.results };
       }))));
 
@@ -4902,7 +5805,10 @@ App.LivePatches = (function () {
         { value: '100', label: '×100', selected: options.deform === 100 }
       ])));
 
-      body.innerHTML = '<div class="res-grid">' + rows.join('') + '</div>'
+      /* A run that failed or was stopped in a stage: said above the controls, in red,
+         so the marked stages in the list have their reason. */
+      var ended = state.ended ? '<p class="res-ended">' + esc(state.ended) + '</p>' : '';
+      body.innerHTML = ended + '<div class="res-grid">' + rows.join('') + '</div>'
         + (withActions
            ? '<div class="res-actions">'
              + '<button data-cmd="results plot">Plot wall…</button>'
@@ -5098,6 +6004,11 @@ App.LivePatches = (function () {
         clearMesh();
         return;
       }
+      if (cmd === 'structurematerials') {
+        if (App.Command.write) App.Command.write('echo', '> ' + text.trim());
+        if (App.StructureMaterials) App.StructureMaterials.open();
+        return;
+      }
       if (cmd === 'cleargeometry') {
         if (App.Command.note) App.Command.note('Clearing custom geometry...');
         return deleteRequest('/api/project/custom_parts', 'Could not clear custom geometry.')
@@ -5179,6 +6090,18 @@ App.LivePatches = (function () {
        and the domain are validated together. A rejected write is
        rolled back by re-reading the stored project, so the grid can never keep
        showing a value the model does not hold. */
+    /* A load, normal load or condition is shown in the tab's stage (App.Model
+       `stagedProps`): its rows are built again for the tab and the stage on screen
+       whenever it is shown. */
+    if (App.Explorer && App.Explorer.mountSelection && !App.Explorer.mountSelection.__staged) {
+      var frozenMountSelection = App.Explorer.mountSelection;
+      App.Explorer.mountSelection = function (objKey) {
+        if (App.Model && App.Model.syncStagedProps) App.Model.syncStagedProps(objKey);
+        return frozenMountSelection.apply(this, arguments);
+      };
+      App.Explorer.mountSelection.__staged = true;
+    }
+
     App.commitSelectionEdit = function (objKey) {
       var reselect = objKey === undefined ? App.state.selection : objKey;
 
@@ -5190,10 +6113,28 @@ App.LivePatches = (function () {
           .catch(function (error) { App.Command.err(error.message); });
       }
 
-      if (App.Loads && App.Loads.isLoadKey(reselect)) {
-        var load = (App.LOADS || []).filter(function (item) { return item.id === reselect; })[0];
-        if (load) return App.Loads.save(load);
-      }
+      // Shown as it is in the tab's stage: a value the stage may give it is that stage's
+      // own from now on, as its "Values in <stage>…" window saves it; any other field is
+      // the record's.
+      var staged = App.Model && App.Model.stagedEdit ? App.Model.stagedEdit(reselect) : null;
+      if (staged) return commitStagedEdit(reselect, staged);
+
+      // A soil shown as it is in the tab's stage: the material chosen is the one it is
+      // made of from that stage on (`Stage.soil_material`); the soil as built keeps its.
+      var soilStaged = App.Model && App.Model.stagedSoilEdit
+        ? App.Model.stagedSoilEdit(reselect) : null;
+      if (soilStaged) return commitStagedSoilMaterial(soilStaged);
+
+      // A structure shown as it is in the tab's stage: the material chosen is the one
+      // it is made of from that stage on (`Stage.structure_section`), and an anchor's
+      // prestress its own there (`Stage.anchor_prestress`); the structure as built keeps
+      // its own. Anything else of it -- its points, its name -- is saved below.
+      var structureStaged = App.Model && App.Model.stagedStructureEdit
+        ? App.Model.stagedStructureEdit(reselect) : null;
+      if (structureStaged) return commitStagedStructure(structureStaged);
+
+      var own = saveValuedRecord(reselect);
+      if (own) return own;
 
       if (App.Beams && App.Beams.isBeamKey(reselect)) {
         var beam = (App.BEAMS || []).filter(function (item) { return item.id === reselect; })[0];
@@ -5218,14 +6159,6 @@ App.LivePatches = (function () {
         if (contact) return App.Interfaces.save(contact, copy(App.INTERFACE_SECTIONS || []));
       }
 
-      if (App.BoundaryConditions && App.BoundaryConditions.isConditionKey(reselect)) {
-        var condition = (App.BOUNDARY_CONDITIONS || []).filter(function (item) {
-          return item.id === reselect;
-        })[0];
-        // The record is the whole write, as for a normal load.
-        if (condition) return App.BoundaryConditions.save(condition);
-      }
-
       if (App.Lines && App.Lines.isLineKey(reselect)) {
         var line = (App.LINES || []).filter(function (item) { return item.id === reselect; })[0];
         if (line) return App.Lines.save(line);
@@ -5233,15 +6166,6 @@ App.LivePatches = (function () {
 
       if (App.Lines && App.Lines.bodyOf(reselect)) {
         return App.Lines.saveBody(reselect, { mat: App.Lines.bodyOf(reselect).mat || null });
-      }
-
-      if (App.NormalLoads && App.NormalLoads.isNormalLoadKey(reselect)) {
-        var normalLoad = (App.NORMAL_LOADS || []).filter(function (item) {
-          return item.id === reselect;
-        })[0];
-        // Nothing shared to carry: a normal load holds its own coordinates and its
-        // own magnitude, so the record is the whole write.
-        if (normalLoad) return App.NormalLoads.save(normalLoad);
       }
 
       function remount() {
@@ -5470,6 +6394,11 @@ App.LivePatches = (function () {
     moveBefore: moveBefore,
     STRUCTURES_RAIL_GROUPS: STRUCTURES_RAIL_GROUPS,
     nameSoilBodyActions: nameSoilBodyActions,
+    withIntersectRows: withIntersectRows, intersectSurfaces: intersectSurfaces,
+    withSoilWaterRows: withSoilWaterRows, runWaterItem: runWaterItem,
+    stageValueRow: stageValueRow, openStageValues: openStageValues, selectStage: selectStage,
+    phreaticRow: phreaticRow,
+    drawSoilSurface: drawSoilSurface,
     deleteRequest: deleteRequest, deleteCustomPart: deleteCustomPart, onTreeContextMenu: onTreeContextMenu,
     projectProperties: projectProperties,
     objectKind: objectKind, renameObject: renameObject, deleteObject: deleteObject,

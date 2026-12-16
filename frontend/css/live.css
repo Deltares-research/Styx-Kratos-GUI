@@ -214,6 +214,7 @@ input.mesh-setting-control[type="checkbox"] { width: 16px; height: 16px; justify
 #viewport.rulers-on #vp-hud-topleft { top: 28px; left: 30px; }
 #viewport.rulers-on #vp-viewcube    { top: 28px; right: 30px; }
 #viewport.rulers-on #vp-triad       { left: 26px; bottom: 26px; }
+#viewport.rulers-on #vp-stage-warning { top: 28px; }
 
 /* ── ID labels ─────────────────────────────────────────────────
    One canvas over the whole viewport, painted by frontend/js/mesh-labels.js from the
@@ -375,6 +376,62 @@ input.mesh-setting-control[type="checkbox"] { width: 16px; height: 16px; justify
    dead strip that still toggles when clicked. */
 .res-row input[type="checkbox"] { justify-self: start; width: auto; margin: 0; }
 
+/* At the top centre of the model view, where the eye already is: the stage on
+   screen is the one a run failed or was stopped in, so it shows the last step Kratos
+   wrote. It stays clear of the mode label (top left) and the view buttons (top
+   right) by its width. */
+.vp-stage-warning {
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: max(240px, min(520px, calc(100% - 460px)));
+  text-align: center;
+  padding: 4px 9px;
+  background: #fdecec;
+  border: 1px solid #d64545;
+  border-radius: var(--radius);
+  color: #b03030;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.vp-stage-warning[hidden] { display: none; }
+
+/* The Calculation log window (calculation-log.js): Kratos' output, newest at the bottom. */
+.clog-window {
+  display: flex; flex-direction: column; flex: 1 1 auto;
+  min-width: 0; min-height: 0; gap: 6px; padding: 8px;
+}
+.clog-head { font-size: 11px; color: var(--c-ink-soft); }
+.clog-text {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 6px 8px;
+  overflow: auto;
+  font-family: var(--font-mono, Consolas, monospace);
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: pre;
+  background: #fff;
+  border: 1px solid var(--c-border);
+}
+.clog-alarm { color: #b03030; font-weight: 600; }
+
+/* Above the controls of a run that failed or was stopped in a stage. */
+.res-ended {
+  margin: 6px 8px 0;
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #b03030;
+  background: #fdecec;
+  border: 1px solid #d64545;
+  border-left-width: 4px;
+  border-radius: var(--radius);
+}
+
 .res-run {
   font-size: 10px;
   color: var(--c-ink);
@@ -512,8 +569,8 @@ input.mesh-setting-control[type="checkbox"] { width: 16px; height: 16px; justify
 .tree-paint.mixed { background: linear-gradient(135deg, var(--paint, #e6194b) 50%, #fff 50%); }
 .tree-paint.empty-slot { visibility: hidden; cursor: default; }
 
-/* The Model explorer's checkbox in Staged construction mode means "in the model in the
-   selected stage" (addStageChecks in frontend/js/patches.js). A group whose parts differ
+/* The Model explorer's checkbox in Soil, Structures and Flow conditions means "in the
+   model in the stage chosen beside the tabs" (addStageChecks in frontend/js/patches.js). A group whose parts differ
    shows a dash; a state this stage inherited rather than set itself is ticked in grey.
    A boundary condition's checkbox means "active" in every mode (addConditionChecks), with
    the same dash on a group whose conditions differ. */
@@ -739,3 +796,36 @@ input.mesh-setting-control[type="checkbox"] { width: 16px; height: 16px; justify
   --r-model: minmax(var(--h-dockhead),
     min(var(--h-model-panel), calc(100% - 2 * var(--split) - 70px - var(--h-phases))));
 }
+
+/* Calculation settings: the Stages explorer is the whole dock. The Model and
+   Selection explorers and their bars are hidden (syncCalculationDock in
+   frontend/js/patches.js), so the one panel left takes the one row. */
+#dock.has-phases.stages-only {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+/* The stage list beside the mode tabs (mountStagePicker in frontend/js/patches.js):
+   a group of its own, labelled like the tab groups, its list as tall as a tab. */
+.stage-picker-group .mode-group-tabs { align-items: flex-end; }
+.stage-picker {
+  display: flex; align-items: center; gap: 6px;
+  height: calc(var(--h-modetabs) - 22px);
+  min-width: 170px; max-width: 280px;
+  margin-bottom: 3px; padding: 0 6px;
+  border: 1px solid var(--c-border); border-radius: var(--radius);
+  background: #fff; color: var(--c-ink);
+  font: inherit; font-size: var(--fs-md); text-align: left;
+  cursor: pointer;
+}
+.stage-picker-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+                      white-space: nowrap; }
+.stage-picker-caret { color: var(--c-ink-faint); font-size: 10px; }
+.stage-picker:focus-visible, .stage-picker.open {
+  outline: 2px solid var(--brand-primary-2); outline-offset: -1px;
+}
+.stage-picker:disabled { color: var(--c-ink-faint); background: #f2f4f7; cursor: default; }
+.stage-picker-group.disabled .mode-group-label { opacity: .6; }
+/* The open list: the stages, then "+ New stage" (openStagePicker in patches.js). */
+.stage-picker-menu { max-height: 60vh; overflow-y: auto; }
+.stage-picker-foot { padding: 4px 8px 2px 30px; }
+.stage-picker-add { width: 100%; }

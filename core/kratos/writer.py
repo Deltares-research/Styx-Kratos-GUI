@@ -27,22 +27,29 @@ would clear it.
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 import gmsh
 
-from core.model import polylines, stages
+from core.model import polylines, soil_models, stages
 from core.geometry import solid_model, meshing
 from core.kratos import condition_checks
 from core.kratos import deck_files, interfaces
 from core.kratos import materials, parameters
 from core.kratos.materials import material_parameters
-from core.model.schemas import (INTERPOLATE, STAGED_CONDITIONS, TARGET_ORDER, Beam,
-                                DisplacementCondition, LineLoad, Member, MeshRequest, Panel, PanelSection, PointLoad, Project,
-                                SeepageCondition, SurfaceLoad, WaterPressureCondition)
+from core.model.schemas import (DRY, INTERPOLATE, STAGED_CONDITIONS, TARGET_ORDER, Beam,
+                                BeamSection,
+                                DisplacementCondition, FluxCondition, ImpermeableCondition,
+                                InterfaceSection, Material,
+                                LineLoad, Member,
+                                MeshRequest, Panel, PanelSection, PointLoad, Project,
+                                SeepageCondition, Stage, SurfaceLoad, WaterPressureCondition)
 
 # (dim, gmsh element type) -> (Kratos class, gmsh index order in Kratos' order)
 ELEMENTS: dict[tuple[int, int], tuple[str, tuple[int, ...]]] = {
@@ -58,6 +65,16 @@ ELEMENTS: dict[tuple[int, int], tuple[str, tuple[int, ...]]] = {
 FLOW_ELEMENTS: dict[tuple[int, int], tuple[str, tuple[int, ...]]] = {
     (2, 2): ("SteadyStatePwElement2D3N", (0, 1, 2)),
     (2, 9): ("SteadyStatePwElement2D6N", (0, 1, 2, 3, 4, 5)),
+}
+
+# The class a dynamic flow stage switches each of those to, and a static stage after it
+# switches back from. Kratos' groundwater flow solver does not make a steady element
+# transient: only `TransientPwElement` has the storage term, so a dynamic stage on the
+# steady class would jump to the new steady state in its first step
+# (`core/kratos/flow_elements_process.py`).
+TRANSIENT_FLOW_ELEMENTS: dict[str, str] = {
+    "SteadyStatePwElement2D3N": "TransientPwElement2D3N",
+    "SteadyStatePwElement2D6N": "TransientPwElement2D6N",
 }
 
 # Sheet piles: 1D structural elements living inside the 2D section, sharing its nodes.
@@ -148,6 +165,17 @@ SEEPAGE_CONDITIONS: dict[int, str] = {
 """A seepage face's condition, by nodes on a mesh edge (`schemas.SeepageCondition`): the
 linear one is Kratos' `tests/seepage_tests` and the STEM Muskat test's, the quadratic one
 registered beside it."""
+
+FLUX_CONDITIONS: dict[tuple[bool, int], str] = {
+    (True, 2): "PwNormalFluxCondition2D2N",
+    (True, 3): "PwNormalFluxCondition2D3N",
+    (False, 2): "UPwNormalFluxCondition2D2N",
+    (False, 3): "UPwNormalFluxCondition2D3N",
+}
+"""A prescribed flux's condition (`schemas.FluxCondition`), by (groundwater flow deck,
+nodes on a mesh edge): the water pressure elements' own in a flow deck, the coupled ones'
+otherwise. Each reads the nodal `NORMAL_FLUID_FLUX` its process sets
+(`parameters._normal_flux`)."""
 
 # The edges of a 2D continuum element, in the order its own geometry generates them.
 # Kratos matches a condition to its element by exact node-id sequence -- its
@@ -294,17 +322,26 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
                                       _anchor_ties(project, dim, _world_coordinates(),
                                                    soil_nodes))
     blocks.extend(anchor_blocks)
-    # A flow deck's only conditions are its seepage faces; a deformation deck's are its
-    # loads, and a seepage face is left out of it (`condition_checks.warnings` says so).
-    conditions = (_seepage_conditions(project, soil_blocks, world, warnings) if flow else
+    # A flow deck's conditions are its seepage faces; a deformation deck's are its loads,
+    # and a seepage face is left out of it (`condition_checks.warnings` says so). Both
+    # write the prescribed fluxes, last, so a deck with none is numbered as it was. A
+    # copy of the seepage faces, so the fluxes added to it are not seepage faces too.
+    seepage = _seepage_conditions(project, soil_blocks, world, warnings) if flow else []
+    conditions = (list(seepage) if flow else
                   _load_conditions(project, dim, world, warnings) +
                   _normal_load_conditions(project, dim, warnings, world))
-    if flow and conditions:
-        warnings.extend(_seepage_iterations(project, conditions))
+    conditions += _flux_conditions(project, soil_blocks, world, warnings, flow)
+    if flow and seepage:
+        warnings.extend(_seepage_iterations(project, seepage))
+    seepage_keys = {key for key, _, _ in seepage}
     # Last, because it rewrites what everything above produced: the interface unglues
     # the soil from the structures already harvested, so it needs their connectivity in
     # hand -- and the nodes it adds have to be in `world` before the boundary groups and
     # the node table are read off it.
+    # A flow deck has no interface; its impermeable lines cut the soil instead, in the
+    # same place for the same reason.
+    if flow:
+        _impermeable_cut(project, soil_blocks, conditions, world, coordinates, warnings)
     interface_blocks, interface_ties, interface_faces = ([], [], []) if flow else         _interface_elements(project, dim, soil_blocks, beam_blocks, conditions, world,
                             coordinates, warnings)
     blocks.extend(interface_blocks)
@@ -369,11 +406,10 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
         {key: nodes for key, nodes in body_nodes.items() if key in soil_keys},
         node_id, warnings, flow)
     parts.extend(condition_parts)
-    chosen, interpolated = _soil_waters(
-        project, dim, {key: nodes for key, nodes in body_nodes.items() if key in soil_keys},
-        names)
-    water_pressures = _water_pressures(project, resolved, warnings, chosen, interpolated,
-                                       surface_water.fixed, surface_water.freed)
+    water_pressures, stage_keys = _water_by_stage(
+        project, dim, resolved,
+        {key: nodes for key, nodes in body_nodes.items() if key in soil_keys},
+        names, warnings, surface_water.fixed, surface_water.freed)
     parts.extend(load_parts)
     parts.extend((name, sorted(node_id[tag] for tag in tags), [], [])
                  for name, tags in surface_water.node_parts)
@@ -391,37 +427,65 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
         ties[key] = (master_name, slave_name)
 
     condition_keys = {key for key, _, rows in conditions if rows}
-    active_loads = [(names[load.id], *_load_variable(load, dim))
-                    for load in project.loads if load.id in condition_keys]
+    # Each load with the force each stage gives it (`Stage.condition_values`): one
+    # process per force it has, switched by its key, or the one process under no key --
+    # in every stage its part is in -- when every stage gives it the same.
+    states = _states(project)
+    loads_by_stage = {index: stages.loads_in(project, stage) for index, stage in states}
+    load_variants = _variants_by_stage(
+        states, [load.id for load in project.loads if load.id in condition_keys]
+        + [load.id for load in project.active_normal_loads if load.id in condition_keys],
+        lambda index, id: loads_by_stage[index].get(id), stage_keys)
+    active_loads = [(names[load.id], *_load_variable(record, dim), key)
+                    for load in project.loads if load.id in condition_keys
+                    for key, record in _keyed(load_variants[load.id])]
     # A hydrostatic load cannot exist without a water level of its own or the project's
     # (`Project` rejects it), so the level read here is only ever missing for a uniform
     # load, which ignores it.
     normal_load_processes = [
-        (names[load.id], load.fluid_pressure_type, load.pressure,
-         load.reference_coordinate if load.reference_coordinate is not None
+        (names[load.id], record.fluid_pressure_type, record.pressure,
+         record.reference_coordinate if record.reference_coordinate is not None
          else project.water.y if project.water is not None else project.domain.y_bottom,
-         project.water_specific_weight)
+         project.water_specific_weight, None, key)
         for load in project.active_normal_loads if load.id in condition_keys
+        for key, record in _keyed(load_variants[load.id])
     ] + surface_water.processes
+    fluxes = _flux_processes(project, names, condition_keys, stage_keys)
+    supports_fixed = [] if flow else _displacements(project, dim, boundaries, resolved,
+                                                    stage_keys)
     warnings.extend(condition_checks.warnings(project))
-    beam_properties = [(names[key], project.beam_section(_beam_of(project, key).section),
-                        dim)
-                       for key, _, _ in beam_blocks]
-    panel_properties = [(names[key], _shell_section_of(project, key))
-                        for key, _, _ in panel_blocks]
-    anchor_properties = [(names[key], project.anchor_section(_anchor_of(project, key).section),
-                          _anchor_of(project, key).prestress, dim)
-                         for key, _, _ in anchor_blocks]
+    # The structures' property sets, of the sections `section_of` gives them: the model
+    # as built's (`stages.structures_in(project, None)`), or a stage's, which may make a
+    # structure of another material (`Stage.structure_section`) and an anchor of
+    # another prestress (`Stage.anchor_prestress`, `_stage_materials`): a state, the
+    # section of each structure and the prestress of each anchor.
+    built = (stages.structures_in(project, None), stages.prestress_in(project, None))
+    built_sections = built[0]
+
+    def structures_of(state: tuple[dict[str, Any], dict[str, float]]):
+        section_of, prestress_of = state
+        return (
+            [(names[key], section_of[key], dim) for key, _, _ in beam_blocks],
+            [(names[key], _shell_section_of(project, key, section_of.get(key)))
+             for key, _, _ in panel_blocks],
+            [(names[key], section_of[key], prestress_of[key], dim)
+             for key, _, _ in anchor_blocks])
+
+    beam_properties, panel_properties, anchor_properties = structures_of(built)
+
     # Third entry: the material of the soil body this stretch of contact runs against,
     # which is what its stiffness and strength are derived from unless the section names
     # one of its own. The body is in the block's own key -- `<interface>__<body>` -- and
     # `part_materials` has already worked out what every body is made of, so this is a
     # lookup rather than a second copy of that rule.
-    material_by_part = dict(part_materials)
-    interface_properties = [
-        (names[key], project.interface_section(_interface_of(project, key).section),
-         _adjacent_material(project, key, names, material_by_part))
-        for key, _, _ in interface_blocks]
+    def contacts_against(soils: list[tuple[str, str]], section_of: dict[str, Any]
+                         ) -> list[tuple[str, InterfaceSection, Material | None]]:
+        material_by_part = dict(soils)
+        return [(names[key], section_of[_interface_of(project, key).id],
+                 _adjacent_material(project, key, names, material_by_part))
+                for key, _, _ in interface_blocks]
+
+    interface_properties = contacts_against(part_materials, built_sections)
     # What the export worked out for the user rather than warns them about: the numbers
     # an interface took from its soil.
     notes: list[str] = list(surface_water.notes)
@@ -504,6 +568,18 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
     owners.update({name: () for name, *_ in face_parts})
 
     interface_parts = tuple(names[key] for key, _, _ in interface_blocks)
+    stage_materials = _stage_materials(project, names, blocks, part_materials)
+    # A sheet pile in a solid model is a wall as wide as its section's spacing
+    # (`solid_model`), and one mesh serves every stage: a stage's material of another
+    # spacing gives the wall its numbers, not its width. Said rather than left to find.
+    piles = {beam.id for beam in project.sheet_piles}
+    for key in sorted({key for *_, (sections, _) in stage_materials
+                       for key, _, _ in panel_blocks
+                       if key in piles
+                       and sections[key].spacing != built_sections[key].spacing}):
+        warnings.append(
+            f"a stage makes sheet pile {key} of a material of another spacing; the wall "
+            "keeps the width it was built with, and takes the stage's numbers alone")
     deck = _Deck(
         name=deck_name(project),
         owners=owners,
@@ -517,33 +593,90 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
         ties=tuple((master, slave, key) for key, (master, slave) in ties.items())
              if dim == 2 else (),
         faces=face_outputs,
-        seepage=tuple(names[key] for key, _, rows in conditions if flow and rows),
-        prestressed=tuple(name for name, section, prestress, _ in anchor_properties
-                          if materials.anchor_prestress(section, prestress)),
+        seepage=tuple(names[key] for key, _, rows in conditions
+                      if flow and rows and key in seepage_keys),
+        # Prestressed in any stage: a stage may give an anchor a prestress, or make it of
+        # a tendon that carries one (`Stage.anchor_prestress`, `structure_section`).
+        prestressed=tuple(dict.fromkeys(
+            name for state in [built] + [s for *_, s in stage_materials]
+            for name, section, prestress, _ in structures_of(state)[2]
+            if materials.anchor_prestress(section, prestress))),
+        tensioned=_tensioned([structures_of(state)[2] for *_, state in stage_materials]),
         scheduled=tuple(surface_water.scheduled.items()),
+        flow_elements=(tuple((names[key], element) for key, element, rows in soil_blocks
+                             if rows) if flow else ()),
+        material_files=tuple(files for files, *_ in stage_materials),
     )
-    kratos_stages = _stages(project, deck, wall_parts, staged_ties)
+    kratos_stages = _stages(project, deck, wall_parts, staged_ties, stage_keys)
     if dim == 3:
         warnings.extend(_untransferred_warnings(
             kratos_stages,
             panels=[names[key] for key, _, _ in panel_blocks],
             members=[(names[key], len(rows[0]) == 3) for key, _, rows in beam_blocks
                      if rows]))
-    # The initial stage reads a materials file of its own. Rendered only when a stage
-    # actually names it, so an unstaged deck is not shipped a file nothing opens.
+    # What a stage cannot carry over from the one before, said rather than left to find
+    # (docs/developer/STAGE_TRANSITIONS_REVIEW.md).
+    anchor_names = {names[anchor.id]: anchor.name for anchor in project.anchors
+                    if anchor.id in names}
+    warnings.extend(_carried_anchor_areas(
+        [stage for _, stage in _states(project)], kratos_stages,
+        [structures_of(state)[2] for *_, state in stage_materials], anchor_names))
+    warnings.extend(condition_checks.start_values_again(
+        project, [[pressure.name for pressure in written] for written in
+                  parameters.start_values_written(water_pressures, kratos_stages)]))
+    warnings.extend(_hardening_across_stages(project))
+    # The initial stage reads a materials file of its own, and so does a stage whose
+    # soils or structures are made of other materials or sections than the model as
+    # built's (`_stage_materials`). Each is rendered only when a stage actually names
+    # it, so a deck is not shipped a file nothing opens.
     initial_materials = None
-    if include_materials and any(
-            stage.materials_filename == deck_files.INITIAL_MATERIALS_NAME
-            for stage in kratos_stages):
-        initial_materials, _ = material_parameters(
-            project, part_materials, dim, beam_properties, anchor_properties,
-            panel_properties, interface_properties, k0=True)
+    other_materials: dict[str, str] = {}
+    soils_of = {deck_files.INITIAL_MATERIALS_NAME: (part_materials, built, True)}
+    soils_of.update({name: (soils, state, k0) for files, soils, state in stage_materials
+                     for name, k0 in zip(files, (False, True))})
+    read = dict.fromkeys(stage.materials_filename for stage in kratos_stages)
+    first_ids = _first_ids(stage_materials, len(part_materials) + len(beam_properties)
+                           + len(panel_properties) + len(anchor_properties)
+                           + len(interface_properties))
+    for name in read if include_materials else ():
+        if name == deck_files.MATERIALS_NAME or name not in soils_of:
+            continue
+        soils, state, k0 = soils_of[name]
+        beams_in, panels_in, anchors_in = structures_of(state)
+        try:
+            text, more = material_parameters(
+                project, soils, dim, beams_in, anchors_in, panels_in,
+                contacts_against(soils, state[0]), k0=k0, flow=False if k0 else flow,
+                first_id=first_ids.get(name, 1))
+        except materials.MaterialError as failure:
+            raise ExportError(str(failure)) from None
+        if name == deck_files.INITIAL_MATERIALS_NAME:
+            initial_materials = text
+        else:
+            other_materials[name] = text
+            # A material only a stage uses has its say too. A K0 file's own are left
+            # out, as the initial one's always were: its stage repeats every material
+            # the next stage has, with the elastic law in place of the others.
+            if not k0:
+                warnings.extend(w for w in more if w not in warnings)
+    # A structure a stage makes of another material carries the stress it ended the
+    # stage before with only if Kratos measures it with the stiffness of then. Read off
+    # the files themselves, so an interface that takes its stiffness from a soil the
+    # stage changes is measured as it should be too. A deck without its materials is
+    # not run, and needs none.
+    if include_materials:
+        kratos_stages = _measured_with(kratos_stages, {
+            deck_files.MATERIALS_NAME: material_file,
+            deck_files.INITIAL_MATERIALS_NAME: initial_materials,
+            **other_materials})
     processes = parameters.project_parameters(
-        [] if flow else _displacements(dim, boundaries, resolved) + anchor_fixities,
-        [(name, variable, load_mask, value) for name, variable, value in active_loads],
+        [] if flow else supports_fixed + anchor_fixities,
+        [(name, variable, load_mask, value, key)
+         for name, variable, value, key in active_loads],
         kratos_stages,
         normal_load_processes,
         water_pressures=water_pressures,
+        fluxes=fluxes,
         deck_name=deck_name(project),
         domain_size=dim,
         body_parts=body_parts,
@@ -578,14 +711,32 @@ def _export(project: Project, settings: MeshRequest, include_materials: bool) ->
         "elements": _element_labels(coordinates, node_id, numbered),
         "materials": material_file,
         "initial_materials": initial_materials,
+        # The materials files of the stages whose soils are made of other materials than
+        # the model as built's, by the name the stage's parameters read them under
+        # (`deck_files.stage_materials_names`). Empty unless a stage gives a soil a
+        # material (`Stage.soil_material`).
+        "stage_materials": other_materials,
         "project_parameters": processes,
         # Python processes the deck runs that are not Kratos' own, by the file name they
-        # go under beside the deck. Today there is one, and it is TEMPORARY: the prestress
-        # workaround, for a deck that carries a prestressed anchor into a later stage
-        # (`parameters._exclude_prestress`).
-        "process_files": ({deck_files.PRESTRESS_WORKAROUND_NAME:
-                           deck_files.PRESTRESS_WORKAROUND_SOURCE.read_text(encoding="utf-8")}
-                          if any(stage.prestressed for stage in kratos_stages) else {}),
+        # go under beside the deck. There are three. What a carried stress is measured
+        # with is for a deck that carries the stress of a structure a stage makes of
+        # another material, or of a prestressed anchor (`parameters._measure_carried_stress`).
+        # The flow element switch is for a flow deck with a stage whose time integration
+        # needs other elements than the .mdpa holds (`parameters._switch_flow_elements`).
+        # The free variable is for a deck with a stage that frees the nodes of an
+        # interpolated soil the stage before had (`parameters._free_water_pressure`).
+        "process_files": {
+            **({deck_files.CARRIED_STRESS_NAME:
+                deck_files.CARRIED_STRESS_SOURCE.read_text(encoding="utf-8")}
+               if any(stage.prestressed or stage.measured_with
+                      for stage in kratos_stages) else {}),
+            **({deck_files.FLOW_ELEMENTS_NAME:
+                deck_files.FLOW_ELEMENTS_SOURCE.read_text(encoding="utf-8")}
+               if any(stage.flow_elements for stage in kratos_stages) else {}),
+            **({deck_files.FREE_VARIABLE_NAME:
+                deck_files.FREE_VARIABLE_SOURCE.read_text(encoding="utf-8")}
+               if any(parameters.freed_soils(water_pressures, kratos_stages)) else {}),
+        },
         "stats": mesh.stats.to_dict(),
         "meshed_keys": mesh.meshed_keys,
         # True when the deck is written from the mesh made before for the same model
@@ -654,13 +805,27 @@ class _Deck:
     of each it has on. Each goes with its face's condition (`owners`)."""
     prestressed: tuple[str, ...] = ()
     """The anchors written with a prestress (`materials.anchor_prestress`). A stage that
-    carries one's stress also runs the temporary prestress workaround for it
-    (`parameters.Stage.prestressed`)."""
+    carries one's stress measures it with a prestress of zero, until Kratos counts the
+    prestress once (`parameters.Stage.prestressed`, TEMPORARY)."""
+    tensioned: tuple[frozenset[str], ...] = ()
+    """By stage index in execution order, the anchors whose prestress the stage changes
+    from the stage before's (`_tensioned`). Such an anchor is tensioned, re-tensioned or
+    released there and locked off at its new prestress, so the stage does not carry the
+    stress it ended the stage before with. Empty for a deck whose stages change no
+    prestress."""
     scheduled: tuple[tuple[str, frozenset[int]], ...] = ()
     """Parts alive in the stages listed, by index in execution order, and in no other,
     whatever `owners` says: the water on the ground (`_water_surface_loads`), whose
     stretch of exposed surface is worked out stage by stage rather than owned by one
     model key."""
+    flow_elements: tuple[tuple[str, str], ...] = ()
+    """(soil part, its class in the .mdpa) for each soil part of a groundwater flow deck,
+    which is a `FLOW_ELEMENTS` class: what a dynamic stage switches to the transient
+    class (`_flow_element_switch`)."""
+    material_files: tuple[tuple[str, str], ...] = ()
+    """The materials files each stage reads, by index in execution order: the one it
+    reads, and the one it reads if it runs the K0 procedure (`_stage_materials`). A stage
+    with none reads `MaterialParameters.json` (or `initial_materials.json`)."""
 
 
 def _deck_active(deck: _Deck, keys: set[str]) -> frozenset[str]:
@@ -677,7 +842,8 @@ def _deck_active(deck: _Deck, keys: set[str]) -> frozenset[str]:
 
 
 def _stages(project: Project, deck: _Deck, staged_parts: list[str],
-            staged_ties: list[tuple[str, str]]) -> list[parameters.Stage]:
+            staged_ties: list[tuple[str, str]],
+            stage_keys: dict[int, frozenset[str]] | None = None) -> list[parameters.Stage]:
     """The deck's stages, in execution order.
 
     A project with no stages exports the stages it exported before staged construction
@@ -714,11 +880,20 @@ def _stages(project: Project, deck: _Deck, staged_parts: list[str],
                 final_stresses=kept,
                 prestressed=tuple(name for name in kept if name in deck.prestressed)),
         ]
-    return _sequenced_stages(project, deck)
+    return _sequenced_stages(project, deck, stage_keys or {})
 
 
-def _sequenced_stages(project: Project, deck: _Deck) -> list[parameters.Stage]:
-    """One Kratos stage per Styx stage. Raises `stages.StageError` if the tree does not linearise."""
+def _sequenced_stages(project: Project, deck: _Deck,
+                      stage_keys: dict[int, frozenset[str]] | None = None
+                      ) -> list[parameters.Stage]:
+    """One Kratos stage per Styx stage. Raises `stages.StageError` if the tree does not linearise.
+
+    `stage_keys` is, by stage index, the keys of the water pressures, fluxes, supports
+    and loads on in it (`_water_by_stage`, `_flux_processes`, `_displacements`,
+    `_variants_by_stage`): their processes are switched by these rather than by their
+    ids, as a stage may give one a value of its own or a water line another role. A
+    seepage face, which has no value, goes by its id."""
+    stage_keys = stage_keys or {}
     steps = stages.transitions(project)
 
     # The first stage starts at the initial stage's start time -- 0 unless the user set
@@ -731,7 +906,13 @@ def _sequenced_stages(project: Project, deck: _Deck) -> list[parameters.Stage]:
     # The boundary conditions a stage switches -- water pressures and supports -- as it
     # does a load.
     switched = {c.id for c in project.boundary_conditions if c.kind in STAGED_CONDITIONS}
+    keyed = {c.id for c in project.boundary_conditions
+             if isinstance(c, (WaterPressureCondition, FluxCondition,
+                               DisplacementCondition))}
     scheduled = dict(deck.scheduled)
+    # The .mdpa holds the steady water pressure elements; each flow stage switches the
+    # soil to the class it needs, when that is not the one the stage before left.
+    integrated = "static"
     for index, (stage, switched_on, switched_off) in enumerate(steps):
         was = live
         keys = (set(keys) - switched_off) | switched_on
@@ -762,12 +943,22 @@ def _sequenced_stages(project: Project, deck: _Deck) -> list[parameters.Stage]:
         # reference leaves the anchor out of stage 5. Kratos' own `building_pit` deck
         # also leaves it out of stages 6 and 7. Running the staged excavation showed that
         # this loses the strut's force at each stage start, so here it is carried.
+        # Except an anchor the stage gives another prestress: it is locked off at that,
+        # and starts the stage at it as one installed in the stage does. Carried, Kratos
+        # would add the new prestress to the stress the anchor ended with
+        # (docs/developer/STAGE_TRANSITIONS_REVIEW.md, section 8).
+        tensioned = deck.tensioned[index] if index < len(deck.tensioned) else frozenset()
         carried = () if first else tuple(name for name in deck.interfaces + deck.structures
-                                         if name in live and name in was)
+                                         if name in live and name in was
+                                         and name not in tensioned)
         beams = tuple(name for name in deck.beams if name in live)
         contacts = tuple(name for name in deck.interfaces if name in live)
 
         flow = stage.calculation == stages.FLOW
+        flow_elements: tuple[tuple[str, str], ...] = ()
+        if flow and stage.time_integration != integrated:
+            flow_elements = _flow_element_switch(deck, stage.time_integration)
+            integrated = stage.time_integration
         bodies = tuple(name for name in deck.bodies if name in live)
         extrapolate: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = ()
         if flow and bodies:
@@ -812,9 +1003,9 @@ def _sequenced_stages(project: Project, deck: _Deck) -> list[parameters.Stage]:
             max_iterations=stage.max_iterations,
             tolerated_error=stage.tolerated_error,
             absolute_tolerance=stage.absolute_tolerance,
-            materials_filename=(deck_files.INITIAL_MATERIALS_NAME if k0
-                                else deck_files.MATERIALS_NAME),
-            conditions=frozenset(key for key in keys if key in switched),
+            materials_filename=_materials_file(deck, index, k0),
+            conditions=(frozenset(key for key in keys if key in switched and key not in keyed)
+                        | stage_keys.get(index, frozenset())),
             # The model's, not the deck's, so that the stage panel shows the default
             # the deck is written with.
             calculation=stage.calculation,
@@ -822,9 +1013,171 @@ def _sequenced_stages(project: Project, deck: _Deck) -> list[parameters.Stage]:
             solver_settings=tuple(stage.solver_settings.items()),
             seepage=tuple(name for name in deck.seepage if name in live) if flow else (),
             time_integration=stage.time_integration,
+            flow_elements=flow_elements,
         ))
         start_time += stage.duration
     return out
+
+
+MEASURED_WITH = ("YOUNG_MODULUS", "POISSON_RATIO", "SHEAR_MODULUS", "CROSS_AREA", "I33",
+                 "I22", "IT", "TORSIONAL_INERTIA", "AREA_EFFECTIVE_Y", "AREA_EFFECTIVE_Z",
+                 "INTERFACE_NORMAL_STIFFNESS", "INTERFACE_SHEAR_STIFFNESS")
+"""The variables a carried stress is measured with: what the laws of a beam
+(`TimoshenkoBeamElasticConstitutiveLaw` and its 3D twin), an anchor
+(`TrussConstitutiveLaw`) and an interface (`GeoIncrementalLinearElasticInterfaceLaw`,
+`InterfaceCoulombLaw`) read when Kratos evaluates the stress it carries into the next
+stage (`_measured_with`). No retention variable: the solver clones an interface's
+retention law while these hold the values of the stage before. No strength: the Coulomb
+law that measures the stress keeps the copy it made at the start of the stage before."""
+
+
+def _measured_with(kratos_stages: list[parameters.Stage], texts: dict[str, str | None]
+                   ) -> list[parameters.Stage]:
+    """`kratos_stages`, each with what its carried parts' stresses are measured with
+    (`parameters.Stage.measured_with`): for a part whose `MEASURED_WITH` values the stage's
+    materials file changes from the file of the stage before, the values of the stage
+    before. `texts` is each materials file by name.
+
+    `ApplyFinalStressesOfPreviousStageToInitialState` does not read back the stress a
+    structure ended the stage with: it evaluates it again, from the displacement of the
+    stage before, with the properties the new stage has just read. A beam and an anchor
+    carry a total stress, and so in effect does an interface (its element never finalises
+    its law), so a stage that made one stiffer would carry a larger force than it ended
+    with, and move. In the staged excavation of `tests/models/excavation.py`, a wall made
+    twice as stiff moved the model 0.36 mm in a stage that changed nothing else, and an
+    interface twice as stiff 5.6 mm. Measured with the stiffness of the stage before, the
+    stage moves by round-off only (`tests/kratos/test_live_stage_materials.py`). The soil
+    needs none of this: its element keeps its own stress.
+
+    Only a value both files have is given, and only where they differ: a stage that
+    changes nothing a carried stress is measured with is written as it was."""
+    read = {name: {entry["model_part_name"].removeprefix("PorousDomain."):
+                   entry["Material"]["Variables"]
+                   for entry in json.loads(text)["properties"]}
+            for name, text in texts.items() if text}
+
+    def number(value: Any) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+    out = kratos_stages[:1]
+    for before, stage in zip(kratos_stages, kratos_stages[1:]):
+        was_read = read.get(before.materials_filename, {})
+        now_read = read.get(stage.materials_filename, {})
+        measured = []
+        for part in stage.final_stresses:
+            was, now = was_read.get(part, {}), now_read.get(part, {})
+            changed = tuple((variable, float(was[variable])) for variable in MEASURED_WITH
+                            if number(was.get(variable)) and number(now.get(variable))
+                            and was[variable] != now[variable])
+            if changed:
+                measured.append((part, changed))
+        out.append(dataclasses.replace(stage, measured_with=tuple(measured))
+                   if measured else stage)
+    return out
+
+
+def _tensioned(anchors_by_stage: list[list[tuple[str, Any, float, int]]]
+               ) -> tuple[frozenset[str], ...]:
+    """By stage index, the anchors whose prestress -- the `TRUSS_PRESTRESS_PK2` they are
+    written with (`materials.anchor_prestress`) -- differs from the stage before's: the
+    stage's own `Stage.anchor_prestress`, or a tendon of another prestress
+    (`Stage.structure_section`). `anchors_by_stage` is each stage's anchor property
+    sets, (part name, section, prestress, dimension), in execution order
+    (`_stage_materials`); empty for a deck whose stages change no material, which
+    tensions none. The first stage has no stage before."""
+    written = [{name: materials.anchor_prestress(section, prestress)
+                for name, section, prestress, _ in anchors} for anchors in anchors_by_stage]
+    return tuple(frozenset(name for name, value in now.items()
+                           if name in before and before[name] != value)
+                 for before, now in zip([{}] + written, written))
+
+
+def _materials_file(deck: _Deck, index: int, k0: bool) -> str:
+    """The materials file the stage of `index` reads (`_Deck.material_files`)."""
+    files = (deck.material_files[index] if index < len(deck.material_files)
+             else (deck_files.MATERIALS_NAME, deck_files.INITIAL_MATERIALS_NAME))
+    return files[1] if k0 else files[0]
+
+
+def _stage_materials(project: Project, names: dict[str, str],
+                     blocks: list[tuple[str, str, list[list[int]]]],
+                     part_materials: list[tuple[str, str]]
+                     ) -> list[tuple[tuple[str, str], list[tuple[str, str]],
+                                     tuple[dict[str, Any], dict[str, float]]]]:
+    """For each stage, in execution order: the materials files it reads (the one, and
+    the one with the K0 variables, `deck_files.stage_materials_names`), with the soils
+    of those files -- (sub-model part name, material id), as `_part_materials` -- and
+    their structures: the section each is made of (`stages.structures_in`) and the
+    prestress of each anchor (`stages.prestress_in`).
+
+    A stage may make a soil of a material of its own (`Stage.soil_material`), a
+    structure (`Stage.structure_section`), or give an anchor a prestress of its own
+    (`Stage.anchor_prestress`), and Kratos reads the materials again at the start of
+    every stage, so a stage whose soils or structures differ from the model as built
+    reads a file of its own, shared with every later stage that is the same; one that is
+    the model's reads `MaterialParameters.json`, as every stage did before. Empty for a
+    project with no stage that changes any: its deck is the one it always was."""
+    states = _states(project)
+    if not any(stage is not None and (stage.soil_material or stage.structure_section
+                                      or stage.anchor_prestress)
+               for _, stage in states):
+        return []
+
+    def same(soils: list[tuple[str, str]],
+             state: tuple[dict[str, Any], dict[str, float]]) -> tuple:
+        sections, prestress = state
+        return (tuple(soils),
+                tuple(sorted((key, section.model_dump_json())
+                             for key, section in sections.items())),
+                tuple(sorted(prestress.items())))
+
+    built = (stages.structures_in(project, None), stages.prestress_in(project, None))
+    files: dict[tuple, tuple[str, str]] = {
+        same(part_materials, built): (deck_files.MATERIALS_NAME,
+                                      deck_files.INITIAL_MATERIALS_NAME)}
+    out = []
+    for position, (_, stage) in enumerate(states, start=1):
+        soils = _part_materials(project, names, blocks, stages.materials_in(project, stage))
+        state = (stages.structures_in(project, stage), stages.prestress_in(project, stage))
+        found = files.setdefault(same(soils, state),
+                                 deck_files.stage_materials_names(position))
+        out.append((found, soils, state))
+    return out
+
+
+def _first_ids(stage_materials: list[tuple[tuple[str, str], Any, Any]],
+               count: int) -> dict[str, int]:
+    """The `properties_id` each stage's own materials file starts at, by file name
+    (`_stage_materials`): `count` -- the property sets of one file -- times the place of
+    its pair among the stage files, plus one. A file absent here starts at 1, as
+    `MaterialParameters.json` and `initial_materials.json` always have.
+
+    Kratos writes a materials file into the `Properties` of each id, and never clears
+    one: a variable the stage's material leaves out would keep the value of the
+    material before -- a retention law, an explicit Biot coefficient, a tension
+    cut-off. Numbered apart, each file's property sets are new to Kratos, and hold what
+    the file says and nothing else. The two files of a pair (`deck_files.
+    stage_materials_names`) share their ids, as the model's own two do: the second only
+    leaves out the K0 variables, which nothing but the K0 procedure reads."""
+    out: dict[str, int] = {}
+    pairs = [files for files in dict.fromkeys(files for files, *_ in stage_materials)
+             if files[0] != deck_files.MATERIALS_NAME]
+    for place, files in enumerate(pairs, start=1):
+        out.update(dict.fromkeys(files, place * count + 1))
+    return out
+
+
+def _flow_element_switch(deck: _Deck, time_integration: str) -> tuple[tuple[str, str], ...]:
+    """(soil part, class) for every soil part of a flow deck, in the class a stage of
+    `time_integration` solves with: the transient one for a dynamic stage, the steady one
+    the .mdpa holds for a static stage.
+
+    Every soil part, not only the ones alive in the stage: a part switched off keeps the
+    class it had, and would come back on in the wrong one."""
+    if time_integration == "dynamic":
+        return tuple((part, TRANSIENT_FLOW_ELEMENTS[element])
+                     for part, element in deck.flow_elements)
+    return deck.flow_elements
 
 
 def _kept_across_a_stage(kratos_stages: list[parameters.Stage],
@@ -837,6 +1190,90 @@ def _kept_across_a_stage(kratos_stages: list[parameters.Stage],
     return [name for name in names
             if any(within(before, name) and within(after, name)
                    for before, after in zip(kratos_stages, kratos_stages[1:]))]
+
+
+def _carried_anchor_areas(order: list[Stage | None], kratos_stages: list[parameters.Stage],
+                          anchors_by_stage: list[list[tuple[str, Any, float, int]]],
+                          anchor_names: dict[str, str]) -> list[str]:
+    """An anchor a stage carries while giving it another area of steel per metre of wall
+    -- a tendon of another `CROSS_AREA`, or in 2D of another spacing.
+
+    A truss carries a stress, not a force: Kratos gives the anchor the stress it ended
+    the stage before with (`ApplyFinalStressesOfPreviousStageToInitialState`), and the
+    same stress on another area is another force. The force jumps by the ratio of the
+    areas as the stage starts, and the model moves for no load of its own. The deck
+    cannot scale the stress it carries, so it says so. An anchor the stage gives another
+    prestress is not carried (`_Deck.tensioned`), and starts at its new prestress on its
+    new area. `order` is the model's stages in execution order, and `anchors_by_stage`
+    each one's anchor property sets (`_stage_materials`); empty when no stage changes
+    a material."""
+    def area(section: Any, dim: int) -> float | None:
+        value = section.variables.get("CROSS_AREA")
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            return None
+        return value / section.spacing if dim == 2 else value
+
+    areas = [{name: area(section, dim) for name, section, _, dim in anchors}
+             for anchors in anchors_by_stage]
+    out = []
+    for index in range(1, min(len(areas), len(kratos_stages), len(order))):
+        stage = order[index]
+        for part in kratos_stages[index].final_stresses:
+            was, now = areas[index - 1].get(part), areas[index].get(part)
+            if stage is None or not was or not now or was == now:
+                continue
+            out.append(
+                f"stage {stage.name!r} gives anchor {anchor_names.get(part, part)!r} "
+                f"{now / was:.3g} times the steel it had in the stage before (a tendon "
+                "of another area, or in 2D of another spacing): Kratos carries an "
+                "anchor's stress into "
+                "a stage, not its force, so the anchor's force jumps by that factor as "
+                "the stage starts, and the model moves. Keep the anchor's area, or "
+                "re-tension it in that stage, which starts it at its new prestress.")
+    return out
+
+
+def _hardening_across_stages(project: Project) -> list[str]:
+    """The soils that harden (Mohr-Coulomb, `GEO_COULOMB_HARDENING_TYPE` Linear, a slope
+    above 0) in a project of more than one stage.
+
+    Kratos keeps a soil's hardening -- its equivalent plastic strain, `mKappa` of
+    `CoulombYieldSurface` -- in the constitutive law, which the soil's element makes anew
+    at the start of every stage (`UPwBaseElement::Initialize` clones it from the
+    properties, and gives back only the state variables of a law that has them, which
+    this one does not). So each stage starts from the strengths the soil had before it
+    hardened. Read off Kratos' source; null stages on the staged excavation with
+    hardening soils did not show it plainly (docs/developer/STAGE_TRANSITIONS_REVIEW.md,
+    section 9). The deck cannot carry the hardening, so it says so."""
+    try:
+        order = stages.linearise(project) if project.stages else []
+    except stages.StageError:
+        return []
+    if len(order) < 2:
+        return []
+    used = {material for stage in order
+            for material in stages.materials_in(project, stage).values()}
+
+    def slope(value: Any) -> float:
+        if isinstance(value, list) and value:
+            value = value[0]
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) \
+            else 0.0
+
+    hardening = [m.name for m in project.materials
+                 if m.id in used
+                 and soil_models.model_of(m.constitutive_law) == soil_models.MOHR_COULOMB
+                 and str(m.variables.get("GEO_COULOMB_HARDENING_TYPE", "None")).lower()
+                 == "linear"
+                 and any(slope(m.variables.get(name)) > 0 for name in soil_models.VECTORS)]
+    if not hardening:
+        return []
+    verb = "hardens" if len(hardening) == 1 else "harden"
+    return [f"{', '.join(repr(name) for name in hardening)} {verb} (linear Coulomb "
+            "hardening), and Kratos keeps a soil's hardening inside its constitutive law, "
+            "which it makes anew at the start of every stage: each stage starts from the "
+            "strengths the soil had before it hardened, and what it hardened in the "
+            "stages before is lost."]
 
 
 def _untransferred_warnings(kratos_stages: list[parameters.Stage], panels: list[str],
@@ -1293,6 +1730,75 @@ def _follow_the_soil(conditions: list[tuple[str, str, list[list[int]]]],
             rows[index] = [split.renamed[owner].get(node, node) for node in row]
 
 
+def _impermeable_cut(project: Project,
+                     soil_blocks: list[tuple[str, str, list[list[int]]]],
+                     conditions: list[tuple[str, str, list[list[int]]]],
+                     world: dict[int, tuple[float, float, float]],
+                     coordinates: dict[int, tuple[float, float, float]],
+                     warnings: list[str]) -> None:
+    """Cut the soil of a groundwater flow deck along every impermeable line
+    (`schemas.ImpermeableCondition`), so no water flows over it.
+
+    The cut is the one a free interface makes (`interfaces.split_mesh`): the soil on one
+    side of the line gets its own copy of each node on it, and where the line stops
+    inside the soil the two sides close round its end in one node again. Unlike an
+    interface's, no contact element goes back across it: a flow deck's elements carry
+    the water pressure alone, and two copies no element joins share no water, so the
+    pressure may jump across the line and the flow over it is nought. The copies take
+    their originals' coordinates, and a seepage face or a flux on a node of the line
+    follows its own soil onto the copy (`_follow_the_soil`).
+
+    A stretch of the line on the soil's outer boundary cuts nothing -- no water flows
+    out there anyway -- and is left out of the cut."""
+    lines = [c for c in project.boundary_conditions
+             if isinstance(c, ImpermeableCondition) and condition_checks.written(project, c)]
+    if not lines:
+        return
+    shared: dict[frozenset[int], int] = {}
+    for _, _, rows in soil_blocks:
+        for row in rows:
+            for order in EDGES.get(len(row), ()):
+                key = frozenset(row[index] for index in order[:2])
+                shared[key] = shared.get(key, 0) + 1
+    specs = []
+    for line in lines:
+        noun = condition_checks.noun(line)
+        segments = _segments(_tagged(1).get(line.id, []))
+        if not segments:
+            raise ExportError(
+                f"{noun} has no mesh along its line -- it lies outside the soil in this "
+                "section, so there is no water for it to stop.")
+        inside = [row for row in segments if shared.get(frozenset(row[:2]), 0) == 2]
+        if not inside:
+            warnings.append(f"{noun} runs along the soil's outer boundary only, where no "
+                            "water flows out anyway; it cuts nothing.")
+            continue
+        specs.append(interfaces.Spec(
+            key=line.id, path=[(float(x), float(y)) for x, y in line.points or []],
+            segments=inside, structural=False, sides="left"))
+    if not specs:
+        return
+    flat: list[list[int]] = []
+    spans = []
+    for _, _, rows in soil_blocks:
+        spans.append((len(flat), len(rows)))
+        flat.extend(rows)
+    before = [list(row) for row in flat]
+    try:
+        split = interfaces.split_mesh(specs, flat, coordinates)
+    except interfaces.InterfaceError as failure:
+        raise ExportError(
+            "the impermeable lines cannot cut the soil: two of them share a stretch, or "
+            "one leaves soil on a single side of it somewhere. Draw each line through the "
+            f"soil, and give two lines no stretch in common. ({failure})") from None
+    for (start, count), (_, _, rows) in zip(spans, soil_blocks):
+        rows[:] = flat[start:start + count]
+    for new_tag, source in split.duplicates.items():
+        coordinates[new_tag] = coordinates[source]
+        world[new_tag] = world[source]
+    _follow_the_soil(conditions, before, split)
+
+
 def _interface_of(project: Project, key: str):
     """The interface a block key names. Blocks are emitted one per soil body the
     contact runs against (`_interface_by_body`), so the key carries the body after a
@@ -1402,10 +1908,6 @@ def _node_at(point: tuple[float, ...], project: Project,
     return None
 
 
-def _anchor_of(project: Project, key: str):
-    return next(anchor for anchor in project.anchors if anchor.id == key)
-
-
 def _beam_of(project: Project, key: str) -> Beam | Member:
     """The line structure `key`: a sheet pile, or a member in space."""
     return next(beam for beam in project.beams
@@ -1416,8 +1918,11 @@ def _panel_of(project: Project, key: str):
     return next(panel for panel in project.panels if panel.id == key)
 
 
-def _shell_section_of(project: Project, key: str) -> PanelSection:
-    """The shell property set behind a surface structure, whichever kind drew it.
+def _shell_section_of(project: Project, key: str,
+                      section: BeamSection | PanelSection | None = None) -> PanelSection:
+    """The shell property set behind a surface structure, whichever kind drew it: of
+    its own section, or of `section`, its section with the parameters a stage gives it
+    (`Stage.structure_section`).
 
     A panel carries a thickness already. A sheet pile carries `area` in m2 per metre
     run -- which *is* a thickness in metres, the plane-strain reduction `PanelSection`
@@ -1428,8 +1933,10 @@ def _shell_section_of(project: Project, key: str) -> PanelSection:
     """
     panel = next((p for p in project.panels if p.id == key), None)
     if panel is not None:
-        return project.panel_section(panel.section)
-    beam = project.beam_section(_beam_of(project, key).section)
+        return (section if isinstance(section, PanelSection)
+                else project.panel_section(panel.section))
+    beam = (section if isinstance(section, BeamSection)
+            else project.beam_section(_beam_of(project, key).section))
     return PanelSection.from_beam_section(beam, beam.id, beam.name)
 
 
@@ -1969,32 +2476,44 @@ def _water_surface_loads(project: Project,
     switched off -- the nodes it left are freed (`_SurfaceWater.freed`).
     """
     none = _SurfaceWater([], [], [], {}, [])
-    waters = [condition for condition in project.boundary_conditions
-              if isinstance(condition, WaterPressureCondition)
-              and condition_checks.written(project, condition)
-              and condition.fluid_pressure_type in SURFACE_WATER_TYPES]
-    if project.dimension != 2 or not waters or not soil_blocks:
+    if project.dimension != 2 or not soil_blocks:
         return none
-    # Stable, as `_water_pressures` sorts: the last that reaches an edge is the one whose
-    # pore pressure the deck keeps under it.
-    waters.sort(key=lambda condition: (condition.is_fixed, TARGET_ORDER.index(condition.on)))
-    # The phreatic lines whose wet surface is fixed: the ones that are start values. A
-    # fixed one holds every node of the soil already.
-    lines = [water for water in waters if not water.is_fixed
-             and any(water is line for line in project.phreatic_lines())]
-    bodies_of = {condition.id: set(project.expand_body_keys([condition.part or ""]))
-                 for condition in waters if condition.on == "part"}
-    specific_weight = project.water_specific_weight
-
     stageable = set(project.stageable_keys())
-    try:
-        order = stages.linearise(project)
-    except stages.StageError:
-        order = []
-    # Unstaged, one surface for every stage the deck has, which needs no schedule.
-    states: list[tuple[int | None, set[str]]] = (
-        [(index, stages.active_parts(project, stage)) for index, stage in enumerate(order)]
-        if order else [(None, stageable)])
+    # Unstaged, one surface for every stage the deck has, which needs no schedule. Each
+    # stage's water is its own (`stages.water_in`): the phreatic line it names, and the
+    # values it gives the conditions, each record of which is told apart by its key
+    # (`_Variants`).
+    states: list[tuple[int | None, set[str], stages.StageWater]] = [
+        (index, stageable if stage is None else stages.active_parts(project, stage),
+         stages.water_in(project, stage))
+        for index, stage in _states(project)]
+    variants = _Variants()
+    by_id: dict[str, WaterPressureCondition] = {}
+
+    def surface_waters(water: stages.StageWater) -> list[tuple[str, WaterPressureCondition]]:
+        found = [condition for condition in water.conditions.values()
+                 if isinstance(condition, WaterPressureCondition)
+                 and condition_checks.written(project, condition)
+                 and condition.fluid_pressure_type in SURFACE_WATER_TYPES]
+        # Stable, as `_water_pressures` sorts: the last that reaches an edge is the one
+        # whose pore pressure the deck keeps under it.
+        found.sort(key=lambda condition: (condition.is_fixed,
+                                          TARGET_ORDER.index(condition.on)))
+        out = []
+        for condition in found:
+            key = variants.key(condition)
+            by_id.setdefault(key, condition)
+            out.append((key, condition))
+        return out
+
+    waters_in = {index: surface_waters(water) for index, _, water in states}
+    if not any(waters_in.values()):
+        return none
+    bodies_of = {condition.id: set(project.expand_body_keys([condition.part or ""]))
+                 for condition in project.boundary_conditions
+                 if isinstance(condition, WaterPressureCondition) and condition.on == "part"}
+    specific_weight = project.water_specific_weight
+    order = [stage for index, stage in _states(project) if index is not None]
 
     xy = {tag: (point[0], point[1]) for tag, point in coordinates.items()}
     soil_tags = {tag for _, _, rows in soil_blocks for row in rows for tag in row}
@@ -2039,7 +2558,9 @@ def _water_surface_loads(project: Project,
     # Per stage: the phreatic line it has on and the nodes it wets, and the soil's nodes.
     wet_in: dict[int | None, tuple[str, frozenset[int]]] = {}
     soil_in: dict[int | None, set[int]] = {}
-    for index, keys in states:
+    for index, keys, stage_water in states:
+        waters = waters_in[index]
+
         def alive(key: str) -> bool:
             return key not in stageable or key in keys
 
@@ -2051,15 +2572,13 @@ def _water_surface_loads(project: Project,
                          if alive(key) and x0 <= px <= x1 and y0 <= py <= y1
                          and inside(point, corners)), None)
 
-        def water_on(body: str, row: Sequence[int]) -> WaterPressureCondition | None:
+        def water_on(body: str, row: Sequence[int]) -> str | None:
             winner = None
-            for water in waters:
-                if not alive(water.id):
-                    continue
+            for water_key, water in waters:
                 if water.on == "part" and body not in bodies_of[water.id]:
                     continue
-                winner = water
-            return winner if winner is not None and submerged(winner, row) else None
+                winner = (water_key, water)
+            return winner[0] if winner is not None and submerged(winner[1], row) else None
 
         covered = set().union(*(places for key, places in drawn.items() if alive(key)))
         live_edges = [(key, edge) for key, edge in edges if alive(key)]
@@ -2069,7 +2588,12 @@ def _water_surface_loads(project: Project,
         pressing: dict[str, set[tuple[int, ...]]] = {}
         reversed_: dict[str, set[tuple[int, ...]]] = {}
         exposed: set[frozenset[int]] = set()
-        line = next((each for each in lines if alive(each.id)), None)
+        # The phreatic line whose wet surface is fixed: the stage's, if it is start
+        # values. A fixed one holds every node of the soil already.
+        line_key, line = next(((key, water) for key, water in waters
+                               if stage_water.phreatic is not None
+                               and water.id == stage_water.phreatic.id
+                               and not water.is_fixed), (None, None))
         wet: set[int] = set()
         for key, edge in live_edges:
             if counts[frozenset(edge)] != 1 or cut(edge) or set(edge) <= held:
@@ -2080,11 +2604,11 @@ def _water_surface_loads(project: Project,
                            if _water_level(line, xy[tag][0]) - xy[tag][1] >= -TOLERANCE)
             if flow or _place(edge, xy) in covered:
                 continue
-            water = water_on(key, edge)
-            if water is not None:
-                pressing.setdefault(water.id, set()).add(edge)
-        if line is not None and wet:
-            wet_in[index] = (line.id, frozenset(wet))
+            water_key = water_on(key, edge)
+            if water_key is not None:
+                pressing.setdefault(water_key, set()).add(edge)
+        if line_key is not None and wet:
+            wet_in[index] = (line_key, frozenset(wet))
         soil_in[index] = {tag for key, row in elements if alive(key) for tag in row}
         for key, _, rows in beam_blocks:
             if not alive(key):
@@ -2101,22 +2625,21 @@ def _water_surface_loads(project: Project,
                 right = soil_at((middle[0] - normal[0], middle[1] - normal[1]))
                 if (left is None) == (right is None):
                     continue
-                water = water_on(left or right or _BEYOND, row)
-                if water is None:
+                water_key = water_on(left or right or _BEYOND, row)
+                if water_key is None:
                     continue
                 # Water on the right: the wall's own order presses it to the left, away
                 # from the water. On the left, the same order needs the pressure negative.
                 into = pressing if right is None else reversed_
-                into.setdefault(water.id, set()).add(tuple(row))
-        for water in waters:
-            if water.id in pressing or water.id in reversed_:
-                surface = (water.id, frozenset(pressing.get(water.id, ())),
-                           frozenset(reversed_.get(water.id, ())))
+                into.setdefault(water_key, set()).add(tuple(row))
+        for water_key, _ in waters:
+            if water_key in pressing or water_key in reversed_:
+                surface = (water_key, frozenset(pressing.get(water_key, ())),
+                           frozenset(reversed_.get(water_key, ())))
                 found.setdefault(surface, []).append(index)
 
     if not found and not wet_in:
         return none
-    by_id = {water.id: water for water in waters}
     used = set(names.values()) | RESERVED
     out = _SurfaceWater([], [], [], {}, [])
     places_per_water: dict[str, set[frozenset]] = {}
@@ -2175,7 +2698,7 @@ def _water_surface_loads(project: Project,
             note += (" A wall with the water on its left as drawn takes the pressure "
                      "node by node, negative, so it still pushes away from the water.")
         out.notes.append(note)
-    _wet_surface(out, [index for index, _ in states], wet_in, soil_in, by_id, used,
+    _wet_surface(out, [index for index, *_ in states], wet_in, soil_in, by_id, used,
                  specific_weight)
     return out
 
@@ -2277,9 +2800,10 @@ def _part_names(project: Project) -> dict[str, str]:
     for key in project.part_keys():
         names.setdefault(key, _unique(key, used))
     # Last, so a condition never moves a name the parts above already had. A seepage
-    # face on a face of the domain is a part of its own too, of its conditions.
+    # face or a flux on a face of the domain is a part of its own too, of its conditions.
     for condition in project.boundary_conditions:
-        if condition.on in ("line", "point") or isinstance(condition, SeepageCondition):
+        if condition.on in ("line", "point") or isinstance(condition, (SeepageCondition,
+                                                                       FluxCondition)):
             names[condition.id] = _unique(_sanitise(condition.name) or condition.id, used)
     return names
 
@@ -2348,6 +2872,53 @@ def _seepage_conditions(project: Project,
     condition with an element on each side, and so does the export, before the run."""
     faces = [c for c in project.boundary_conditions
              if isinstance(c, SeepageCondition) and condition_checks.written(project, c)]
+    return _edge_conditions(faces, lambda nodes: SEEPAGE_CONDITIONS[nodes], soil_blocks,
+                            world, warnings,
+                            "there is no face for the water to seep out of",
+                            "A seepage face")
+
+
+def _flux_conditions(project: Project,
+                     soil_blocks: list[tuple[str, str, list[list[int]]]],
+                     world: dict[int, tuple[float, float, float]],
+                     warnings: list[str], flow: bool) -> list[tuple[str, str, list[list[int]]]]:
+    """Each prescribed flux's conditions (`schemas.FluxCondition`): one normal flux
+    condition per mesh edge of its target. 2D only (`condition_checks._left_out`).
+
+    Unlike a seepage face's (`_seepage_conditions`), a flux line may run through the
+    soil -- along a line between two soils, or across one: Kratos' normal flux condition
+    puts `-NORMAL_FLUID_FLUX * N * dl` on its nodes' water balance from the edge alone
+    (`PwNormalFluxCondition::CalculateRHS`, GeoMechanicsApplication 10.4.4), whatever
+    lies on either side of it, so inside the soil it is a line source the water leaves
+    to both sides."""
+    fluxes = [c for c in project.boundary_conditions
+              if isinstance(c, FluxCondition) and condition_checks.written(project, c)]
+    return _edge_conditions(fluxes, lambda nodes: FLUX_CONDITIONS[(flow, nodes)],
+                            soil_blocks, world, warnings,
+                            "there is no soil for the water to flow into",
+                            "A prescribed flux", through=True)
+
+
+def _edge_conditions(records: Sequence[SeepageCondition | FluxCondition],
+                     condition_name: Callable[[int], str],
+                     soil_blocks: list[tuple[str, str, list[list[int]]]],
+                     world: dict[int, tuple[float, float, float]],
+                     warnings: list[str], nowhere: str, what: str,
+                     through: bool = False
+                     ) -> list[tuple[str, str, list[list[int]]]]:
+    """The line conditions of `records`, one per mesh edge of each one's target, as a
+    soil element bounding it traverses that edge; named by `condition_name` of the
+    edge's node count. `nowhere` says what a line outside the soil has none of, and
+    `what` is the kind, as the refusal of a line through the soil names it.
+
+    The soil's outer boundary is the edges one element has; an edge two elements share
+    is inside the soil. A face is the boundary edges on the face's plane, measured from
+    the meshed soil as `_boundary_nodes` measures it. A line is its own mesh edges
+    (`solid_model._embed_beams`). Unless `through`, it has to be on the boundary:
+    Kratos' seepage strategy lets water out of a seepage face only where there is no
+    soil beyond it, so the export refuses a line with an element on each side, before
+    the run. With `through`, its edges inside the soil are conditions too."""
+    faces = list(records)
     if not faces:
         return []
     shared: dict[frozenset[int], int] = {}
@@ -2369,15 +2940,16 @@ def _seepage_conditions(project: Project,
             if not segments:
                 raise ExportError(
                     f"{noun} has no mesh along its line -- it lies outside the soil in "
-                    "this section, so there is no face for the water to seep out of.")
-            inside = [row for row in segments if frozenset(row[:2]) not in boundary]
+                    f"this section, so {nowhere}.")
+            allowed = edge_of if through else boundary
+            inside = [row for row in segments if frozenset(row[:2]) not in allowed]
             if inside:
                 raise ExportError(
                     f"{noun} runs through the soil: {len(inside)} of its "
-                    f"{len(segments)} mesh edges have soil on both sides. A seepage face "
+                    f"{len(segments)} mesh edges have soil on both sides. {what} "
                     "is on the soil's outer boundary; draw the line along it, or put the "
                     "condition on a face.")
-            rows = [list(boundary[frozenset(row[:2])]) for row in segments]
+            rows = [list(allowed[frozenset(row[:2])]) for row in segments]
         else:
             part = FACE_PARTS[condition.face or ""]
             axis, attribute = next((axis, attribute) for name, axis, attribute
@@ -2390,7 +2962,7 @@ def _seepage_conditions(project: Project,
                 warnings.append(f"{noun} is on the {condition.face} face, which has no "
                                 "soil edge in this model; it is left out.")
                 continue
-        out.append((condition.id, SEEPAGE_CONDITIONS[len(rows[0])], rows))
+        out.append((condition.id, condition_name(len(rows[0])), rows))
     return out
 
 
@@ -2566,9 +3138,6 @@ Resolved = tuple[DisplacementCondition | WaterPressureCondition, list[str | None
 """A condition, the deck parts it is written on (`None` for the whole porous domain), and
 the node ids those hold."""
 
-Watered = tuple[WaterPressureCondition, list[str | None], set[int]]
-"""A water pressure condition, resolved as a `Resolved` is."""
-
 
 def _condition_targets(project: Project, dim: int,
                        boundaries: list[tuple[str, int, list[int]]],
@@ -2605,7 +3174,10 @@ def _condition_targets(project: Project, dim: int,
         # Left out of this dimension altogether is `condition_checks.warnings`' to say.
         if not condition_checks.written(project, condition):
             continue
-        if isinstance(condition, SeepageCondition) or (
+        # A seepage face and a flux are conditions of their own (`_edge_conditions`),
+        # and an impermeable line a cut in the mesh (`_impermeable_cut`).
+        if isinstance(condition, (SeepageCondition, FluxCondition,
+                                  ImpermeableCondition)) or (
                 flow and isinstance(condition, DisplacementCondition)):
             continue
         noun = condition_checks.noun(condition)
@@ -2613,7 +3185,7 @@ def _condition_targets(project: Project, dim: int,
         if isinstance(condition, WaterPressureCondition) and any(
                 condition is line for line in project.water_lines()):
             if not project.on_the_whole_soil(condition):
-                # A head line, for the soils that take it (`_soil_waters`) and no other.
+                # A head line, for the soils that take it (`_water_by_stage`) and no other.
                 continue
             # The phreatic line, the whole soil's water wherever it was drawn.
             condition = condition.model_copy(update={"on": "domain", "points": None})
@@ -2654,10 +3226,16 @@ def _condition_targets(project: Project, dim: int,
     return parts, resolved
 
 
-def _displacements(dim: int, boundaries: list[tuple[str, int, list[int]]],
-                   resolved: list[Resolved]) -> list[tuple[str, list[bool], str]]:
-    """(part name, DISPLACEMENT is_fixed per axis, condition id) for every displacement
-    condition. The id is what a stage switches the support by (`Stage.conditions`).
+def _displacements(project: Project, dim: int,
+                   boundaries: list[tuple[str, int, list[int]]],
+                   resolved: list[Resolved],
+                   stage_keys: dict[int, frozenset[str]]
+                   ) -> list[tuple[str, list[bool], str]]:
+    """(part name, DISPLACEMENT is_fixed per axis, key) for every displacement condition,
+    once for each set of components the stages hold with it (`Stage.condition_values`).
+    The key is what a stage switches the support by (`parameters.Stage.conditions`): its
+    id, or `<id>#<n>` for the components a stage gives it (`_Variants`), added to
+    `stage_keys` for each stage that has it on.
 
     The faces in the order of `BOUNDARIES` -- each one's lift segments, then what is
     left of it -- which is the order the deck has always had its supports in, then the
@@ -2670,52 +3248,220 @@ def _displacements(dim: int, boundaries: list[tuple[str, int, list[int]]],
 
     held = [(condition, targets) for condition, targets, _ in resolved
             if isinstance(condition, DisplacementCondition)]
-    out = [(name, mask(condition), condition.id) for name, _, _ in boundaries
-           for condition, targets in held if condition.on == "face" and name in targets]
-    out += [(target, mask(condition), condition.id) for condition, targets in held
-            if condition.on != "face" for target in targets if target is not None]
+    states = _states(project)
+    on = {index: stages.water_in(project, stage).conditions for index, stage in states}
+
+    def record_in(index: int | None, id: str) -> DisplacementCondition | None:
+        record = on[index].get(id)
+        return record if isinstance(record, DisplacementCondition) else None
+
+    variants = _variants_by_stage(states, [condition.id for condition, _ in held],
+                                  record_in, stage_keys)
+    out = [(name, mask(record), key) for name, _, _ in boundaries
+           for condition, targets in held if condition.on == "face" and name in targets
+           for key, record in variants[condition.id]]
+    out += [(target, mask(record), key) for condition, targets in held
+            if condition.on != "face" for key, record in variants[condition.id]
+            for target in targets if target is not None]
     return out
 
 
-def _soil_waters(project: Project, dim: int, body_nodes: dict[str, set[int]],
-                 names: dict[str, str]) -> tuple[list[Watered], list[str]]:
-    """The water the soils take of their own (`Project.soil_water`): each head line with
-    the soil bodies that take it, as a condition on those parts, and the deck parts of the
-    bodies whose pressure is interpolated. `body_nodes` is the soil bodies of the mesh.
+def _variants_by_stage(states: list[tuple[int | None, Stage | None]], ids: list[str],
+                       record_in, stage_keys: dict[int, frozenset[str]]
+                       ) -> dict[str, list[tuple[str, Any]]]:
+    """Each of `ids` as the records it is in its stages: (key, record) once for every
+    record it is in one or more of them (`_Variants`), in the order the stages run.
+    `record_in(index, id)` is the record in the stage of that index, or None where the
+    stage does not have it; the key of each stage's record is added to `stage_keys`."""
+    variants = _Variants()
+    out: dict[str, list[tuple[str, Any]]] = {}
+    for id in ids:
+        found: dict[str, Any] = {}
+        for index, _ in states:
+            record = record_in(index, id)
+            if record is None:
+                continue
+            key = variants.key(record)
+            found.setdefault(key, record)
+            if index is not None:
+                stage_keys[index] = stage_keys.get(index, frozenset()) | {key}
+        out[id] = list(found.items())
+    return out
 
-    A head line a stage switches off leaves its soils the phreatic line in that stage.
-    Kratos interpolates in a vertical section only, so a 3D deck interpolates nothing
-    (`condition_checks._soil_water` says so)."""
-    chosen = {key: water for key, water in project.water_of_bodies().items()
-              if key in body_nodes}
-    resolved: list[Watered] = []
-    for line in project.head_lines():
-        bodies = [key for key, water in chosen.items() if water == line.id]
-        if bodies and condition_checks.written(project, line):
-            resolved.append((line.model_copy(update={"on": "part", "part": bodies[0],
-                                                     "points": None}),
-                             [names[key] for key in bodies],
-                             set().union(*(body_nodes[key] for key in bodies))))
-    interpolated = ([names[key] for key, water in chosen.items() if water == INTERPOLATE]
-                    if dim == 2 else [])
-    return resolved, interpolated
+
+def _keyed(variants: list[tuple[str, Any]]) -> list[tuple[str, Any]]:
+    """A load's variants (`_variants_by_stage`) as the deck switches them: by their keys
+    when the stages give it more than one, and under no key when they give it the one --
+    then it is on wherever its part is, as a load always was."""
+    return variants if len(variants) > 1 else [("", record) for _, record in variants]
 
 
-def _water_pressures(project: Project, resolved: list[Resolved],
-                     warnings: list[str], chosen: Sequence[Watered] = (),
-                     interpolated: Sequence[str] = (),
+class _Variants:
+    """The records a condition is in its stages, numbered: the first under its own id,
+    every other under `<id>#<n>`. A stage that gives a condition a value of its own
+    (`Stage.condition_values`), or a water line another role, makes another record of
+    it, which the deck writes as a process of its own and switches by this key
+    (`parameters.Stage.conditions`). A record the same in every stage has the one key,
+    its id, as it always had."""
+
+    def __init__(self) -> None:
+        self._seen: dict[str, list] = {}
+
+    def key(self, record) -> str:
+        seen = self._seen.setdefault(record.id, [])
+        for number, each in enumerate(seen):
+            if each == record:
+                return record.id if number == 0 else f"{record.id}#{number}"
+        seen.append(record)
+        return record.id if len(seen) == 1 else f"{record.id}#{len(seen) - 1}"
+
+
+Entry = tuple[WaterPressureCondition, list[str | None], set[int], str, int]
+"""One water pressure process the deck may write, before its stages are known: the
+record, its deck parts (None the whole soil), its nodes, the key a stage switches it on
+by, and its rank among the conditions on one kind of target -- a soil's own water (0)
+before what the user prescribed (1)."""
+
+SOIL_RANK, USER_RANK = 0, 1
+
+
+def _states(project: Project) -> list[tuple[int | None, Stage | None]]:
+    """(index, stage) in execution order, or the one (None, None) of the model as built
+    for a project with no stages. A tree that does not linearise is the stages' error to
+    say (`_sequenced_stages`), so it has the model as built here."""
+    try:
+        order = stages.linearise(project) if project.stages else []
+    except stages.StageError:
+        order = []
+    return list(enumerate(order)) if order else [(None, None)]
+
+
+def _water_by_stage(project: Project, dim: int, resolved: list[Resolved],
+                    body_nodes: dict[str, set[int]], names: dict[str, str],
+                    warnings: list[str],
+                    wet: Sequence[parameters.WaterPressure] = (),
+                    dried: Sequence[parameters.WaterPressure] = ()
+                    ) -> tuple[list[parameters.WaterPressure], dict[int, frozenset[str]]]:
+    """Every water pressure process of the deck, and, by stage index, the keys of the ones
+    each stage has on.
+
+    Each stage's water is `stages.water_in`'s: its phreatic line on the whole soil, each
+    head line on the soil bodies that take it there, a fixed zero on each dry body, each
+    interpolated body, and the user's conditions with the values the stage gives them.
+    What differs between stages is a process of its own, under a key of its own
+    (`_Variants`, `dry@<body>`, `<line>@<body>`, `interpolate@<body>`); a project with
+    no stages has the water of the model as built, in its one stage. `body_nodes` is the
+    soil bodies of the mesh, and `resolved` every condition's targets
+    (`_condition_targets`), which a stage does not change."""
+    states = _states(project)
+    waters = {index: stages.water_in(project, stage) for index, stage in states}
+    keys: dict[int | None, set[str]] = {index: set() for index, _ in states}
+    variants = _Variants()
+    targets = {condition.id: (where, nodes) for condition, where, nodes in resolved
+               if isinstance(condition, WaterPressureCondition)}
+    lines = {line.id: line for line in project.water_lines()}
+    soil_nodes = set().union(*body_nodes.values()) if body_nodes else set()
+    bodies = [key for key in [key for key, *_ in project.soil_bodies()]
+              + [part.key for part in project.custom_parts if part.mat is not None]
+              if key in body_nodes]
+
+    entries: list[Entry] = []
+    # The user's conditions, and the phreatic line on the whole soil, in the order of
+    # the list: the order the deck has always written them in.
+    for condition in project.boundary_conditions:
+        if not isinstance(condition, WaterPressureCondition):
+            continue
+        found: dict[str, WaterPressureCondition] = {}
+        for index, _ in states:
+            water = waters[index]
+            if condition.id in lines:
+                if (water.phreatic is None or water.phreatic.id != condition.id
+                        or not condition_checks.written(project, condition)):
+                    continue
+                record = water.phreatic.model_copy(update={"on": "domain", "points": None})
+            else:
+                on = water.conditions.get(condition.id)
+                if not isinstance(on, WaterPressureCondition) or condition.id not in targets:
+                    continue
+                record = on
+            key = variants.key(record)
+            keys[index].add(key)
+            found.setdefault(key, record)
+        for key, record in found.items():
+            where: list[str | None] = [None]
+            nodes = soil_nodes
+            if condition.id not in lines:
+                where, nodes = targets[condition.id]
+            entries.append((record, where, nodes, key, USER_RANK))
+
+    # Each head line on the bodies that take it, line by line in the order of the list,
+    # each body in the order of the soil; then the dry bodies.
+    for line_id, line in lines.items():
+        if not condition_checks.written(project, line):
+            continue
+        taken: dict[tuple[str, str], WaterPressureCondition] = {}
+        for index, _ in states:
+            water = waters[index]
+            head = water.conditions.get(line_id)
+            if not isinstance(head, WaterPressureCondition) or (
+                    water.phreatic is not None and water.phreatic.id == line_id):
+                continue
+            chosen = water.water_of_bodies(project)
+            for body in bodies:
+                if chosen.get(body) == line_id:
+                    key = f"{variants.key(head)}@{body}"
+                    keys[index].add(key)
+                    taken.setdefault((key, body), head)
+        for (key, body), head in sorted(taken.items(),
+                                        key=lambda item: bodies.index(item[0][1])):
+            entries.append((head.model_copy(update={"on": "part", "part": body,
+                                                    "points": None}),
+                            [names[body]], body_nodes[body], key, SOIL_RANK))
+    dry: list[str] = []
+    interpolated: list[str] = []
+    for index, _ in states:
+        chosen = waters[index].water_of_bodies(project)
+        for body in bodies:
+            if chosen.get(body) == DRY:
+                keys[index].add(f"{DRY}@{body}")
+                dry.append(body)
+            elif chosen.get(body) == INTERPOLATE and dim == 2:
+                keys[index].add(f"{INTERPOLATE}@{body}")
+                interpolated.append(body)
+    for body in sorted(set(dry), key=bodies.index):
+        entries.append((WaterPressureCondition.model_construct(
+            id=DRY, name=f"{body} dry", kind="water_pressure", on="part", part=body,
+            fluid_pressure_type="Uniform", is_fixed=True, value=0.0,
+            reference_coordinate=None, x_coordinates=None, y_coordinates=None,
+            z_coordinates=None, pressure_tension_cut_off=0.0, active=True),
+            [names[body]], body_nodes[body], f"{DRY}@{body}", SOIL_RANK))
+
+    _overlapping_water_pressures(
+        project, [(condition, where, nodes) for condition, where, nodes in resolved
+                  if isinstance(condition, WaterPressureCondition)], warnings)
+    written = _water_pressures(project, entries,
+                               [(names[body], f"{INTERPOLATE}@{body}")
+                                for body in sorted(set(interpolated), key=bodies.index)],
+                               wet, dried)
+    return written, {index: frozenset(found) for index, found in keys.items()
+                     if index is not None}
+
+
+def _water_pressures(project: Project, entries: Sequence[Entry],
+                     interpolated: Sequence[tuple[str, str]] = (),
                      wet: Sequence[parameters.WaterPressure] = (),
                      dried: Sequence[parameters.WaterPressure] = ()
                      ) -> list[parameters.WaterPressure]:
-    """Every water pressure condition, as the processes it is written as.
+    """Every water pressure process, in the order they are written (`_water_by_stage`).
 
     Written start values first, then the fixed ones least specific first
     (`schemas.TARGET_ORDER`): Kratos keeps the value written last on a node, so a face
-    beats the whole soil and a point beats a face. `chosen` is the lines the soils take
-    (`_soil_waters`), written as conditions on parts are; they meet at the boundaries
-    between soils, so they are not said to overlap. `interpolated` is the parts whose
-    pressure Kratos interpolates, last: it reads them off their boundaries once every
-    other pressure is set (`parameters._water_pressure`).
+    beats the whole soil and a point beats a face. On the soil parts, a soil's own water
+    -- the head line it takes, or dry -- comes before what the user prescribed on it, so
+    a uniform pressure set on a soil is the one it gets; they meet at the boundaries
+    between soils, so they are not said to overlap. `interpolated` is (part, key) of the
+    parts whose pressure Kratos interpolates, last: it reads them off their boundaries
+    once every other pressure is set (`parameters._water_pressure`).
 
     `wet` is the wet soil surface under the phreatic line, fixed after the whole soil
     and before anything more specific the user set; `dried` is the surface a stage freed,
@@ -2723,12 +3469,9 @@ def _water_pressures(project: Project, resolved: list[Resolved],
     pressure, written in the stage it comes on only (`parameters.WaterPressure.initial`).
     """
     lines = {line.id for line in project.water_lines()}
-    pressures = [(condition, targets, nodes) for condition, targets, nodes in resolved
-                 if isinstance(condition, WaterPressureCondition)]
-    _overlapping_water_pressures(project, pressures, warnings)
-    pressures += list(chosen)
     # Stable, so each group keeps the order the user gave the conditions in.
-    pressures.sort(key=lambda entry: (entry[0].is_fixed, TARGET_ORDER.index(entry[0].on)))
+    ordered = sorted(entries, key=lambda entry: (entry[0].is_fixed,
+                                                 TARGET_ORDER.index(entry[0].on), entry[4]))
     written = [parameters.WaterPressure(
         # A head line is a phreatic multi-line to Kratos; only the deck's own water on
         # the ground tells them apart (`SURFACE_WATER_TYPES`).
@@ -2745,11 +3488,12 @@ def _water_pressures(project: Project, resolved: list[Resolved],
                             or [0.0] * len(condition.x_coordinates or ())),
         pressure_tension_cut_off=condition.pressure_tension_cut_off,
         specific_weight=project.water_specific_weight,
-        condition=condition.id,
-        initial=condition.id in lines and not condition.is_fixed)
-        for condition, targets, _ in pressures for target in targets]
+        condition=key,
+        initial=condition.id in lines and not condition.is_fixed,
+        name=condition.name)
+        for condition, targets, _, key, _ in ordered for target in targets]
     specific = [condition.is_fixed and condition.on != "domain"
-                for condition, targets, _ in pressures for _ in targets]
+                for condition, targets, *_ in ordered for _ in targets]
     return (list(dried)
             + [entry for entry, late in zip(written, specific) if not late]
             + list(wet)
@@ -2758,8 +3502,35 @@ def _water_pressures(project: Project, resolved: list[Resolved],
                 part=part, fluid_pressure_type=parameters.INTERPOLATE_LINE, is_fixed=True,
                 value=0.0, reference_coordinate=0.0, x_coordinates=(), y_coordinates=(),
                 z_coordinates=(), pressure_tension_cut_off=0.0,
-                specific_weight=project.water_specific_weight)
-               for part in interpolated])
+                specific_weight=project.water_specific_weight, condition=key)
+               for part, key in interpolated])
+
+
+def _flux_processes(project: Project, names: dict[str, str], written: set[str],
+                    stage_keys: dict[int, frozenset[str]]) -> list[parameters.Flux]:
+    """Each prescribed flux's process, one per value it has in its stages, and the keys
+    of the ones each stage has on added to `stage_keys` (`_Variants`). `written` is the
+    condition keys that have mesh edges: a flux left out has no part to set."""
+    fluxes = [c for c in project.boundary_conditions
+              if isinstance(c, FluxCondition) and c.id in written]
+    if not fluxes:
+        return []
+    states = _states(project)
+    variants = _Variants()
+    out: list[parameters.Flux] = []
+    for flux in fluxes:
+        found: dict[str, FluxCondition] = {}
+        for index, stage in states:
+            record = stages.water_in(project, stage).conditions.get(flux.id)
+            if not isinstance(record, FluxCondition):
+                continue
+            key = variants.key(record)
+            found.setdefault(key, record)
+            if index is not None:
+                stage_keys[index] = stage_keys.get(index, frozenset()) | {key}
+        out += [parameters.Flux(part=names[flux.id], inflow=record.value, condition=key)
+                for key, record in found.items()]
+    return out
 
 
 def _overlapping_water_pressures(
@@ -2796,14 +3567,18 @@ def _overlapping_water_pressures(
 
 
 def _part_materials(project: Project, names: dict[str, str],
-                    blocks: list[tuple[str, str, list[list[int]]]]) -> list[tuple[str, str]]:
-    """(sub-model part name, material id) for every exported body that has a material."""
-    # Keyed by body, not by layer: a lift is still the layer it was dug out of, so
-    # `soil_L1__lift1` has to find `soil_L1`'s material or the deck exports a body with
-    # no material at all.
-    material_of = {f"soil_{layer.id}": layer.mat for layer in project.layers}
-    material_of.update(project.soil_body_materials)
-    material_of.update({p.key: p.mat for p in project.custom_parts if p.mat})
+                    blocks: list[tuple[str, str, list[list[int]]]],
+                    material_of: dict[str, str] | None = None) -> list[tuple[str, str]]:
+    """(sub-model part name, material id) for every exported body that has a material:
+    the model as built's, or, given `material_of` (`stages.materials_in`), the material
+    of each soil in a stage."""
+    if material_of is None:
+        # Keyed by body, not by layer: a lift is still the layer it was dug out of, so
+        # `soil_L1__lift1` has to find `soil_L1`'s material or the deck exports a body
+        # with no material at all.
+        material_of = {f"soil_{layer.id}": layer.mat for layer in project.layers}
+        material_of.update(project.soil_body_materials)
+        material_of.update({p.key: p.mat for p in project.custom_parts if p.mat})
     seen: list[tuple[str, str]] = []
     for key, _, _ in blocks:
         material = material_of.get(key)
@@ -2845,21 +3620,28 @@ def _render(coordinates: dict[int, tuple[float, float, float]], node_id: dict[in
             elements: list[tuple[str, list[tuple[int, int, list[int]]]]],
             conditions: list[tuple[str, list[tuple[int, int, list[int]]]]],
             parts: list[tuple[str, list[int], list[int], list[int]]]) -> str:
-    """Lay the deck out the way GiD does, so the two diff against each other."""
+    """Lay the deck out the way GiD does, so the two diff against each other.
+
+    Each column is written as a space and then the number in its GiD width less one.
+    For a number that fits, this is the same text as the GiD width alone. A wider
+    number (a coordinate of -100 or less, a node id of 100000 or more) then pushes the
+    line to the right instead of joining the number before it, which Kratos would
+    read as one bad value.
+    """
     lines = ["Begin Properties 0", "End Properties", ""]
 
     lines.append("Begin Nodes")
     for tag, index in sorted(node_id.items(), key=lambda item: item[1]):
         x, y, z = coordinates[tag]
-        lines.append(f"{index:5d}{x:15.10f}{y:15.10f}{z:15.10f}")
+        lines.append(f"{index:5d} {x:14.10f} {y:14.10f} {z:14.10f}")
     lines += ["End Nodes", ""]
 
     for keyword, blocks in (("Elements", elements), ("Conditions", conditions)):
         for class_name, entries in blocks:
             lines.append(f"Begin {keyword} {class_name}")
             for entry_id, property_id, connectivity in entries:
-                row = "".join(f"{n:6d}" for n in connectivity)
-                lines.append(f"{entry_id:9d}{property_id:11d}{row} ")
+                row = "".join(f" {n:5d}" for n in connectivity)
+                lines.append(f"{entry_id:9d} {property_id:10d}{row} ")
             lines += [f"End {keyword}", ""]
 
     for name, nodes, part_elements, part_conditions in parts:

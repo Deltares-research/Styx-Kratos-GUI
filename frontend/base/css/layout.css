@@ -16,12 +16,24 @@ html, body {
 }
 
 /* The command-line row is clamped so the work area keeps its 120px minimum
-   however tall --h-cmd is dragged. */
+   however tall --h-cmd is dragged. The right dock and its splitter span the work
+   area, the command splitter and the command panel, so the dock runs down to the
+   status bar and the command panel stops at the dock. */
 #app {
   height: 100vh;
   min-height: 0;
   overflow: hidden;
   display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--split) var(--w-dock);
+  grid-template-areas:
+    "titlebar   titlebar    titlebar"
+    "menubar    menubar     menubar"
+    "toolbar    toolbar     toolbar"
+    "modetabs   modetabs    modetabs"
+    "workarea   split-right dock"
+    "split-cmd  split-right dock"
+    "cmdpanel   split-right dock"
+    "statusbar  statusbar   statusbar";
   grid-template-rows:
     var(--h-titlebar)   /* title bar    */
     var(--h-menubar)    /* menu bar     */
@@ -35,6 +47,16 @@ html, body {
     ))))                /* command line */
     var(--h-status);    /* status bar   */
 }
+#titlebar    { grid-area: titlebar; }
+#menubar     { grid-area: menubar; }
+#maintoolbar { grid-area: toolbar; }
+#modetabs    { grid-area: modetabs; }
+#workarea    { grid-area: workarea; }
+#split-cmd   { grid-area: split-cmd; }
+#cmdpanel    { grid-area: cmdpanel; }
+#split-right { grid-area: split-right; }
+#dock        { grid-area: dock; }
+#statusbar   { grid-area: statusbar; }
 
 /* ── Title bar ─────────────────────────────────────────────────── */
 #titlebar {
@@ -67,7 +89,7 @@ html, body {
 /* ── Work area ─────────────────────────────────────────────────── */
 #workarea {
   display: grid;
-  grid-template-columns: var(--w-rail) var(--split) minmax(200px, 1fr) var(--split) var(--w-dock);
+  grid-template-columns: var(--w-rail) var(--split) minmax(200px, 1fr);
   min-width: 0;
   min-height: 0;
   overflow: hidden;

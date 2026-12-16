@@ -222,9 +222,55 @@
     T.ok(down.some(function (a) { return Math.abs(a.length - 4) < 1e-9; }),
          'the pit floor\'s reach the line 4 m up');
     var sides = spec.arrows.filter(function (a) { return a.direction[1] >= -0.2; });
+    T.ok(sides.length > 0, 'arrows on the pit\'s sides');
     sides.forEach(function (a) {
-      T.ok(a.length <= 1 + 1e-9, 'an upright face keeps its arrows in proportion');
+      T.near(a.length, 1 - a.tip[1], 1e-9,
+             'an upright face\'s arrow as long as a vertical one up to the line');
     });
+    // The arrows across the pit's sides are joined through their tails; those on the
+    // ground hang from the line and are not.
+    T.ok(spec.across.length > 0, 'a line along the sides\' arrows');
+    T.ok(spec.across.length < spec.tails.length, 'none along the ground\'s');
+    sides.forEach(function (a) {
+      var end = [a.tip[0] - a.direction[0] * a.length, a.tip[1] - a.direction[1] * a.length];
+      T.ok(spec.across.some(function (line) {
+        var p = line[0], q = line[1];
+        var cross = (q[0] - p[0]) * (end[1] - p[1]) - (q[1] - p[1]) * (end[0] - p[0]);
+        return Math.abs(cross) < 1e-9
+          && end[1] >= Math.min(p[1], q[1]) - 1e-9 && end[1] <= Math.max(p[1], q[1]) + 1e-9;
+      }), 'the arrow\'s tail on the line');
+    });
+    T.eq(W.glyph(pieces, 1, 1).across.length, 0, 'without a line, nothing joined');
+  });
+
+  T.test('the arrows across a face: one at its deep end, evenly spaced up to the line', function () {
+    /* A slope from (10, -4) up to (11, 2), the soil to its right; the water at 0. */
+    var len = Math.sqrt(37);
+    var slope = { a: [10, -4], b: [10 + 4 / 6, 0], depth: [4, 0],
+                  inward: [6 / len, -1 / len], water: 'phreatic' };
+    var lines = { phreatic: { x_coordinates: [0, 20], y_coordinates: [0, 0] } };
+    var spec = W.glyph([slope], 1, 1, lines);
+    var run = Math.sqrt(16 + 16 / 36), steps = Math.round(run);
+    T.eq(spec.arrows.length, steps, 'every step but the water line\'s, which has no length');
+    var tips = spec.arrows.map(function (a) { return a.tip; })
+      .sort(function (p, q) { return p[1] - q[1]; });
+    T.near(tips[0][0], 10, 1e-9, 'one on the foot');
+    T.near(tips[0][1], -4, 1e-9);
+    T.near(spec.arrows.filter(function (a) { return a.tip[1] === -4; })[0].length, 4, 1e-9,
+           'as long as the water is deep there');
+    for (var k = 1; k < tips.length; k += 1) {
+      var gap = Math.sqrt(Math.pow(tips[k][0] - tips[k - 1][0], 2)
+                          + Math.pow(tips[k][1] - tips[k - 1][1], 2));
+      T.near(gap, run / steps, 1e-9, 'evenly spaced');
+    }
+    // Split in two where they meet, the shared corner has one arrow.
+    var mid = [10 + 2 / 6, -2];
+    var halves = [Object.assign({}, slope, { b: mid, depth: [4, 2] }),
+                  Object.assign({}, slope, { a: mid, depth: [2, 0] })];
+    var split = W.glyph(halves, 1, 1, lines);
+    T.eq(split.arrows.filter(function (a) {
+      return Math.abs(a.tip[1] + 2) < 1e-9;
+    }).length, 1, 'one arrow where the pieces meet');
   });
 
   T.test('the reach to a sloping phreatic line, against the arrow', function () {
@@ -274,8 +320,11 @@
   });
 
   T.test('the pressure is the depth times the water\'s weight', function () {
-    var p = { unit_system: 'SI', water: { y: 0, specific_weight: 10000 } };
+    var p = { unit_system: 'SI', water: { y: 0 }, fluid: { specific_weight: 10000 } };
     T.ok(/^p = 25000\b/.test(W.pressureText(p, 2.5)), W.pressureText(p, 2.5));
+    p.fluid.specific_weight = 9000;
+    T.ok(/^p = 22500\b/.test(W.pressureText(p, 2.5)), 'the water\'s own weight: '
+         + W.pressureText(p, 2.5));
     T.eq(W.pressureText(p, 0), null, 'no water, no pressure');
   });
 
@@ -299,10 +348,158 @@
     T.eq(xs, [8, 8, 12, 12]);
   });
 
+  T.test('the open water fills over a steep slope too', function () {
+    /* A slope from (10, -4) up to (11, 2), the soil to its right; the water at 0. It
+       faces up only a little, so its arrows point across the water, but the wedge of
+       water over it is filled all the same. An upright face adds nothing. */
+    var len = Math.sqrt(37);
+    var slope = { a: [10, -4], b: [10 + 4 / 6, 0], depth: [4, 0],
+                  inward: [6 / len, -1 / len], water: 'phreatic' };
+    var upright = { a: [20, -4], b: [20, 0], depth: [4, 0], inward: [1, 0], water: 'phreatic' };
+    var body = W.waterBody([slope, upright]);
+    T.eq(body.length, 1, 'the slope only');
+    T.eq(body[0][3], [10, 0], 'up to the line over its foot');
+    T.eq(body[0][2], [10 + 4 / 6, 0], 'its top on the line');
+  });
+
   T.test('no water, no arrows', function () {
     var spec = W.glyph([], 1, 1);
     T.eq(spec.arrows.length, 0);
     T.eq(spec.tails.length, 0);
+  });
+
+
+  /* ── The soil's outer boundary, where a flow boundary condition goes ──── */
+
+  test('the outline is the boundary with soil on one side only', function () {
+    var edges = W.outline(sections(), ['soil_L', 'soil_L__right', 'soil_L__below']);
+    function has(a, b) {
+      return edges.some(function (e) {
+        return (e.a[0] === a[0] && e.a[1] === a[1] && e.b[0] === b[0] && e.b[1] === b[1])
+          || (e.a[0] === b[0] && e.a[1] === b[1] && e.b[0] === a[0] && e.b[1] === a[1]);
+      });
+    }
+    T.ok(has([0, -10], [0, 0]), 'the left side');
+    T.ok(has([8, -3], [12, -3]), 'the floor of the pit, dug out');
+    T.ok(!has([8, -10], [8, -3]) && !edges.some(function (e) {
+      return e.a[0] === 8 && e.b[0] === 8 && Math.min(e.a[1], e.b[1]) < -3;
+    }), 'not the side two bodies share below the pit');
+    T.eq(W.outline(null, ['soil_L']), []);
+  });
+
+  test('a point is moved to the nearest point of the outline', function () {
+    var edges = W.outline(sections(), ['soil_L', 'soil_L__right', 'soil_L__below']);
+    var near = W.nearestOn(edges, 10, -2.6);
+    T.near(near.point[0], 10, 1e-9);
+    T.near(near.point[1], -3, 1e-9);
+    T.near(near.distance, 0.4, 1e-9);
+    T.eq(W.nearestOn([], 1, 1), null);
+  });
+
+  /* An embankment-like soil over a second one: a top sloping from (0, -5) up to
+     (20, 0), on a soil from -10 down to -20. */
+  function slopeSections() {
+    return [
+      { key: 'soil_A', positions: [0, -10, 0, 20, -10, 0, 20, 0, 0, 0, -5, 0],
+        indices: [0, 1, 2, 0, 2, 3] },
+      { key: 'soil_B', positions: [0, -20, 0, 20, -20, 0, 20, -10, 0, 0, -10, 0],
+        indices: [0, 1, 2, 0, 2, 3] }
+    ];
+  }
+
+  function sorted(points) {
+    return points.slice().sort(function (p, q) { return p[0] - q[0] || p[1] - q[1]; });
+  }
+
+  /* As the build sends a 2D section: every triangle twice, once per winding. */
+  function bothWindings(sections) {
+    return sections.map(function (section) {
+      var twice = [];
+      for (var i = 0; i < section.indices.length; i += 3) {
+        var t = section.indices.slice(i, i + 3);
+        twice.push(t[0], t[1], t[2], t[0], t[2], t[1]);
+      }
+      return Object.assign({}, section, { indices: twice });
+    });
+  }
+
+  function key(edges) {
+    return edges.map(function (e) {
+      var ends = [e.a, e.b].sort(function (p, q) { return p[0] - q[0] || p[1] - q[1]; });
+      return e.key + ' ' + JSON.stringify(ends) + (e.outer ? ' outer' : '');
+    }).sort();
+  }
+
+  test('the geometry\'s lines: the outer boundary and the lines between bodies', function () {
+    var edges = W.geometryLines(slopeSections(), ['soil_A', 'soil_B']);
+    T.eq(key(edges), [
+      'soil_A [[0,-10],[0,-5]] outer', 'soil_A [[0,-10],[20,-10]]',
+      'soil_A [[0,-5],[20,0]] outer', 'soil_A [[20,-10],[20,0]] outer',
+      'soil_B [[0,-10],[20,-10]]', 'soil_B [[0,-20],[0,-10]] outer',
+      'soil_B [[0,-20],[20,-20]] outer', 'soil_B [[20,-20],[20,-10]] outer'
+    ], 'the line between the two soils once for each, inside the soil');
+    T.eq(key(W.geometryLines(bothWindings(slopeSections()), ['soil_A', 'soil_B'])),
+         key(edges), 'a triangle sent with both windings is one triangle');
+    T.eq(W.outline(bothWindings(slopeSections()), ['soil_A', 'soil_B']).length, 6,
+         'the outer boundary, not nothing, as the build sends it');
+  });
+
+  test('a line runs along the outer boundary, or not', function () {
+    var outer = W.outline(slopeSections(), ['soil_A', 'soil_B']);
+    T.ok(W.runsAlong(outer, [[20, -15], [20, -5]]), 'up the right side, over two bodies');
+    T.ok(W.runsAlong(outer, [[0, -5], [20, 0], [20, -10]]), 'round a corner');
+    T.ok(!W.runsAlong(outer, [[0, -10], [20, -10]]), 'the line between the two soils');
+    T.ok(!W.runsAlong(outer, [[0, -5], [20, -10]]), 'across the soil, both ends on it');
+    T.ok(!W.runsAlong(outer, []));
+  });
+
+  test('the corners: where a line turns, ends or meets another', function () {
+    var edges = W.geometryLines(slopeSections(), ['soil_A', 'soil_B']);
+    T.eq(sorted(W.corners(edges)),
+         [[0, -20], [0, -10], [0, -5], [20, -20], [20, -10], [20, 0]]);
+    T.eq(sorted(W.corners(W.outline(slopeSections(), ['soil_A', 'soil_B']))),
+         [[0, -20], [0, -5], [20, -20], [20, 0]],
+         'the outer boundary alone runs straight on past the line between the soils');
+    // A side the mesh splits into edges that carry on straight has no corner there.
+    T.eq(sorted(W.corners([{ a: [0, 0], b: [5, 0], key: 's' },
+                           { a: [5, 0], b: [10, 0], key: 's' },
+                           { a: [10, 0], b: [10, -5], key: 's' }])),
+         [[0, 0], [10, -5], [10, 0]]);
+    T.eq(W.corners([]), []);
+  });
+
+  test('a point is always moved onto a line, however far off it is', function () {
+    var edges = W.geometryLines(slopeSections(), ['soil_A', 'soil_B']);
+    var corners = W.corners(edges);
+    var deep = W.snapOnto(edges, corners, 10, -16, null);
+    T.near(deep.point[0], 10, 1e-9);
+    T.near(deep.point[1], -20, 1e-9, 'deep in the soil: onto the bottom, the nearest line');
+    var between = W.snapOnto(edges, corners, 10, -11.5, null);
+    T.near(between.point[1], -10, 1e-9, 'onto the line between the two soils');
+    var above = W.snapOnto(edges, corners, 10, 5, null).point;
+    T.near(above[1], -5 + 0.25 * above[0], 1e-9, 'above the slope: onto it');
+    T.ok(above[0] !== Math.round(above[0]), 'with snapping off, wherever it lands');
+    T.eq(W.snapOnto([], [], 1, 1, 1), null);
+  });
+
+  test('with a snapping distance a point snaps along the line', function () {
+    var edges = W.geometryLines(slopeSections(), ['soil_A', 'soil_B']);
+    var corners = W.corners(edges);
+    T.eq(W.snapOnto(edges, corners, 10.3, 5, 1).point, [12, -2],
+         'on the slope, where it crosses the grid line x = 12');
+    T.eq(W.snapOnto(edges, corners, 25, -15.3, 1).point, [20, -15],
+         'on the right side, at the grid line y = -15');
+    T.eq(W.snapOnto(edges, corners, 21, -10.4, 3).point, [20, -10],
+         'the two soils meet at -10: a corner, off the 3 m grid, taken first');
+    T.eq(W.snapOnto(edges, corners, 21, -12.4, 3).point, [20, -12],
+         'further from the corner than from the grid line: the grid line');
+  });
+
+  test('the soil at a point is the body there, or none', function () {
+    var keys = ['soil_L', 'soil_L__right', 'soil_L__below'];
+    T.eq(W.soilAt(sections(), keys, 4, -5), 'soil_L');
+    T.eq(W.soilAt(sections(), keys, 10, -6), 'soil_L__below');
+    T.eq(W.soilAt(sections(), keys, 10, -1), null, 'the pit, dug out');
   });
 
 })();

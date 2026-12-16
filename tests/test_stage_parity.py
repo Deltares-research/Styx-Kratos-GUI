@@ -64,14 +64,27 @@ STAGES = [
     {"id": "null_step", "name": "Null step", "parent": "initial"},
     {"id": "build_wall", "name": "Wall installation", "parent": "null_step",
      "activate": ["pile", "load"], "reset_displacements": True},
+    # The water a stage gives: the low line its phreatic line from the first dig on.
     {"id": "dig_1", "name": "Dig to -2.0 m", "parent": "build_wall",
-     "activate": ["soil_L1__lift1"], "deactivate": ["soil_L1"]},
+     "activate": ["soil_L1__lift1"], "deactivate": ["soil_L1"], "phreatic_line": "low"},
+    # And the clay grouted from here on (`soil_material`): a layer's material, which
+    # a lift of the sand overrides in the next stage with one of its own.
     {"id": "prop", "name": "Strut installation", "parent": "dig_1",
-     "activate": ["tie"]},
+     "activate": ["tie"], "soil_water": {"soil_L2": "dry"},
+     "soil_material": {"soil_L2": "m5", "soil_L1": "m3"},
+     # And the pile of a weaker material from here on (`structure_section`), which the
+     # next stage gives back its own while it makes the tie of a stronger tendon.
+     "structure_section": {"pile": "s2"},
+     # And the tie tensioned here, released again in the next stage but one.
+     "anchor_prestress": {"tie": 2.0e5},
+     "condition_values": {"load": {"components": [0.0, -30000.0, 0.0]}}},
     # Re-activates a part an earlier stage switched off -- the case a "last write wins"
     # reading of the chain gets wrong.
     {"id": "dig_2", "name": "Dig to -5.0 m", "parent": "prop",
-     "activate": ["soil_L1__lift2", "soil_L1"], "deactivate": ["soil_L1__lift1"]},
+     "activate": ["soil_L1__lift2", "soil_L1"], "deactivate": ["soil_L1__lift1"],
+     "soil_water": {"soil_L2": ""}, "condition_values": {"clay": {"value": -25.0}},
+     "soil_material": {"soil_L1__lift2": "m6"},
+     "structure_section": {"pile": "s", "tie": "t2"}},
     # Changes nothing: `soil_L1__lift1` is already off. Stages accumulate no-ops
     # through ordinary editing, and both sides have to shrug at them identically. Its
     # own convergence criterion is one a copy carries and a flow sequence replaces.
@@ -103,13 +116,28 @@ def _project() -> schemas.Project:
     payload["excavation"] = {"x0": 0.0, "x1": 5.0, "z0": payload["domain"]["z0"],
                          "z1": payload["domain"]["z1"], "levels": [-2.0, -5.0, -8.0]}
     # Two parts for a stage to switch that are not soil.
-    payload["beam_sections"] = [schemas.BeamSection(id="s", name="S", variables={}).model_dump()]
+    # Each with a second material a stage can make it of.
+    payload["beam_sections"] = [schemas.BeamSection(id=id, name=id.upper(),
+                                                    variables={}).model_dump()
+                                for id in ("s", "s2")]
     payload["beams"] = [{"id": "pile", "name": "Pile", "section": "s",
                          "points": [(5.0, 0.0), (5.0, -13.0)]}]
-    payload["anchor_sections"] = [schemas.AnchorSection(id="t", name="T",
-                                                        variables={}).model_dump()]
+    payload["anchor_sections"] = [schemas.AnchorSection(id=id, name=id.upper(),
+                                                        variables={}).model_dump()
+                                  for id in ("t", "t2")]
     payload["anchors"] = [{"id": "tie", "name": "Tie", "section": "t",
                            "head": (5.0, -1.0), "tail": (3.0, -1.0)}]
+    # The water: the phreatic line, a lower line the soils can take as a head line, and
+    # a uniform pressure on a soil. The aquifer takes the low line as built.
+    line = {"kind": "water_pressure", "on": "domain", "x_coordinates": [-100.0, 100.0]}
+    payload["boundary_conditions"] += [
+        {**line, "id": "high", "name": "High", "fluid_pressure_type": "Phreatic_Multi_Line",
+         "y_coordinates": [-1.0, -1.0]},
+        {**line, "id": "low", "name": "Low", "fluid_pressure_type": "Head_Line",
+         "y_coordinates": [-6.0, -6.0]},
+        {"id": "clay", "name": "Clay", "kind": "water_pressure", "on": "part",
+         "part": "soil_L2", "fluid_pressure_type": "Uniform", "value": -10.0}]
+    payload["soil_water"] = {"soil_L3": "low"}
     payload["stages"] = STAGES
     return schemas.Project.model_validate(payload)
 
@@ -142,6 +170,34 @@ EDITS = [
     ("editedSolver", ["dig_1", "strategy_type", "line_search"]),
     ("editedSolver", ["settle", "linear_solver_type", "bicgstab"]),
     ("editedSolver", ["settle", "strategy_type", None]),
+    # The water a stage gives, each its stage's alone: the stage after is pinned to what
+    # it had where the edit would change it.
+    ("setPhreaticLine", ["null_step", "low"]),
+    ("setPhreaticLine", ["dig_1", None]),
+    ("setSoilWater", ["build_wall", "soil_L1", "dry"]),
+    ("setSoilWater", ["prop", "soil_L2", None]),
+    ("setValues", ["build_wall", "clay", {"value": -15.0}]),
+    ("setValues", ["dig_2", "clay", None]),
+    # A load's force and a support's components, as a water value: the stage after is
+    # pinned to the force it had, the load's own.
+    ("setValues", ["build_wall", "load", {"components": [0.0, -5.0, 0.0]}]),
+    ("setValues", ["prop", "load", None]),
+    ("setValues", ["dig_1", "roller_left", {"fixed": [True, True, False]}]),
+    # A soil's material, as its water: the stage after is pinned to what it had, and the
+    # material the stage before gives is no entry of the stage's own.
+    ("setSoilMaterial", ["build_wall", "soil_L2", "m4"]),
+    ("setSoilMaterial", ["prop", "soil_L2", None]),
+    ("setSoilMaterial", ["dig_2", "soil_L2", "m5"]),
+    ("setSoilMaterial", ["settle", "soil_L1__lift2", "m1"]),
+    # A structure's material, as a soil's.
+    ("setStructureSection", ["build_wall", "pile", "s2"]),
+    ("setStructureSection", ["prop", "pile", None]),
+    ("setStructureSection", ["dig_1", "tie", "t2"]),
+    ("setStructureSection", ["dig_2", "tie", "t"]),
+    # An anchor's prestress, as a structure's material.
+    ("setAnchorPrestress", ["build_wall", "tie", 1.0e5]),
+    ("setAnchorPrestress", ["prop", "tie", None]),
+    ("setAnchorPrestress", ["dig_2", "tie", 2.0e5]),
 ]
 """The Stages toolbar's edits, the Model explorer's checkbox and the property grid, each
 called on the project by its JavaScript name with these arguments after it. The roots
@@ -151,7 +207,21 @@ initial stage because the calculation type and the stress initialisation are its
 PYTHON_EDITS = {"added": stages.added, "inserted": stages.inserted,
                 "removed": stages.removed, "copied": stages.copied,
                 "setActive": stages.set_active, "edited": stages.edited,
-                "editedSolver": stages.edited_solver}
+                "editedSolver": stages.edited_solver,
+                "setPhreaticLine": stages.set_phreatic_line,
+                "setSoilWater": stages.set_soil_water, "setValues": stages.set_values,
+                "setSoilMaterial": stages.set_soil_material,
+                "setStructureSection": stages.set_structure_section,
+                "setAnchorPrestress": stages.set_anchor_prestress}
+
+
+def _water(project: schemas.Project, stage: str | None) -> dict:
+    """What `stages.water_in` says of `stage`: its phreatic line, its soils' water, and
+    the values it gives its conditions."""
+    water = stages.water_in(project, stage)
+    return {"phreatic": water.phreatic.id if water.phreatic is not None else None,
+            "soil_water": water.soil_water,
+            "values": stages.stage_values(project, stage)}
 
 
 def build() -> dict:
@@ -166,6 +236,17 @@ def build() -> dict:
         "active_parts": {stage.id: sorted(stages.active_parts(project, stage.id))
                          for stage in project.stages},
         "order": [stage.id for stage in stages.linearise(project)],
+        "water_in": {"as_built": _water(project, None),
+                     **{stage.id: _water(project, stage.id) for stage in project.stages}},
+        "materials_in": {"as_built": stages.materials_in(project, None),
+                         **{stage.id: stages.materials_in(project, stage.id)
+                            for stage in project.stages}},
+        "sections_in": {"as_built": stages.sections_in(project, None),
+                        **{stage.id: stages.sections_in(project, stage.id)
+                           for stage in project.stages}},
+        "prestress_in": {"as_built": stages.prestress_in(project, None),
+                         **{stage.id: stages.prestress_in(project, stage.id)
+                            for stage in project.stages}},
     }
 
 

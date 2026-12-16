@@ -7,8 +7,8 @@ does not have. The export (`core.kratos.writer`) adds them to its own, and
 `kratos-cli check` prints them without meshing, so both say the same thing in the same
 words.
 
-A seepage face (`SeepageCondition`) belongs to a groundwater flow calculation; a
-deformation deck leaves it out and says so.
+A seepage face (`SeepageCondition`) and an impermeable line (`ImpermeableCondition`)
+belong to a groundwater flow calculation; a deformation deck leaves them out and says so.
 
 A groundwater flow project (`core.model.stages.groundwater_flow`) has warnings of its own
 instead of the ones about deformation -- the structures and loads it leaves out (the
@@ -24,12 +24,12 @@ for loading the mesher.
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 
 from core.model import stages
-from core.model.schemas import (INTERPOLATE, SECTION_FACES, DisplacementCondition,
-                                Material, Stage, Project, SeepageCondition,
-                                WaterPressureCondition)
+from core.model.schemas import (DRY, INTERPOLATE, SECTION_FACES, DisplacementCondition,
+                                ImpermeableCondition, Material, Stage, Project,
+                                SeepageCondition, WaterPressureCondition)
 
 
 def warnings(project: Project) -> list[str]:
@@ -46,6 +46,7 @@ def warnings(project: Project) -> list[str]:
         out += _unused_water_level(project)
         return out
     out += _seepage_outside_flow(project)
+    out += _impermeable_outside_flow(project)
     out += _rigid_body(project)
     out += _unpinned_water(project)
     out += _free_water_in_stages(project)
@@ -84,8 +85,9 @@ def written(project: Project, condition) -> bool:
 
 def noun(condition) -> str:
     """`condition`, as a warning names it."""
-    kind = {"water_pressure": "water pressure", "seepage": "seepage"}.get(
-        condition.kind, "displacement")
+    kind = {"water_pressure": "water pressure", "seepage": "seepage",
+            "flux": "flux", "impermeable": "impermeable"}.get(condition.kind,
+                                                              "displacement")
     return f"{kind} condition {condition.name!r}"
 
 
@@ -94,6 +96,9 @@ def _left_out(project: Project, condition) -> str | None:
     if condition.on in ("line", "point") and project.dimension != 2:
         return (f"{noun(condition)} is on a {condition.on}, which is drawn in the 2D "
                 "section; this 3D deck leaves it out.")
+    if condition.kind == "flux" and project.dimension != 2:
+        return (f"{noun(condition)} is left out: a prescribed flux is written on the edges "
+                "of a 2D section only, and this deck is 3D.")
     if condition.on == "face" and project.dimension == 2 \
             and condition.face not in SECTION_FACES:
         return (f"{noun(condition)} is on the {condition.face} face, which this 2D model "
@@ -119,6 +124,16 @@ def _seepage_outside_flow(project: Project) -> list[str]:
     return [f"{noun(c)} is left out: a seepage face belongs to a groundwater flow "
             "calculation, and this project's stages are not flow stages."
             for c in faces]
+
+
+def _impermeable_outside_flow(project: Project) -> list[str]:
+    """An impermeable line in a deformation or coupled project: the deck cuts the mesh
+    along it only where nothing but the water flows, as the soil cut without a contact
+    would come apart. Left out, and said."""
+    lines = [c for c in project.boundary_conditions
+             if isinstance(c, ImpermeableCondition) and written(project, c)]
+    return [f"{noun(c)} is left out: an impermeable line belongs to a groundwater flow "
+            "calculation, and this project's stages are not flow stages." for c in lines]
 
 
 def _rigid_body(project: Project) -> list[str]:
@@ -166,54 +181,63 @@ def _unpinned_water(project: Project) -> list[str]:
         "(for a dry model: Uniform, value 0, on the whole soil)."]
 
 
-def _soil_materials(project: Project) -> list[Material]:
-    """The materials the soil uses: each soil body's and the custom parts'."""
-    used = ({*project.soil_body_materials.values()}
-            | {part.mat for part in project.custom_parts if part.mat is not None})
+def _soil_materials(project: Project, stage: Stage | None = None) -> list[Material]:
+    """The materials the soil uses: each soil body's and the custom parts', in `stage`
+    -- its soil in the model then -- or in any stage for None. A stage may make a soil
+    of another material (`Stage.soil_material`, `stages.materials_in`); a project with
+    no stages, or whose stages do not linearise, has the materials it is built of."""
+    soils = ({*project.soil_body_materials}
+             | {part.key for part in project.custom_parts if part.mat is not None})
+    if stage is not None:
+        soils &= stages.active_parts(project, stage)
+        states: list[Stage | None] = [stage]
+    else:
+        try:
+            states = [*stages.linearise(project)] or [None]
+        except stages.StageError:
+            states = [None]
+    used = {material for state in states
+            for key, material in stages.materials_in(project, state).items()
+            if key in soils}
     return [m for m in project.materials if m.id in used]
 
 
-def _coupled_soils(project: Project) -> list[str]:
-    """The names of the soil materials in use that couple the water pressure to the
-    deformation (`GEO_DRAINAGE_TYPE` other than `CONSTANT_PW_FIELD`)."""
-    return [m.name for m in _soil_materials(project)
+def _coupled_soils(project: Project, stage: Stage | None = None) -> list[str]:
+    """The names of the soil materials in use -- in `stage`, or in any for None
+    (`_soil_materials`) -- that couple the water pressure to the deformation
+    (`GEO_DRAINAGE_TYPE` other than `CONSTANT_PW_FIELD`)."""
+    return [m.name for m in _soil_materials(project, stage)
             if m.variables.get("GEO_DRAINAGE_TYPE", "CONSTANT_PW_FIELD") != "CONSTANT_PW_FIELD"]
 
 
 def _free_water_in_stages(project: Project) -> list[str]:
     """A stage in which nothing holds the water pressure of a coupled soil.
 
-    What a stage that switches its conditions off leaves depends on the Kratos process
-    (tests/kratos/test_live_conditions.py): a fixed Hydrostatic or Phreatic condition
-    keeps its nodes fixed at their last values after its stage, so the later stages
-    carry them; a fixed Uniform one frees its nodes when its stage ends. So a stage is
-    unheld when no fixed condition is on in it and no fixed Hydrostatic or Phreatic one
-    was on before it -- and no phreatic line stands above its ground, as the deck fixes
-    the wet surface under it then. Unstaged projects are `_unpinned_water`'s."""
+    A condition a stage switches off holds nothing in it, whatever its type: Kratos
+    frees a Uniform condition's nodes when its stage ends, and the deck frees a
+    Hydrostatic or Phreatic one's in the stage that switches it off
+    (`parameters._freed`; tests/kratos/test_live_conditions.py). So a stage is unheld
+    when no fixed condition is on in it -- and no phreatic line stands above its ground,
+    as the deck fixes the wet surface under it then. Unstaged projects are
+    `_unpinned_water`'s."""
     pressures = _water_pressures(project)
     if not project.stages or not pressures:
-        return []
-    coupled = _coupled_soils(project)
-    if not coupled:
         return []
     try:
         order = stages.linearise(project)
     except stages.StageError:
         return []
-    fixed = [c for c in pressures if c.is_fixed]
-    kept = False
     out: list[str] = []
     for stage in order:
-        on = stages.active_parts(project, stage)
-        now = [c for c in fixed if c.id in on]
-        if not now and not kept and not _wetting(project, stage):
+        # The soil of the stage: one a stage makes coupled is as much in want of a
+        # fixed pressure as one built coupled.
+        coupled = _coupled_soils(project, stage)
+        if coupled and not _fixed_in(project, stage) and not _wetting(project, stage):
             out.append(
-                f"in stage {stage.name!r} no fixed water pressure condition is on and "
-                "none that keeps its values (Hydrostatic or Phreatic) was on before, so "
+                f"in stage {stage.name!r} no fixed water pressure condition is on, so "
                 f"the water pressure of {', '.join(repr(name) for name in coupled)} is "
                 "free there, and the self weight builds up pressures the model does not "
                 "have. Switch a water pressure condition on in that stage.")
-        kept = kept or any(c.fluid_pressure_type != "Uniform" for c in now)
     return out
 
 
@@ -264,32 +288,82 @@ def flow_refusal(project: Project) -> str | None:
                 "soil its intrinsic permeability (m²).")
     unheld = _unheld_flow_stage(project)
     if unheld is not None:
-        return (f"in stage {unheld.name!r} no fixed water pressure condition is on, and "
-                "none that keeps its values (Hydrostatic or Phreatic) was on before, so "
+        return (f"in stage {unheld.name!r} no fixed water pressure condition is on, so "
                 "the water pressure has no single solution. Switch on a fixed water "
                 "pressure condition where the head is known, on a face or a line, or a "
                 "phreatic line above the ground, whose wet surface the deck fixes.")
     return None
 
 
+def start_values_again(project: Project, written: Sequence[Collection[str]]) -> list[str]:
+    """The start values a stage after the first writes where they set back what the
+    stages before made of the water pressure: a stage with a soil that couples it to the
+    deformation, or a dynamic groundwater flow stage.
+
+    `written` is, by stage in execution order, the names of the conditions and water
+    lines whose start values the deck writes there
+    (`parameters.start_values_written`): a water line's where it comes on, or comes on
+    with other values; any other start value in every stage it is on in. Each sets the
+    pressure of the soil it covers to its own values and frees it, so the excess pore
+    pressure the stages before built up is gone. For a drained soil that is the only way
+    a lowered line changes its pressure, and what is wanted; a static flow stage is
+    solved to its steady state from wherever it starts. One warning per condition, with
+    its stages. Unstaged projects write theirs once."""
+    try:
+        order = stages.linearise(project) if project.stages else []
+    except stages.StageError:
+        return []
+    by_name: dict[str, list[tuple[str, str]]] = {}
+    for stage, names in list(zip(order, written))[1:]:
+        if stage.calculation == stages.FLOW:
+            if stage.time_integration != "dynamic":
+                continue
+            what = "the flow"
+        else:
+            coupled = _coupled_soils(project, stage)
+            if not coupled:
+                continue
+            what = ", ".join(repr(name) for name in coupled)
+        for name in dict.fromkeys(names):
+            by_name.setdefault(name, []).append((stage.name, what))
+    out = []
+    for name, where in by_name.items():
+        listed = ", ".join(repr(stage) for stage, _ in where)
+        what = ", ".join(dict.fromkeys(each for _, each in where))
+        out.append(
+            f"{name!r} gives start values, which the deck writes again in stage "
+            f"{listed}: that sets the water pressure under it back to those values, "
+            f"and what the stages before made of it in {what} is lost. To change the "
+            "water and let the soil follow it, fix the new level on the boundary "
+            "instead; start values belong to the stage the water starts in.")
+    return out
+
+
 def _unheld_flow_stage(project: Project) -> Stage | None:
     """The first stage in which nothing fixes the water pressure, or None. The same
-    rule as `_free_water_in_stages`: a fixed Hydrostatic or Phreatic condition keeps its
-    nodes fixed after its stage, a fixed Uniform one does not, and a phreatic line above
-    the ground fixes the wet surface under it in the stages it is on."""
+    rule as `_free_water_in_stages`: a condition holds the stages that have it on, and
+    a phreatic line above the ground fixes the wet surface under it in the stages it
+    is on."""
     try:
         order = stages.linearise(project)
     except stages.StageError:
         return None
-    fixed = [c for c in _water_pressures(project) if c.is_fixed]
-    kept = False
     for stage in order:
-        on = stages.active_parts(project, stage)
-        now = [c for c in fixed if c.id in on]
-        if not now and not kept and not _wetting(project, stage):
+        if not _fixed_in(project, stage) and not _wetting(project, stage):
             return stage
-        kept = kept or any(c.fluid_pressure_type != "Uniform" for c in now)
     return None
+
+
+def _fixed_in(project: Project, stage: Stage) -> list[WaterPressureCondition]:
+    """The fixed water pressures `stage` has on, with the values it gives them, and a
+    fixed zero for each soil that is dry in it (`schemas.DRY`), as the deck writes one."""
+    water = stages.water_in(project, stage)
+    now = [c for c in water.conditions.values()
+           if isinstance(c, WaterPressureCondition) and c.is_fixed and written(project, c)]
+    if DRY in water.soil_water.values():
+        now.append(WaterPressureCondition(id="dry_soil", name="dry soil", on="domain",
+                                          fluid_pressure_type="Uniform", value=0.0))
+    return now
 
 
 def _left_out_of_flow(project: Project) -> list[str]:
@@ -384,24 +458,30 @@ def _surface_water_in_3d(project: Project) -> list[str]:
 def _wetting(project: Project, stage: Stage) -> bool:
     """Whether the phreatic line `stage` has on stands above its ground, which makes the
     deck fix the pressure on the wet surface (`core.kratos.writer._wet_surface`)."""
-    on = stages.active_parts(project, stage)
-    lines = [c for c in project.phreatic_lines()
-             if written(project, c) and not c.is_fixed and c.id in on]
-    return bool(lines) and any(above_ground(project, c, _dug(project, stage))
-                               for c in lines)
+    line = stages.water_in(project, stage).phreatic
+    return (line is not None and written(project, line) and not line.is_fixed
+            and above_ground(project, line, _dug(project, stage)))
 
 
 def _soil_water(project: Project) -> list[str]:
-    """A head line acts only on the soils that take it, so one that none takes acts
+    """A head line acts only on the soils that take it, so one that none takes -- in the
+    model as built or in any stage -- and that no stage makes its phreatic line acts
     nowhere; an interpolated soil in a 3D model takes the phreatic line, as Kratos
     interpolates in a vertical section only."""
     taken = set(project.water_of_bodies().values())
+    for stage in project.stages:
+        taken |= set(stage.soil_water.values())
+        if stage.phreatic_line is not None:
+            taken.add(stage.phreatic_line)
     out = [f"{noun(c)} is a head line, which acts only on the soils that take it, and no "
            "soil does: give it to a soil in Soil water, or remove it."
            for c in project.head_lines() if written(project, c) and c.id not in taken]
     if project.dimension != 2 and INTERPOLATE in taken:
-        interpolated = sorted(key for key, water in project.soil_water.items()
-                              if water == INTERPOLATE)
+        interpolated = sorted({key for key, water in project.soil_water.items()
+                               if water == INTERPOLATE}
+                              | {key for stage in project.stages
+                                 for key, water in stage.soil_water.items()
+                                 if water == INTERPOLATE})
         out.append("the water of " + ", ".join(interpolated) + " is interpolated, which "
                    "Kratos does in a 2D section only; this 3D deck gives them the "
                    "phreatic line.")

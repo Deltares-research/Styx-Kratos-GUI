@@ -178,6 +178,19 @@
     }, function (error) { App.Viewport.setLabels('nodes', false); throw error; });
   });
 
+  test('picture live: a face looking at the camera of a section is its own colour, not lightened', function () {
+    return ready().then(function () {
+      // The Model explorer's swatch is the material's hex. The scene's lights must add
+      // up to 1 on a +z face, or every soil is drawn lighter than its swatch says.
+      var view = Pic.readView(App.Viewport.pictureView(), {});
+      var color = [0.769, 0.659, 0.416];   // #c4a86a, "Sand, loose"
+      var lit = App.PictureDraw.shade(color, [0, 0, 1], view.lights);
+      lit.forEach(function (channel, i) {
+        T.ok(Math.abs(channel - color[i]) < 0.005, 'channel ' + i + ': ' + channel + ' vs ' + color[i]);
+      });
+    });
+  });
+
   test('picture live: the defaults follow the rulers on screen', function () {
     return ready().then(function () {
       T.eq(Pic.defaults().rulers, !!(App.Ruler && App.Ruler.isEnabled && App.Ruler.isEnabled()));

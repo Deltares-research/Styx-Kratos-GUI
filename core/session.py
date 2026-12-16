@@ -35,9 +35,9 @@ from pathlib import Path
 
 from core import scripting
 from core.kratos import materials
-from core.model import drafts, migration, soil_models, stages, units
-from core.model.load_translation import translate as translate_loads
-from core.model.schemas import (INTERPOLATE, ConditionsUpdate, CustomPart, DimensionUpdate,
+from core.model import drafts, migration, regions, soil_models, stages, units
+from core.model.load_translation import translate as translate_loads, translate_stage_values
+from core.model.schemas import (DRY, INTERPOLATE, PHREATIC, SOIL_WATERS, STAGE_VALUES, valued_noun, ConditionsUpdate, CustomPart, DimensionUpdate,
                                 LayersUpdate,
                                 Line, LinesUpdate,
                                 MaterialsUpdate, MeshRequest, Panel, StagesUpdate, Project,
@@ -381,17 +381,21 @@ def set_water_level(project: Project, level: float | None) -> Project:
     return set_water(project, WaterUpdate(water=water))
 
 
-def set_fluid(project: Project, *, bulk_modulus: float | None = None,
+def set_fluid(project: Project, *, specific_weight: float | None = None,
+              bulk_modulus: float | None = None,
               dynamic_viscosity: float | None = None,
               unset: Sequence[str] = ()) -> Project:
-    """The water in every soil's pores: its bulk modulus and viscosity, in the project's
-    units. `unset` names fields to give back to water's own (`soil_models.water`)."""
+    """The water in every soil's pores: its unit weight, bulk modulus and viscosity, in
+    the project's units. `unset` names fields to give back to water's own
+    (`soil_models.water`)."""
     payload = project.model_dump()
     fluid = payload["fluid"]
     for name in unset:
         if name not in fluid:
             raise EditRefused(f"the water has no {name}; it has: " + ", ".join(fluid))
         fluid[name] = None
+    if specific_weight is not None:
+        fluid["specific_weight"] = specific_weight
     if bulk_modulus is not None:
         fluid["bulk_modulus"] = bulk_modulus
     if dynamic_viscosity is not None:
@@ -481,9 +485,10 @@ def set_dimension(project: Project, update: DimensionUpdate) -> tuple[Project, l
     # footprint in the solid model is a pressure per metre run in the cut. Translated
     # here, at the single point the mode changes, so the tree, the geometry and the
     # deck all see the same pair. See core/model/load_translation.py for what is and is not translatable.
-    payload["loads"] = [load.model_dump()
-                        for load in translate_loads(project, update.dimension, notes,
-                                                    update.section_offset)]
+    loads = translate_loads(project, update.dimension, notes, update.section_offset)
+    payload["loads"] = [load.model_dump() for load in loads]
+    # And the force each stage gives a load goes with it to its counterpart.
+    payload["stages"] = translate_stage_values(project, loads, update.dimension)
     # A wall changes shape with the dimension the same way: a sheet pile in the section
     # is a panel swept between two levels in the solid model, which is what gives it a
     # plan footprint to edit. See core/model/wall_translation.py for what is and is not translatable.
@@ -653,6 +658,108 @@ def without_custom_part(project: Project, key: str) -> Project:
     if not any(p.key == key for p in project.custom_parts):
         raise UnknownPart(f"no custom part with key {key!r}")
     return without_custom_parts(project, [key])
+
+
+IntersectionPlan = list[tuple[dict, str]]
+"""What intersecting two soil surfaces builds (`intersection_plan`): each piece's creation
+recipe, and the key of the surface whose stages, water and mesh size a new piece takes."""
+
+
+def _soil_surface(project: Project, key: str) -> tuple[CustomPart, tuple]:
+    """The custom part `key`, which has to be a soil surface: an outline swept along z with
+    a material (`CustomPart.section_outline`), and its section."""
+    part = next((p for p in project.custom_parts if p.key == key), None)
+    if part is None:
+        raise UnknownPart(f"no custom part with key {key!r}")
+    section = part.section_outline()
+    if section is None:
+        raise EditRefused(f"{part.label!r} is not a soil surface: only a drawn outline with "
+                          "a material can be intersected")
+    return part, section
+
+
+def intersection_plan(project: Project, key: str, other: str) -> IntersectionPlan:
+    """What intersecting the soil surface `key` with the soil surface `other` makes: the
+    pieces of each outside the other, and the pieces where they overlap, which take `key`'s
+    material. Viewport right-click > Intersect with, and `kratos-cli surface intersect`.
+
+    Each surface keeps its key, its name and its material for its first piece of its own,
+    so what names it -- a stage, its water, its mesh size -- still finds it; every other
+    piece is a new part. Where one surface lies wholly inside the other, the overlap is the
+    whole of the inner one and keeps the inner one's key. Refused for two surfaces that do
+    not overlap, or that cover the same ground."""
+    require_parametric(project, "drawn into")
+    if key == other:
+        raise EditRefused("a soil surface cannot be intersected with itself")
+    first, (outline, z0, z1) = _soil_surface(project, key)
+    second, (other_outline, w0, w1) = _soil_surface(project, other)
+    if abs(z0 - w0) > 1e-9 or abs(z1 - w1) > 1e-9:
+        raise EditRefused(f"{first.label!r} and {second.label!r} do not span the same "
+                          "range along z, so they cannot be intersected in the section")
+    a_only, both, b_only = regions.overlay(outline, other_outline)
+    if not both:
+        raise EditRefused(f"{first.label!r} and {second.label!r} do not overlap")
+    if not a_only and not b_only:
+        raise EditRefused(f"{first.label!r} and {second.label!r} cover the same ground")
+
+    def recipe(piece: regions.Piece, label: str, material: str | None,
+               replace: str | None) -> dict:
+        made = {"kind": "polygon_extrude",
+                "vertices": [[x, y, z0] for x, y in piece.outline],
+                "extrusion": [0, 0, z1 - z0], "label": label, "material": material}
+        return made | ({"replace": replace} if replace is not None else {})
+
+    # Replacements first: a new piece built while its surface still has its old shape
+    # could be refused as already occupying that space.
+    kept: IntersectionPlan = []
+    new: IntersectionPlan = []
+    overlap = f"{first.label} & {second.label}"
+    for found, part in ((a_only, first), (b_only, second)):
+        for index, piece in enumerate(found):
+            (kept if index == 0 else new).append(
+                (recipe(piece, part.label, part.mat, part.key if index == 0 else None),
+                 part.key))
+    # The overlap is the whole of a surface with no piece of its own left: it stays that
+    # surface, under its key.
+    whole = first if not a_only else second if not b_only else None
+    for index, piece in enumerate(both):
+        replace = whole.key if whole is not None and index == 0 else None
+        label = first.label if replace == first.key else overlap
+        (kept if replace is not None else new).append(
+            (recipe(piece, label, first.mat, replace), first.key))
+    return kept + new
+
+
+def with_intersection(project: Project, plan: IntersectionPlan,
+                      built: Sequence[dict]) -> Project:
+    """`project` with the pieces of `plan` (`intersection_plan`) in it, each built by gmsh
+    into `built` (`core.gmsh_worker.create_job`, one per recipe, in order). A new piece is
+    in every stage its surface is in, is made of what its surface is made of in each
+    stage, and takes its surface's water and mesh size."""
+    if len(plan) != len(built):
+        raise ValueError("one built solid is needed for each piece of the plan")
+    edited = project
+    follows: dict[str, str] = {}
+    for (recipe, source), solid in zip(plan, built):
+        edited, part = with_created_part(edited, recipe, solid)
+        if recipe.get("replace") is None:
+            follows[part.key] = source
+    if not follows:
+        return edited
+    payload = edited.model_dump()
+    for stage in payload["stages"]:
+        for field in ("activate", "deactivate"):
+            stage[field] = stage[field] + [key for key, source in follows.items()
+                                           if source in stage[field]]
+        # And is made of what its surface is made of in each stage.
+        stage["soil_material"].update({key: stage["soil_material"][source]
+                                       for key, source in follows.items()
+                                       if source in stage["soil_material"]})
+    for table in (payload["soil_water"], payload["mesh"]["body_sizes"],
+                  payload["mesh"]["size_bands"]):
+        table.update({key: table[source] for key, source in follows.items()
+                      if source in table})
+    return _edited(edited, payload)
 
 
 def edit_notes(before: Project, after: Project) -> list[str]:
@@ -1459,25 +1566,154 @@ def replace_conditions(project: Project, update: ConditionsUpdate) -> Project:
         stages.linearise(edited)
         stages.check_settings(edited)
     if update.soil_water is not None:
-        _refuse_unknown_soil_water(edited, update.soil_water)
+        # The entries this request asks for: one the project kept from before -- a soil
+        # on a line since made the phreatic line -- is not asked for again.
+        _refuse_unknown_soil_water(edited, {
+            soil: water for soil, water in update.soil_water.items()
+            if project.soil_water.get(soil) != water})
     return edited
 
 
-def _refuse_unknown_soil_water(edited: Project, asked: dict[str, str]) -> None:
-    """Refuse a soil's water that names no soil or no head line: the project lets go of
+def _refuse_unknown_soil_water(edited: Project, asked: dict[str, str],
+                               back: bool = False) -> None:
+    """Refuse a soil's water that names no soil or no water line: the project lets go of
     one whose soil or line an edit took away (`Project.soil_water`), but one asked for
-    by name is a mistake to say."""
+    by name is a mistake to say. `back` allows `PHREATIC`, which a stage says for the
+    phreatic line again (`Stage.soil_water`)."""
     soils = edited.soil_part_keys()
-    lines = [line.id for line in edited.head_lines()]
+    lines = [line.id for line in edited.water_lines()]
+    phreatic = {line.id for line in edited.phreatic_lines()}
     for soil, water in asked.items():
         if soil not in soils:
             raise EditRefused(f"{soil!r} is not a soil of this project; the soils are "
                               + (", ".join(soils) or "none"))
-        if water != INTERPOLATE and water not in lines:
+        if water in phreatic and not back:
             raise EditRefused(
-                f"{water!r} is not a head line: a soil takes the phreatic line, a head "
-                "line (" + (", ".join(lines) or "there is none") + "), or "
-                f"{INTERPOLATE!r}")
+                f"{water!r} is not a head line: it is the phreatic line, which a soil "
+                "takes when it names none. A stage that makes another line its phreatic "
+                "line may give the soil this one there (stages soil-water).")
+        if water not in SOIL_WATERS and water not in lines and not (back
+                                                                    and water == PHREATIC):
+            raise EditRefused(
+                f"{water!r} is not a head line: a soil takes the phreatic line, a water "
+                "line as its head line (" + (", ".join(lines) or "there is none") + "), "
+                f"{INTERPOLATE!r}, or {DRY!r}")
+
+
+def make_phreatic(project: Project, line: str) -> Project:
+    """`project` with the water line `line` its phreatic line as built -- every stage's
+    that names none (`Stage.phreatic_line`) -- and every other water line a head line, for
+    the soils that take it: the Flow conditions tab's "Make phreatic line"."""
+    lines = {each.id for each in project.water_lines()}
+    if line not in lines:
+        raise EditRefused(f"{line!r} is not a water line: the water lines are "
+                          + (", ".join(sorted(lines)) or "none")
+                          + " -- a phreatic or head line on the whole soil or drawn")
+    payload = project.model_dump()
+    for record in payload["boundary_conditions"]:
+        if record["id"] in lines:
+            record["fluid_pressure_type"] = ("Phreatic_Multi_Line" if record["id"] == line
+                                             else "Head_Line")
+    return _edited(project, payload)
+
+
+def set_stage_phreatic(project: Project, stage: str, line: str | None) -> Project:
+    """The water line `line` the phreatic line from stage `stage` on (None: the stage
+    before's), as the Staged construction tab's "Phreatic line from" sets it
+    (`stages.set_phreatic_line`). Switched on there if it is off."""
+    _index(project.stages, stage, "stage")
+    if line is not None and line not in {each.id for each in project.water_lines()}:
+        raise EditRefused(f"{line!r} is not a water line: a stage's phreatic line is one "
+                          "of " + (", ".join(each.id for each in project.water_lines())
+                                   or "none, as there is no water line yet"))
+    return replace_stages(project, StagesUpdate(
+        stages=stages.set_phreatic_line(project, stage, line)))
+
+
+def set_stage_soil_water(project: Project, stage: str, soil: str,
+                         water: str | None) -> Project:
+    """The soil `soil` taking `water` from stage `stage` on: a water line's id,
+    `INTERPOLATE`, `DRY` or `PHREATIC`; None, the stage before's water again
+    (`stages.set_soil_water`)."""
+    _index(project.stages, stage, "stage")
+    if water is not None:
+        _refuse_unknown_soil_water(project, {soil: water}, back=True)
+    elif soil not in project.soil_part_keys():
+        _refuse_unknown_soil_water(project, {soil: PHREATIC}, back=True)
+    return replace_stages(project, StagesUpdate(
+        stages=stages.set_soil_water(project, stage, soil, water)))
+
+
+def set_stage_soil_material(project: Project, stage: str, soil: str,
+                            material: str | None) -> Project:
+    """The soil `soil` made of `material` from stage `stage` on; None, of the stage
+    before's material again (`stages.set_soil_material`)."""
+    _index(project.stages, stage, "stage")
+    soils = project.soil_part_keys()
+    if soil not in soils:
+        raise EditRefused(f"{soil!r} is not a soil of this project; the soils are "
+                          + (", ".join(soils) or "none"))
+    if material is not None:
+        _index(project.materials, material, "material")
+    return replace_stages(project, StagesUpdate(
+        stages=stages.set_soil_material(project, stage, soil, material)))
+
+
+def set_stage_section(project: Project, stage: str, structure: str,
+                      section: str | None) -> Project:
+    """The structure `structure` -- a sheet pile, wall panel, member, anchor or
+    interface -- made of the material `section` from stage `stage` on; None, of the
+    stage before's material again (`stages.set_structure_section`). The material is a
+    section of the structure's own kind."""
+    _index(project.stages, stage, "stage")
+    structures = project.sectioned_structures()
+    if structure not in structures:
+        raise EditRefused(f"{structure!r} is not a structure of this project; the "
+                          "structures are " + (", ".join(structures) or "none"))
+    if section is not None:
+        kind, library = project.section_library(structures[structure])
+        if section not in {each.id for each in library}:
+            raise EditRefused(
+                f"there is no {kind} section {section!r} for {structure}; the {kind} "
+                "sections are " + (", ".join(each.id for each in library) or "none"))
+    return replace_stages(project, StagesUpdate(
+        stages=stages.set_structure_section(project, stage, structure, section)))
+
+
+def set_stage_prestress(project: Project, stage: str, anchor: str,
+                        prestress: float | None) -> Project:
+    """The anchor `anchor` with the prestress `prestress` from stage `stage` on; None,
+    the stage before's prestress again (`stages.set_anchor_prestress`)."""
+    _index(project.stages, stage, "stage")
+    anchors = [each.id for each in project.anchors]
+    if anchor not in anchors:
+        raise EditRefused(f"{anchor!r} is not an anchor of this project; the anchors are "
+                          + (", ".join(anchors) or "none"))
+    return replace_stages(project, StagesUpdate(
+        stages=stages.set_anchor_prestress(project, stage, anchor, prestress)))
+
+
+def set_stage_values(project: Project, stage: str, condition: str,
+                     fields: dict | None) -> Project:
+    """The boundary condition or load `condition` with the values `fields` from stage
+    `stage` on, over the ones the stages before give it; None, the stage before's values
+    again (`stages.set_values`). Only the values a stage may change (`STAGE_VALUES`)."""
+    _index(project.stages, stage, "stage")
+    records = project.valued_records()
+    record = records.get(condition)
+    if record is None:
+        raise UnknownRecord(f"there is no boundary condition or load {condition!r}; there "
+                            f"are: {', '.join(records) or 'none'}")
+    allowed = STAGE_VALUES.get(record.kind, ())
+    stray = sorted(set(fields or {}) - set(allowed))
+    if not allowed or stray:
+        raise EditRefused(
+            f"a stage cannot change {', '.join(stray) or 'any value'} of "
+            f"{valued_noun(record)} {condition!r}"
+            + (f"; it can change {', '.join(allowed)}" if allowed
+               else "; switch it on or off in the stage instead"))
+    return replace_stages(project, StagesUpdate(
+        stages=stages.set_values(project, stage, condition, fields)))
 
 
 def set_soil_water(project: Project, soil: str, water: str | None) -> Project:

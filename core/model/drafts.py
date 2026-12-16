@@ -24,7 +24,8 @@ from core.model.schemas import (Anchor, AnchorSection, BeamSection, Beam, Interf
                                 InterfaceSection, Line, LineLoad, Material, Member, NormalLoad,
                                 Panel,
                                 PanelSection, PointLoad, Project, SoilLayer, SpaceAnchor,
-                                SeepageCondition, SurfaceLoad, WaterPressureCondition)
+                                SeepageCondition, SurfaceLoad, WaterPressureCondition,
+                                FluxCondition, ImpermeableCondition)
 from core.model.schemas import (FACE_NORMALS, ConditionTarget, DisplacementCondition, Face,
                                 PressureType, standard_conditions as standard_set)
 
@@ -293,7 +294,11 @@ ANCHOR_DROP = 6.0
 the usual ground anchor -- with its tail on whole metres."""
 
 LOAD_SI = 20000.0
-"""A new load: 20 kN down -- per point, per metre or per square metre -- in SI."""
+"""A new surface load: 20 kN/m2 down, in SI. A new point or line load has no force
+until one is given (`NO_LOAD`)."""
+
+NO_LOAD = (0.0, 0.0)
+"""A new point or line load's force: nought, for the user to give (`App.Loads`)."""
 
 
 def section(project: Project, kind: str, id: str, *, name: str | None = None):
@@ -910,6 +915,88 @@ def seepage_condition(project: Project, on: ConditionTarget, *, face: Face | Non
                             points=drawn, active=True)
 
 
+def flux_condition(project: Project, on: ConditionTarget, *, face: Face | None = None,
+                   points=None, id: str | None = None, name: str | None = None,
+                   value: float = 0.0) -> FluxCondition:
+    """A new prescribed flux on `on`: `"face"` with `face`, or `"line"` with `points`
+    (down the right side of the section to half its depth when none are given, as a
+    seepage line's), of `value` -- water flowing into the soil per unit area, in the
+    project's length over its time; negative flows out. Its line may run anywhere in the
+    soil, not only along its outer boundary (`schemas.FluxCondition`)."""
+    if on not in ("face", "line"):
+        raise DraftError("A prescribed flux is on a face of the model, or on a line in "
+                         "the soil.")
+    if on == "line" and project.dimension != 2:
+        raise DraftError("A flux line is drawn in the 2D section; switch to 2D to create "
+                         "one, or put the flux on a face.")
+    drawn = None
+    if on == "line":
+        drawn = _right_side(project) if points is None else [(p[0], p[1]) for p in points]
+    taken = [c.id for c in project.boundary_conditions]
+    id, default_name = _named(id, taken, "flux_", "Flux")
+    return FluxCondition(id=id, name=name or default_name, kind="flux",
+                         on="face" if on == "face" else "line", face=face, part=None,
+                         points=drawn, value=value, active=True)
+
+
+def impermeable_condition(project: Project, points=None, *, id: str | None = None,
+                          name: str | None = None) -> ImpermeableCondition:
+    """A new impermeable line through `points` (down the middle of the section to half
+    its depth when none are given: a screen is in the soil, not along its edge), which
+    no water flows through in a groundwater flow calculation."""
+    if project.dimension != 2:
+        raise DraftError("An impermeable line is drawn in the 2D section; switch to 2D to "
+                         "create one.")
+    drawn = (_middle(project) if points is None
+             else [(float(p[0]), float(p[1])) for p in points])
+    taken = [c.id for c in project.boundary_conditions]
+    id, default_name = _named(id, taken, "impermeable_", "Impermeable line")
+    return ImpermeableCondition(id=id, name=name or default_name, kind="impermeable",
+                                on="line", face=None, part=None, points=drawn,
+                                active=True)
+
+
+def water_line(project: Project, points, *, id: str | None = None,
+               name: str | None = None) -> WaterPressureCondition:
+    """A new water line through `points` on the whole soil (`Project.water_lines`): the
+    phreatic line if the project has no water line yet, else a head line, for the soils
+    that take it -- the Flow conditions tab's "Draw water line". Its points are sorted by
+    x, as Kratos reads a phreatic line, and the line is not embedded in the mesh: it
+    says where the water stands, which can be anywhere, outside the soil too.
+
+    In a groundwater flow project (`stages.groundwater_flow`) it is start values, the
+    soils' initial pressure that the flow then changes -- where the phreatic line stands
+    above the ground the deck fixes the wet surface under it -- as a fixed line on the
+    whole soil would leave no water free to flow. Otherwise it is fixed, as a new water
+    pressure is (`water_pressure_condition`)."""
+    drawn = sorted(((float(p[0]), float(p[1])) for p in points), key=lambda p: p[0])
+    if len(drawn) < 2:
+        raise DraftError("A water line needs two points or more.")
+    if any(b[0] <= a[0] for a, b in zip(drawn, drawn[1:])):
+        raise DraftError("A water line has one level at each x: give its points different "
+                         "x coordinates.")
+    phreatic = not project.water_lines()
+    taken = [c.id for c in project.boundary_conditions]
+    id, default_name = _named(id, taken, "waterline_",
+                              "Phreatic line" if phreatic else "Head line")
+    return WaterPressureCondition(
+        id=id, name=name or default_name, kind="water_pressure", on="domain",
+        fluid_pressure_type="Phreatic_Multi_Line" if phreatic else "Head_Line",
+        is_fixed=not _flow(project), x_coordinates=[p[0] for p in drawn],
+        y_coordinates=[p[1] for p in drawn], active=True)
+
+
+def _flow(project: Project) -> bool:
+    """Whether `project` is a groundwater flow calculation; a tree that does not
+    linearise is not one yet."""
+    from core.model import stages        # which imports what this module does
+
+    try:
+        return stages.groundwater_flow(project)
+    except stages.StageError:
+        return False
+
+
 def _right_side(project: Project) -> list[tuple[float, float]]:
     """Down the right side of the section to half its depth: where a new seepage line
     goes for the user to move."""
@@ -949,32 +1036,41 @@ def point_load(project: Project, at=None, *, id: str | None = None,
     id, default_name = _load_id(project, id, "PointLoad")
     return PointLoad(id=id, name=name or default_name, kind="point", x=at[0], y=at[1],
                      thickness=0.25,
-                     components=components or (0, -units.from_si(LOAD_SI, units.FORCE,
-                                                                  project.unit_system)),
+                     components=components or NO_LOAD,
                      distribution="Uniform", active=True)
 
 
-def line_load(project: Project, x=None, *, y: float | None = None, id: str | None = None,
+def line_load(project: Project, x=None, *, y: float | None = None,
+              y1: float | None = None, id: str | None = None,
               name: str | None = None, components=None) -> LineLoad:
     """A new 2D line load over `x` (from, to) -- the middle fifth of the section by
-    default -- on the top of the model (`App.Loads.draftFromPoints`)."""
+    default -- on the top of the model (`App.Loads.draftFromPoints`), or at `y`. With
+    `y1` it slopes, from `y` at the first `x` to `y1` at the second."""
     if project.dimension != 2:
         raise DraftError("Point and line loads are available only in 2D mode.")
     d = project.domain
     if x is None:
         x = (d.x0 + (d.x1 - d.x0) * 0.4, d.x0 + (d.x1 - d.x0) * 0.6)
-    x0, x1 = min(x[0], x[1]), max(x[0], x[1])
+    span = project.extent()
+    y = span.y_top if y is None else y
+    end_y = y if y1 is None else y1
+    if x[1] < x[0]:
+        x, (y, end_y) = (x[1], x[0]), (end_y, y)
+    x0, x1 = x
     if not x1 > x0:
         raise DraftError("The load must have a non-zero width.")
-    span = project.extent()
     if x0 < span.x0 or x1 > span.x1:
         raise DraftError("The load interval must stay inside the model domain.")
     id, default_name = _load_id(project, id, "LineLoad")
-    return LineLoad(id=id, name=name or default_name, kind="line", x0=x0, x1=x1,
-                    y=span.y_top if y is None else y, thickness=0.15,
-                    components=components or (0, -units.from_si(
-                        LOAD_SI, units.LINE_FORCE, project.unit_system)),
+    load = LineLoad(id=id, name=name or default_name, kind="line", x0=x0, x1=x1,
+                    y=y, thickness=0.15,
+                    components=components or NO_LOAD,
                     distribution="Uniform", active=True)
+    # A level load leaves `y1` unset, as `App.Loads.draftFromPoints` does: the draft
+    # parity fixture compares the two field for field (tests/test_draft_parity.py).
+    if end_y != y:
+        load.y1 = end_y
+    return load
 
 
 def surface_load(project: Project, x=None, z=None, *, id: str | None = None,

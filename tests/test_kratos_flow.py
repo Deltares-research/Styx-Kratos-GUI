@@ -22,7 +22,7 @@ import json
 import pytest
 
 from core.geometry import solid_model
-from core.kratos import condition_checks, external_deck, materials, writer
+from core.kratos import condition_checks, deck_files, external_deck, materials, writer
 from core.model import stages
 from core.model.schemas import (Beam, BeamSection, DisplacementCondition, Stage,
                                 SeepageCondition, WaterPressureCondition,
@@ -323,6 +323,53 @@ def test_a_dynamic_flow_stage_is_a_transient_flow(gmsh_session):
     assert settings(export)["solver_settings"]["solution_type"] ==         "Transient_Groundwater_Flow"
 
 
+def switches(export: dict, stage: str) -> list[dict]:
+    """The stage's flow element switches (`parameters._switch_flow_elements`)."""
+    auxiliary = settings(export, stage)["processes"].get("auxiliary_process_list", [])
+    return [process["Parameters"] for process in auxiliary
+            if process.get("python_module") == deck_files.FLOW_ELEMENTS_MODULE]
+
+
+def test_a_static_flow_deck_keeps_its_steady_elements_and_ships_no_switch(case_a):
+    assert switches(case_a, "1_Flow") == []
+    assert case_a["process_files"] == {}
+
+
+def test_a_dynamic_flow_stage_switches_the_soil_to_the_transient_elements(gmsh_session):
+    """Kratos' flow solver decides steady or transient by the element alone: on the
+    .mdpa's steady class a dynamic stage would be the steady state at every step."""
+    export = writer.export_project(muskat(order=2, stages=[
+        Stage(id="flow", name="Flow", calculation="flow", time_integration="dynamic")]))
+    [switch] = switches(export, "1_Flow")
+    assert switch == {"model_part_name_list": ["PorousDomain.soil"],
+                      "element_name": "TransientPwElement2D6N",
+                      "zero_water_pressure_rate": True}
+    # First, so whatever runs after it finds the stage's own elements.
+    first = settings(export)["processes"]["auxiliary_process_list"][0]
+    assert first["python_module"] == deck_files.FLOW_ELEMENTS_MODULE
+    assert "kratos_module" not in first
+    assert export["process_files"] == {
+        deck_files.FLOW_ELEMENTS_NAME:
+            deck_files.FLOW_ELEMENTS_SOURCE.read_text(encoding="utf-8")}
+
+
+def test_a_stage_switches_only_when_its_time_integration_changes(gmsh_session):
+    """Static, dynamic, dynamic, static: the soil goes transient in the second stage,
+    stays so in the third, and goes back to the steady class in the fourth."""
+    def stage(id, parent, time_integration):
+        return Stage(id=id, name=id, parent=parent, calculation="flow",
+                     time_integration=time_integration)
+    export = writer.export_project(muskat(stages=[
+        stage("a", None, "static"), stage("b", "a", "dynamic"),
+        stage("c", "b", "dynamic"), stage("d", "c", "static")]))
+    assert [[(s["element_name"], s["zero_water_pressure_rate"])
+             for s in switches(export, name)] for name in ("1_a", "2_b", "3_c", "4_d")] == [
+        [], [("TransientPwElement2D3N", True)], [], [("SteadyStatePwElement2D3N", False)]]
+    # The .mdpa itself keeps the steady class.
+    assert {block.name for block in mdpa.parse(export["mdpa"]).elements} == \
+        {"SteadyStatePwElement2D3N"}
+
+
 def test_a_missing_biot_coefficient_is_derived(gmsh_session):
     soil = {k: v for k, v in REFERENCE_SOIL.items() if k != "BIOT_COEFFICIENT"}
     export = writer.export_project(muskat(soil=soil))
@@ -530,12 +577,16 @@ def test_a_stage_with_no_fixed_head_is_refused():
     assert "in stage 'Flow' no fixed water pressure condition is on" in refusal
 
 
-def test_a_head_kept_from_an_earlier_stage_holds_the_next():
+def test_a_head_a_stage_switches_off_holds_nothing_there():
+    """The deck frees a fixed head in the stage that switches it off
+    (`parameters._freed`), so a stage with every head off has nothing to fix the water
+    pressure."""
     project = muskat(stages=[
         FLOW, Stage(id="after", name="After", parent="flow",
                     calculation="flow",
                     deactivate=["left_head", "right_head"])])
-    assert condition_checks.flow_refusal(project) is None
+    refusal = condition_checks.flow_refusal(project) or ""
+    assert "in stage 'After' no fixed water pressure condition is on" in refusal
 
 
 def test_an_imported_flow_deck_s_stage_is_a_groundwater_flow_stage():

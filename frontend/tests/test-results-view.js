@@ -32,8 +32,10 @@
     }, over || {});
   }
 
+  /* Results mode for the length of `fn`: the contour is drawn only there. */
   function stage(fn) {
-    var saved = { viewport: App.Viewport, deck: App.Deck };
+    var saved = { viewport: App.Viewport, deck: App.Deck, state: App.state };
+    App.state = Object.assign({}, App.state, { mode: 'results' });
     var scene = new THREE.Scene();
     var renders = 0;
     var host = document.createElement('div');
@@ -48,6 +50,7 @@
       host.remove();
       App.Viewport = saved.viewport;
       App.Deck = saved.deck;
+      App.state = saved.state;
     }
     try {
       var out = fn({ scene: scene, host: host, renders: function () { return renders; } });
@@ -73,6 +76,18 @@
       T.eq(mesh.userData.key, 'results:Soil');
       T.eq(mesh.geometry.getAttribute('color').count, 3, 'one colour per vertex');
       T.ok(ctx.renders() > 0, 'a render was asked for');
+    });
+  });
+
+  test('results view: outside Results mode nothing is drawn over the model', function () {
+    stage(function (ctx) {
+      App.state.mode = 'staged';
+      V.draw(payload());
+      T.ok(!group(ctx.scene), 'no results group in another mode');
+      T.ok(!V.isShowing());
+      App.state.mode = 'results';
+      V.draw(payload());
+      T.ok(group(ctx.scene), 'drawn once in Results mode');
     });
   });
 
