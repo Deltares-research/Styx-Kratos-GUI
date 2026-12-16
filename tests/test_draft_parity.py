@@ -31,7 +31,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from core import session   # noqa: E402
 from core.model import drafts, soil_models, units   # noqa: E402
 from core.model.schemas import DimensionUpdate, UnitsUpdate   # noqa: E402
-from core.model.templates import seed_project   # noqa: E402
+from core.model.templates import blank_project, seed_project   # noqa: E402
 from tests.models.excavation import excavation_project   # noqa: E402
 
 FIXTURE = (pathlib.Path(__file__).resolve().parents[1]
@@ -64,8 +64,19 @@ def projects() -> dict:
     wall = drafts.wall(solid)
     member = drafts.member(solid)
     dry = section.model_copy(update={"water": None, "boundary_conditions": []})
+    # A new project's empty site: no soil yet, in a section and in the solid model.
+    blank = blank_project()
+    solid_blank, _ = session.set_dimension(blank, DimensionUpdate(dimension=3))
+    # Soil drawn before there is a material: the first layer, and then every layer.
+    def without_material(count: int):
+        return section.model_copy(update={"layers": [
+            layer.model_copy(update={"mat": None}) if index < count else layer
+            for index, layer in enumerate(section.layers)]})
+
     return {
         "section": section,
+        "one_without_material": without_material(1),
+        "none_with_material": without_material(len(section.layers)),
         "section_kn": section_kn,
         "dry": dry,
         # One water line drawn already: the next is a head line.
@@ -75,6 +86,8 @@ def projects() -> dict:
         "section_tall_pile": section_tall_pile,
         "pile": excavation_project(staged=False),
         "solid": solid,
+        "blank": blank,
+        "solid_blank": solid_blank,
         "solid_wall": solid.model_copy(update={
             "beams": [wall], "panel_sections": [drafts.section_for(solid, wall)]}),
         "solid_member": solid.model_copy(update={
@@ -83,9 +96,10 @@ def projects() -> dict:
 
 
 PROJECT_FIELDS = {"name", "dimension", "unit_system", "section_offset", "domain",
-                  "materials", "custom_parts", "beams", "beam_sections", "panel_sections",
+                  "materials", "layers", "custom_parts", "beams", "beam_sections", "panel_sections",
                   "anchors", "anchor_sections", "interfaces", "interface_sections", "loads",
-                  "normal_loads", "lines", "water", "boundary_conditions"}
+                  "normal_loads", "lines", "water", "boundary_conditions",
+                  "soil_without_material"}
 """What the draft functions read of a project, which is all the fixture carries of one."""
 
 
@@ -106,7 +120,8 @@ def calls(models: dict) -> list[dict]:
         except drafts.DraftError as refusal:
             entry["error"] = str(refusal)
         else:
-            entry["result"] = ([_record(r) for r in made] if isinstance(made, list)
+            entry["result"] = (made if made is None or isinstance(made, str)
+                               else [_record(r) for r in made] if isinstance(made, list)
                                else _record(made))
         out.append(entry)
 
@@ -149,17 +164,37 @@ def calls(models: dict) -> list[dict]:
     call("a strut from the part of a pile above the ground", "Anchors.draftFromPoints",
          "section_tall_pile", [[[12.3, 4], [16, 4]], "fixed"],
          lambda p: drafts.anchor(p, (12.3, 4), (16, 4), tail_end="fixed"))
-    call("a free anchor tail in the air is refused", "Anchors.draftFromPoints",
+    call("a free anchor tail may be in the air", "Anchors.draftFromPoints",
          "section_tall_pile", [[[12.3, 4], [16, 4]]],
          lambda p: drafts.anchor(p, (12.3, 4), (16, 4)))
-    call("an anchor tail below the model is refused", "Anchors.draftFromPoints",
+    call("a fixed anchor tail may be below the model", "Anchors.draftFromPoints",
          "section_tall_pile", [[[12, 4], [16, -40]], "fixed"],
          lambda p: drafts.anchor(p, (12, 4), (16, -40), tail_end="fixed"))
+    call("a free anchor tail below the model is refused", "Anchors.draftFromPoints",
+         "section_tall_pile", [[[12, 4], [16, -40]], "free"],
+         lambda p: drafts.anchor(p, (12, 4), (16, -40), tail_end="free"))
+    call("a free anchor head beside the model is refused", "Anchors.draftFromPoints",
+         "section", [[[-4, 3], [5, -2]], "free", "free"],
+         lambda p: drafts.anchor(p, (-4, 3), (5, -2), head_end="free", tail_end="free"))
+    call("an anchor tail beside the model starts fixed", "Anchors.draftFromPoints",
+         "section", [[[5, 3], [-4, 1]]], lambda p: drafts.anchor(p, (5, 3), (-4, 1)))
+    call("both anchor ends beside the model start fixed", "Anchors.draftFromPoints",
+         "section", [[[-4, 3], [-8, 1]]], lambda p: drafts.anchor(p, (-4, 3), (-8, 1)))
+    call("a 3D anchor tail beside the model starts fixed", "Anchors.draftFromPoints",
+         "solid", [[[2, -2, 1], [-8, 5, 1]]],
+         lambda p: drafts.anchor(p, (2, -2, 1), (-8, 5, 1)))
+    for title, head, tail in (
+            ("no note for an anchor inside the model", (5, 3), (9, 1)),
+            ("a tail fixed outside the model is noted", (5, 3), (-4, 1)),
+            ("a head and tail fixed outside the model are noted", (-4, 3), (-8, 1))):
+        record = drafts.anchor(models["section"], head, tail)
+        call(title, "Anchors.outsideNote", "section", [_record(record)],
+             lambda p, record=record: drafts.anchor_outside_note(p, record))
     call("an anchor raking back from a pile above the ground", "Anchors.draft",
          "section_tall_pile", [], drafts.anchor)
     call("an anchor with no structure starts in the soil", "Anchors.draft", "section", [],
          drafts.anchor)
-    call("an anchor head in the air on no structure is refused", "Anchors.draftFromPoints",
+    call("a free anchor head on no structure may be in the air", "Anchors.draftFromPoints",
          "section", [[[20, 3], [25, -8]], "fixed"],
          lambda p: drafts.anchor(p, (20, 3), (25, -8), tail_end="fixed"))
     call("a fixed anchor head is not snapped onto the pile", "Anchors.draftFromPoints",
@@ -168,6 +203,45 @@ def calls(models: dict) -> list[dict]:
     call("a fixed anchor head may be in the air", "Anchors.draftFromPoints",
          "section", [[[20, 3], [25, -8]], "free", "fixed"],
          lambda p: drafts.anchor(p, (20, 3), (25, -8), head_end="fixed"))
+
+    def warned(project, head, tail, **ends):
+        """`Anchors.soilWarning` on an anchor drafted with these ends."""
+        anchor = drafts.anchor(models[project], head, tail, **ends)
+        return (_record(anchor),
+                lambda p: drafts.anchor_soil_warning(p, anchor))
+
+    for title, project, head, tail, ends in (
+            ("no warning for an anchor in the soil", "section", (10, -2), (20, -8),
+             {"tail_end": "free"}),
+            ("a free head above the soil is warned about", "section", (20, 3), (25, -8),
+             {"tail_end": "free"}),
+            ("a free head and tail above the soil are warned about", "section", (20, 3),
+             (25, 2), {"tail_end": "free"}),
+            ("no warning for ends that are fixed", "section", (20, 3), (25, 2),
+             {"head_end": "fixed", "tail_end": "fixed"}),
+            ("no warning for a head on a pile above the ground", "section_tall_pile",
+             (12, 4), (16, 4), {"tail_end": "fixed"}),
+            ("a free tail above the soil from a pile is warned about",
+             "section_tall_pile", (12, 4), (16, 4), {"tail_end": "free"}),
+            ("a free head with no soil yet is warned about", "blank", (5, -2), (10, -5),
+             {"tail_end": "fixed"}),
+            ("a free head and tail with no soil yet are warned about", "blank", (5, -2),
+             (10, -5), {"tail_end": "free"}),
+            ("no warning for an anchor on a wall with a fixed tail", "solid_wall", None,
+             None, {"tail_end": "fixed"}),
+            ("a free 3D anchor with no soil yet is warned about", "solid_blank",
+             (2, -2, 1), (8, -5, 1), {"tail_end": "free"})):
+        record, python = warned(project, head, tail, **ends)
+        call(title, "Anchors.soilWarning", project, [record], python)
+    record = drafts.anchor(models["blank"], (5, -2), (10, -5), tail_end="free")
+    record = record.model_copy(update={"active": False})
+    call("no warning for an anchor that is switched off", "Anchors.soilWarning", "blank",
+         [_record(record)], lambda p: drafts.anchor_soil_warning(p, record))
+
+    for title, project in (("every soil has a material", "section"),
+                           ("a layer with no material yet", "one_without_material"),
+                           ("layers with no material yet", "none_with_material")):
+        call(title, "Calculate.noMaterial", project, [], drafts.no_material)
 
     call("an anchor on a wall", "Anchors.draft", "solid_wall", [], drafts.anchor)
     call("an anchor on a member", "Anchors.draft", "solid_member", [], drafts.anchor)
@@ -550,7 +624,8 @@ def test_every_structure_tool_is_called():
     called = {entry["call"] for entry in calls(projects())}
     assert called >= {"Beams.draft", "Beams.draftFromPoints", "Beams.draftPanel",
                       "Beams.draftMember", "Beams.sectionsFor", "Anchors.draft",
-                      "Anchors.draftFromPoints", "Anchors.sectionsFor", "Interfaces.draft",
+                      "Anchors.draftFromPoints", "Anchors.sectionsFor",
+                      "Anchors.soilWarning", "Calculate.noMaterial", "Interfaces.draft",
                       "Interfaces.sectionsFor", "NormalLoads.draft", "Lines.draft",
                       "Loads.draftPoint",
                       "Loads.draftFromPoints", "Loads.draftSurface",

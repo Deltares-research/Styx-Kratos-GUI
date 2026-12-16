@@ -135,6 +135,7 @@ bottom of the model.
    the last one. The first layer starts at the top of the domain. **Insert** splits the
    selected layer in two.
 3. Type the name, the top, the bottom or the thickness, and select a material for each layer.
+   With no soil materials yet, a new layer has **No material yet**: see below.
 4. Click **OK** to save the layers and make the geometry again. Click **Cancel** to go back to
    the layers that you had before.
 
@@ -146,6 +147,15 @@ and the bottom (**y min**) of a layer in the Selection explorer. This is the sam
 `kratos-cli layer set`.
 
 For a layer that is not horizontal, draw a soil surface or a soil volume (see below).
+
+You can draw the soil before you make its materials. A layer, soil surface or soil volume
+with no material shows **No material yet** in the Model explorer and in its Material list.
+It is drawn grey, lines cut it, and it is meshed as usual. Select its material later in the
+**Soil layers** window, in the window of the surface, or in the Selection explorer. Until
+every soil has a material, **Calculate** is greyed out and its tip names the soil that has
+none, and Export refuses the model with the same names. In a terminal, `kratos-cli layer
+add` and `surface add` without `--material` make soil with no material yet, and `kratos-cli
+check` names it.
 
 ### Soil materials
 
@@ -222,7 +232,7 @@ The preset values are only a start. Check them for your soil.
 is not a layer, for example an embankment or a lens. In 2D, click the corners of its outline
 in the viewport, then right-click or press Enter: the window opens on the corners that you
 clicked, and you can type over any of them. In 3D, type the corners in the window. Then
-select its material. In a terminal, `kratos-cli surface add` makes the same soil surface.
+select its material, or keep **No material yet** (see Soil layers). In a terminal, `kratos-cli surface add` makes the same soil surface.
 
 A line splits a soil surface in the same way as a layer (see below). Each part then has its
 own row in the Model explorer, for example *Embankment · Part 1*. Select a part and click
@@ -285,7 +295,7 @@ narrower than the model in z cannot be made of lines, and the project does not o
 | Sheet pile (2D) | Click **Create sheet pile…** and click the points of the pile in the viewport, then right-click or press <kbd>Enter</kbd>. You can also type each point as `x y` in the command box. The sheet pile window opens on the drawn points: check them, type the section properties, then click **Save**. |
 | Wall panel (3D) | Click **Create wall panel…**. Type the corners of the footprint, the **Top level** and the **Toe level**. |
 | Member (3D): a bored pile, a king post or a strut | Click **Create member…**. |
-| Anchor | Click **Create anchor…** and, in 2D, click the head and then the tail in the viewport (or type each as `x y` in the command box). The anchor window opens on the drawn points. In 3D (**Create anchor in space…**), the window opens straight away. Type the name, the head, the tail, the prestress and the tendon properties, then click **Save**. An anchor does not need a structure. When the head is less than 1 m from a sheet pile, wall panel or member, Styx moves it onto that structure, and the anchor shares its node. A head further away is a node of the soil mesh, so it must be in the soil. With no structure in the model, a new anchor starts 2 m below the top of the soil, in the middle of the model. **Head end** and **Tail end** set what each end is joined to. **Free (attached to the mesh)** is the default for a new anchor: a free head is a node of the structure it is on, or of the soil mesh; a free tail is a node of the soil mesh, so the anchor pulls on the soil. **Fixed (held in place)** holds the end in place and joins it to nothing, as for a strut to a fixed point. Styx does not move a fixed head onto a structure. A free end on no structure must be in the soil: in the air, or in soil that a stage removes, use **Fixed**. A new anchor goes 8 m across and 6 m down from its head, with the tail on whole metres. To change an anchor later, click **Edit anchor…** in the Selection explorer, or **Properties…** in the Model explorer, or change the values in the Selection explorer. The **Tension limit** and **Compression limit** of the tendon are design values: Kratos does not use them, and the export warns while one is set. A new tendon has a tension limit of 900 kN. Type another value, or click **No tension limit** or **No compression limit** to take a limit away. |
+| Anchor | Click **Create anchor…** and, in 2D, click the head and then the tail in the viewport (or type each as `x y` in the command box). The anchor window opens on the drawn points. In 3D (**Create anchor in space…**), the window opens straight away. Type the name, the head, the tail, the prestress and the tendon properties, then click **Save**. An anchor does not need a structure. When the head is less than 1 m from a sheet pile, wall panel or member, Styx moves it onto that structure, and the anchor shares its node. A head further away is a node of the soil mesh. With no structure in the model, a new anchor starts 2 m below the top of the soil, in the middle of the model. **Head end** and **Tail end** set what each end is joined to. **Free (attached to the mesh)** is the default for a new anchor: a free head is a node of the structure it is on, or of the soil mesh; a free tail is a node of the soil mesh, so the anchor pulls on the soil. **Fixed (held in place)** holds the end in place and joins it to nothing, as for a strut to a fixed point. Styx does not move a fixed head onto a structure. A fixed end may be anywhere, also outside the model. A free end must be inside the model. When you draw a new anchor with an end outside the model, that end starts as **Fixed**, and the command box says so. A free end on no structure may be drawn where there is no soil yet, so you can place an anchor before the soil. The export refuses it while there is still no soil there: in the air, or in soil that a stage removes, use **Fixed**. The anchor window and the command box warn about a free end that has no soil yet: in a project with no soil, or above the top of the model. The warning does not stop **Save**. A new anchor goes 8 m across and 6 m down from its head, with the tail on whole metres. To change an anchor later, click **Edit anchor…** in the Selection explorer, or **Properties…** in the Model explorer, or change the values in the Selection explorer. The **Tension limit** and **Compression limit** of the tendon are design values: Kratos does not use them, and the export warns while one is set. A new tendon has a tension limit of 900 kN. Type another value, or click **No tension limit** or **No compression limit** to take a limit away. |
 | Interface (2D only) | Click **Create interface…** and draw it along a sheet pile, a line or the boundary between two soils. The drawing direction chooses the face: positive or negative. See [Interfaces](#interfaces). |
 | Point load (2D only) | Point at the **Loads** tool on the tool rail: its menu opens without a click. Click **Draw point load** and click a point on a line of the model (see [Drawing on the lines of the model](#drawing-on-the-lines-of-the-model)). A point load can also be on a sheet pile. The window opens on the drawn point: type the load components (a new load starts at 0), then click **Save**. The position can also be changed there, by typing **x** and **y**. |
 | Line load (2D), surface load (3D) | In the **Loads** menu, click **Draw line load (2D section)** and click the two ends of the load on a straight line of the model: the ground, the floor of a pit, a layer boundary or a slope. After the first click, the second end stays on the line of the first. The window opens on the drawn load: type the load components, per metre along the line (a new load starts at 0), then click **Save**. **y** is the height at **x min** and **y at x max** the height at **x max**; the same two heights make a level load. A line load cannot be on a vertical line, and its force is a fixed x-y vector; for a pressure square to the line, or a load on a vertical face, use a normal load. The drawn position can be changed in the window, by typing **x min**, **x max** and the heights. In 3D, click **Surface load (3D)**: its window opens straight away. |
@@ -907,7 +917,8 @@ mode -- a layer, a piece of one, or a soil surface -- and choose its material on
 names that stage, and the material you choose is the soil's from that stage on. The
 soil's own material, as built, stays the same: the Mesh tab, and a project without stages,
 show that one. The Model explorer names the material of the chosen stage after each soil,
-and the viewport draws the soil in that material's colour.
+and the viewport draws the soil in that material's colour. The first material of a soil with
+**No material yet** is the soil's own, also when a stage is chosen.
 
 As for the water, each change applies to the selected stage only: the stages after it keep
 the material they had. Choosing the material that the stage before gives the soil takes

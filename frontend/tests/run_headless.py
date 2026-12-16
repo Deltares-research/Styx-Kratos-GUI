@@ -204,7 +204,7 @@ SUITES = {
          JS / "material-library.js", JS / "beams.js",
          JS / "anchors.js", JS / "interfaces.js", JS / "loads.js", JS / "normal-loads.js",
          JS / "lines.js",
-         JS / "boundary-conditions.js"],
+         JS / "boundary-conditions.js", JS / "calculate.js"],
         TESTS / "test-drafts.js",
     ),
     # What each Structure-mode Delete sends, held to the edit kratos-cli makes through

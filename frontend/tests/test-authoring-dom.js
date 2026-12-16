@@ -342,7 +342,7 @@
       return drain().then(function () {
         T.eq(ctx.requests[0].path, '/api/geometry/create');
         T.eq(ctx.requests[0].body, { kind: 'polygon_extrude', label: 'Fill', material: 'soil',
-          vertices: [[0, 0, 0], [6, 0, 0], [0, 3, 0]], extrusion: [0, 0, 3],
+          soil: true, vertices: [[0, 0, 0], [6, 0, 0], [0, 3, 0]], extrusion: [0, 0, 3],
           replace: 'fill', insert_before: 'soil_L2' });
         T.eq([ctx.loaded, ctx.refreshed, saved], [1, 1, 1]);
         T.ok(!document.getElementById('soil-volume-dialog'));
@@ -364,6 +364,23 @@
       return drain().then(function () {
         T.eq(ctx.requests[0].body.vertices, [[0, 0, 0], [3, 3, 0], [9, 3, 0], [12, 0, 0]]);
         T.eq(ctx.requests[0].body.extrusion, [0, 0, 30]);
+      });
+    });
+  });
+
+  test('a soil volume can be drawn before there is a material, and has none yet', function () {
+    return withEnvironment(project(3), function (ctx) {
+      App.MATERIALS = [];
+      App.SoilVolumeDialog.open();
+      var dialog = document.getElementById('soil-volume-dialog');
+      var select = dialog.querySelector('select.mesh-setting-control');
+      T.eq(select.value, '');
+      T.eq(select.options[0].textContent, 'No material yet');
+      realButton(dialog, 'Create').click();
+      return drain().then(function () {
+        T.eq([ctx.requests[0].body.material, ctx.requests[0].body.soil], [null, true]);
+        T.ok(/with no material yet\.$/.test(ctx.logs[ctx.logs.length - 1][1]),
+             ctx.logs[ctx.logs.length - 1][1]);
       });
     });
   });
@@ -511,6 +528,21 @@
     });
   });
 
+  test('anchor draw: a tail clicked outside the model starts fixed, with a note', function () {
+    return withEnvironment(anchoredProject(2), function (ctx) {
+      drawing(ctx);
+      App.Anchors.draw();
+      ctx.drawn.options.onComplete([[12.4, -3, 0], [-500, 4, 0]]);
+      var dialog = latest(ctx);
+      T.eq(dialog.options.title, 'Create anchor');
+      T.eq([field(dialog, 'Head end').value, field(dialog, 'Tail end').value],
+           ['free', 'fixed']);
+      T.ok(ctx.logs.some(function (l) {
+        return l[0] === 'note' && /tail of anchor anchor_1 is outside the model/.test(l[1]);
+      }));
+    });
+  });
+
   test('anchor draw: a drawing of no length is refused in the log', function () {
     return withEnvironment(anchoredProject(2), function (ctx) {
       drawing(ctx);
@@ -608,22 +640,34 @@
       });
     });
 
-  test('the anchor window refuses a free tail or a soil head in the air', function () {
-
+  test('the anchor window saves a free tail and a soil head above the ground', function () {
     return withEnvironment(anchoredProject(2), function (ctx) {
       App.Anchors.start();
       var dialog = latest(ctx);
-      field(dialog, 'Tail y').value = '2';
-      button(dialog, 'Save');
-      T.ok(/free anchor tail must be in the soil/.test(dialog.form.textContent));
-      T.eq(ctx.requests, []);
-      change(field(dialog, 'Tail end'), 'fixed');
+      var note = dialog.form.querySelector('.mesh-settings-note');
+      T.eq(note.textContent, '', 'no warning for an anchor in the soil');
       field(dialog, 'Head x').value = '20';
       field(dialog, 'Head y').value = '1';
+      field(dialog, 'Tail y').value = '2';
+      field(dialog, 'Tail y').dispatchEvent(new Event('input', { bubbles: true }));
+      var warning = 'The free head and tail of anchor anchor_1 are above the soil. '
+        + 'Before you calculate, add soil there, move them down, or make those ends fixed.';
+      T.eq(note.textContent, warning, 'the window warns as the ends are typed');
+      change(field(dialog, 'Tail end'), 'fixed');
+      T.ok(note.textContent.indexOf('The free head of anchor') === 0,
+           'and drops a tail that is made fixed');
+      change(field(dialog, 'Tail end'), 'free');
       button(dialog, 'Save');
-      T.ok(/head on no structure must be in the soil/.test(dialog.form.textContent));
-      T.eq(ctx.requests, []);
-      T.ok(!dialog.closed);
+      return drain().then(function () {
+        T.ok(dialog.closed);
+        var saved = ctx.requests[0].body.anchors[0];
+        T.eq(saved.head, [20, 1]);
+        T.eq(saved.tail[1], 2);
+        T.eq(saved.head_end, 'free');
+        T.eq(saved.tail_end, 'free');
+        T.ok(ctx.logs.some(function (log) { return log[0] === 'note' && log[1] === warning; }),
+             'and says so again in the command box once it is saved');
+      });
     });
   });
 

@@ -138,6 +138,11 @@ def _project() -> schemas.Project:
         {"id": "clay", "name": "Clay", "kind": "water_pressure", "on": "part",
          "part": "soil_L2", "fluid_pressure_type": "Uniform", "value": -10.0}]
     payload["soil_water"] = {"soil_L3": "low"}
+    # A drawn soil with no material yet, which no stage makes of one, and a plain solid
+    # beside it, which is no soil at all.
+    payload["custom_parts"] = [
+        {"key": "drawn_0", "label": "Fill", "source": "gui", "soil": True},
+        {"key": "drawn_1", "label": "Shed", "source": "gui"}]
     payload["stages"] = STAGES
     return schemas.Project.model_validate(payload)
 

@@ -16,6 +16,45 @@ var App = window.App || {};
 
 App.Model = (function () {
 
+  /* A layer or a soil surface may be drawn before there is a material: it is soil with
+     no material yet, drawn in this grey (core/model/schemas.py NO_MATERIAL_COLOR) and
+     called so in every list (core/model/drafts.py NO_MATERIAL). App.matById gives it for
+     no id, so every row, swatch and window that shows a soil's material shows this. */
+  var NO_MATERIAL = { id: null, name: 'No material yet', color: '#b4b4b4' };
+  var frozenMatById = App.matById;
+  App.NO_MATERIAL = NO_MATERIAL;
+  App.matById = function (id) {
+    return id ? frozenMatById(id) : NO_MATERIAL;
+  };
+
+  /* The choices of a Material list: every material, with No material yet first while
+     the soil has none, so the list says what it is made of. A soil that has a material
+     is not offered to lose it: Export and Calculate need one. */
+  function materialChoices(current) {
+    var choices = (App.MATERIALS || []).map(function (m) { return { value: m.id, text: m.name }; });
+    return current ? choices : [{ value: '', text: NO_MATERIAL.name }].concat(choices);
+  }
+  App.materialChoices = materialChoices;
+
+  /* Whether a drawn or imported part is soil: one with a material, or one drawn as
+     soil before there was a material (core/model/schemas.py CustomPart.soil). */
+  function isSoilPart(part) {
+    return !!(part && (part.soil || part.mat));
+  }
+
+  /* The layer's Material row in the Selection explorer (frozen js/data.js), with the
+     choice of no material yet. */
+  if (App.LayerEditors) {
+    App.LayerEditors.material = function (layer) {
+      return {
+        kind: 'select',
+        options: function () { return materialChoices(layer.mat); },
+        get: function () { return layer.mat || ''; },
+        set: function (v) { layer.mat = v || null; return null; }
+      };
+    };
+  }
+
   /* Falls back to the frozen demo extents until a project has been applied, so
      the module is usable before the first fetch resolves. */
   var domain = { x0: 0, x1: 50, z0: 0, z1: 40, y_top: 0, y_bottom: -25 };
@@ -809,15 +848,13 @@ App.Model = (function () {
     return soilRow(part.label, part.key, App.matById(part.mat), part.color);
   }
 
-  /* A part with a material is a soil body, so it gets the same editable Material
-     row a stack layer has; one without stays plain geometry. */
+  /* A part that is soil gets the same editable Material row a stack layer has; one
+     that is not stays plain geometry. */
   function partMaterialEditor(part) {
     return {
       kind: 'select',
-      options: function () {
-        return App.MATERIALS.map(function (m) { return { value: m.id, text: m.name }; });
-      },
-      get: function () { return part.mat; },
+      options: function () { return materialChoices(part.mat); },
+      get: function () { return part.mat || ''; },
       set: function (v) {
         part.mat = v;
         part.color = App.matById(v).color;
@@ -843,7 +880,7 @@ App.Model = (function () {
   }
 
   function customPartProps(part) {
-    if (!part.mat) {
+    if (!isSoilPart(part)) {
       return {
         title: part.label, icon: 'cube',
         groups: { 'General': [['Source', part.source === 'import' ? 'Imported' : 'Drawn'],
@@ -1948,10 +1985,8 @@ App.Model = (function () {
       // a line cuts it off, until its layer or surface is given another.
       ['Material', bodyMaterial(owner, key).name, '', false, {
         kind: 'select',
-        options: function () {
-          return App.MATERIALS.map(function (m) { return { value: m.id, text: m.name }; });
-        },
-        get: function () { return body.mat || owner.mat; },
+        options: function () { return materialChoices(body.mat || owner.mat); },
+        get: function () { return body.mat || owner.mat || ''; },
         set: function (value) { body.mat = value || owner.mat; return null; }
       }],
       ['Volume', '—', 'm³', true]
@@ -2233,7 +2268,8 @@ App.Model = (function () {
      the soil of it from that stage on (App.Stages.setSoilMaterial): `soilViews` holds
      the choice, which `stagedSoilEdit` hands the commit. The row's own editor, which
      changes the soil as built, is kept on the row and put back where no stage is
-     shown. The row is changed in place rather than built again, which keeps what the
+     shown, and for a soil with no material yet: the first one chosen is its own, which
+     is what Calculate and Export ask for. The row is changed in place rather than built again, which keeps what the
      geometry filled in since (the Volume row, `setVolumes`). */
   var soilViews = {};
 
@@ -2258,7 +2294,7 @@ App.Model = (function () {
     }
     var made = stage && App.Stages && App.Stages.materialsIn
       ? App.Stages.materialsIn(App.PROJECT, stage.id)[key] : undefined;
-    if (made === undefined) {
+    if (!made) {
       row[1] = row.builtName;
       row[4] = row.builtEditor;
       return;
@@ -2582,11 +2618,11 @@ App.Model = (function () {
     materialViews = {};
     var customParts = (App.PROJECT && App.PROJECT.custom_parts) || [];
 
-    /* A custom part with a material is soil, so it sits under Soil beside the
-       layers of the stack. Without one it is plain geometry and stays under
-       Custom geometry. */
-    var soilBodies = customParts.filter(function (p) { return !!p.mat; });
-    var plainParts = customParts.filter(function (p) { return !p.mat; });
+    /* A custom part that is soil, with a material or none yet, sits under Soil beside
+       the layers of the stack. Any other is plain geometry and stays under Custom
+       geometry. */
+    var soilBodies = customParts.filter(isSoilPart);
+    var plainParts = customParts.filter(function (p) { return !isSoilPart(p); });
 
     var sharedSoilNodes = soilNodes();
     sharedSoilNodes.forEach(function (node) {
@@ -2862,6 +2898,7 @@ App.Model = (function () {
 
   return {
     fromProject: fromProject, materialsToServer: materialsToServer,
+    isSoilPart: isSoilPart,
     extentOf: extentOf, loadsFor: loadsFor,
     pendingDomain: pendingDomain, pendingWater: pendingWater,
     outOfPlaneAxis: outOfPlaneAxis,

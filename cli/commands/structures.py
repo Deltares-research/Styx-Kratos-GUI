@@ -287,11 +287,13 @@ def _anchor_fields(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--head-end", choices=drafts.ANCHOR_ENDS,
                         help="free: the head is attached to the mesh, a node of the "
                              "structure it is on or of the soil (a new anchor's); fixed: "
-                             "the head is held in place, joined to nothing and not snapped")
+                             "the head is held in place, joined to nothing and not "
+                             "snapped, and may be outside the model (a new anchor's there)")
     parser.add_argument("--tail-end", choices=drafts.ANCHOR_ENDS,
                         help="free: the tail is attached to the mesh, a node of the soil "
                              "(a new anchor's); fixed: the tail is held in place and "
-                             "joined to nothing")
+                             "joined to nothing, and may be outside the model (a new "
+                             "anchor's there)")
     parser.add_argument("--prestress", type=float,
                         help="TRUSS_PRESTRESS_PK2, a stress, positive in tension")
 
@@ -459,6 +461,10 @@ def add_structure(args: argparse.Namespace) -> Answer:
             f"with a new {drafts.section_kind(record)} section ({id_and_name(section)}); "
             f"change it with `kratos-cli section {args.project} set "
             f"{section.id} NAME=VALUE ...`")
+    if record.kind in ("anchor", "anchor3d"):
+        note = drafts.anchor_outside_note(project, record)
+        answer.lines += [note] if note else []
+    answer.warnings += _soil_warnings(project, record.id)
     return answer
 
 
@@ -466,8 +472,18 @@ def update_structure(args: argparse.Namespace) -> Answer:
     project = read(args)
     record = _own(project, args.id, args.kinds)
     fields = _fields(project, record, args)
-    return edited(args, session.update_structure(project, args.id, **fields),
-                  f"changed {NOUNS[record.kind]} {args.id}")
+    project = session.update_structure(project, args.id, **fields)
+    answer = edited(args, project, f"changed {NOUNS[record.kind]} {args.id}")
+    answer.warnings += _soil_warnings(project, args.id)
+    return answer
+
+
+def _soil_warnings(project: Project, id: str) -> list[str]:
+    """The warning for anchor `id` when a free end of it has no soil yet
+    (`drafts.anchor_soil_warning`); none for any other structure."""
+    anchor = next((a for a in project.anchors if a.id == id), None)
+    warning = drafts.anchor_soil_warning(project, anchor) if anchor else None
+    return [warning] if warning else []
 
 
 def remove_structure(args: argparse.Namespace) -> Answer:
@@ -508,8 +524,7 @@ def _drafted(project: Project, args: argparse.Namespace):
         return drafts.anchor(project, _point(args.head, width, "--head"),
                              _point(args.tail, width, "--tail"), section=args.section,
                              prestress=args.prestress or 0.0,
-                             head_end=args.head_end or "free",
-                             tail_end=args.tail_end or "free", **named)
+                             head_end=args.head_end, tail_end=args.tail_end, **named)
     if kind == "interface":
         return drafts.interface(project, args.structure, _points(args.points, 2),
                                 side=args.side, section=args.section,

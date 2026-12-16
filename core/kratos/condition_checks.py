@@ -187,7 +187,7 @@ def _soil_materials(project: Project, stage: Stage | None = None) -> list[Materi
     of another material (`Stage.soil_material`, `stages.materials_in`); a project with
     no stages, or whose stages do not linearise, has the materials it is built of."""
     soils = ({*project.soil_body_materials}
-             | {part.key for part in project.custom_parts if part.mat is not None})
+             | {part.key for part in project.custom_parts if part.soil})
     if stage is not None:
         soils &= stages.active_parts(project, stage)
         states: list[Stage | None] = [stage]

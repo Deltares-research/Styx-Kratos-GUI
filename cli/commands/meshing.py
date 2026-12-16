@@ -15,6 +15,7 @@ from cli.terminal.files import add_project, add_writing, read, written
 from cli.terminal.output import Answer, CommandError
 from core import gmsh_worker, session
 from core.analysis import calculation
+from core.model import drafts
 from core.model.schemas import ExportRequest, MeshRequest, Project
 
 
@@ -109,6 +110,9 @@ def mesh_settings(project: Project) -> MeshRequest:
 def exported(project: Project) -> dict:
     """The deck of `project`, as `POST /api/export/mdpa` makes it: meshed with the
     project's own settings, the materials file included."""
+    missing = no_material(project)
+    if missing:
+        raise CommandError(missing)
     settings = ExportRequest(**mesh_settings(project).model_dump(), include_materials=True)
     export = gmsh_worker.run_here(gmsh_worker.export_job, project.model_dump_json(),
                                   settings.model_dump_json())
@@ -121,6 +125,14 @@ def nothing_to_mesh(project: Project) -> str | None:
     the command that fixes it."""
     empty = session.nothing_to_mesh(project)
     return f"{empty} `layer add` adds a soil layer." if empty else None
+
+
+def no_material(project: Project) -> str | None:
+    """Why `project` cannot be exported yet (`drafts.no_material`), or None, with the
+    commands that give a material."""
+    missing = drafts.no_material(project)
+    return (f"{missing} `layer set`, `surface set` or `body set` with `--material` gives "
+            "one." if missing else None)
 
 
 def _refuse_empty(project: Project, stats: dict) -> None:

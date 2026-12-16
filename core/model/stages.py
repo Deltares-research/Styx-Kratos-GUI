@@ -250,7 +250,7 @@ class StageWater:
 
 def _of_bodies(project: Project, chosen: dict[str, str]) -> dict[str, str]:
     bodies = [key for key, *_ in project.soil_bodies()]
-    bodies += [part.key for part in project.custom_parts if part.mat is not None]
+    bodies += [part.key for part in project.custom_parts if part.soil]
     out = {}
     for key in bodies:
         water = chosen.get(key, chosen.get(key.partition("__")[0]))
@@ -278,19 +278,19 @@ def with_values(condition: R, fields: dict | None) -> R:
     return type(condition).model_validate({**condition.model_dump(), **fields})
 
 
-def materials_in(project: Project, stage: Stage | str | None) -> dict[str, str]:
+def materials_in(project: Project, stage: Stage | str | None) -> dict[str, str | None]:
     """The material of every soil in `stage`, or of the model as built for None: each
     layer (`soil_<id>`), each soil body cut off a layer or a surface, and each custom
-    part with a material, keyed as `Project.soil_part_keys` names them, to a material's
-    id.
+    part that is soil, keyed as `Project.soil_part_keys` names them, to a material's id,
+    or to None for soil with no material yet (`Project.soil_without_material`).
 
     Each is its own as built (`Project.soil_body_materials`, a layer's or part's `mat`)
     with the stages' `soil_material` over it, in order. A body's own entry wins over its
     layer's or surface's, which stands for every piece without one -- as `water_in`
     reads `soil_water`."""
-    own = {f"soil_{layer.id}": layer.mat for layer in project.layers}
+    own: dict[str, str | None] = {f"soil_{layer.id}": layer.mat for layer in project.layers}
     own.update(project.soil_body_materials)
-    own.update({part.key: part.mat for part in project.custom_parts if part.mat})
+    own.update({part.key: part.mat for part in project.custom_parts if part.soil})
     chosen: dict[str, str] = {}
     for each in _chain_to(project, stage) if stage is not None else []:
         chosen.update(each.soil_material)
@@ -431,7 +431,7 @@ def model_strategy(project: Project, stage: Stage | str) -> str | None:
     material_of = materials_in(project, stage)
     known = {material.id: material for material in project.materials}
     for key in active:
-        material = known.get(material_of.get(key, ""))
+        material = known.get(material_of.get(key) or "")
         if material and material.variables.get("RETENTION_LAW", SATURATED) != SATURATED:
             return "newton_raphson"
     return "linear"

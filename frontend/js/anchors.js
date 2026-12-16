@@ -81,19 +81,6 @@ App.Anchors = (function () {
     return !!project;
   }
 
-  /* Whether the head of `anchor` is on a live structure of its own kind -- a sheet
-     pile for a 2D anchor, a wall or a member for a 3D one -- whose node it then
-     shares (core/model/schemas.py `Project.anchor_on_structure`). */
-  function onStructure(project, anchor) {
-    var wanted = anchor.kind === 'anchor3d' ? ['panel', 'member'] : ['beam'];
-    return ((project && project.beams) || []).some(function (beam) {
-      if (beam.active === false || wanted.indexOf(beam.kind || 'beam') < 0) return false;
-      var found = beam.kind === 'panel' ? nearestOnPanel(beam, anchor.head)
-                                        : nearestOnPolyline(beam.points || [], anchor.head);
-      return !!found && found.distance <= 1e-6;
-    });
-  }
-
   /* The closest point on a polyline, in however many dimensions it is given. */
   function nearestOnPolyline(points, point) {
     var best = null;
@@ -161,11 +148,12 @@ App.Anchors = (function () {
       : [point[0], point[1]];
   }
 
+  /* Whether a free anchor end may be at `point` (core/model/drafts.py `_inside`). A
+     fixed end may be anywhere. */
   function insideDomain(project, point) {
     // The extent, not the domain: an anchor may be tied into a drawn embankment that
     // stands above `y_top`. Mirrors the server's `Project.extent`. In a section the top
-    // is free: a strut from the part of a pile above the ground ends at a fixed point
-    // in the air.
+    // is open: soil may still be added there.
     // By the point's own width: a 2D anchor kept in a 3D project is still checked as
     // drawn, in its section, as the server does.
     var d = extent(project);
@@ -178,10 +166,9 @@ App.Anchors = (function () {
   }
 
   /* `tailEnd` and `headEnd` are what the ends are joined to (ANCHOR_ENDS); left out,
-     an end is free. */
+     an end is free inside the model and fixed outside it, as no soil can hold it there
+     (`outsideNote` says so). */
   function draftFromPoints(project, points, tailEnd, headEnd) {
-    var end = tailEnd === undefined ? 'free' : tailEnd;
-    var headAt = headEnd === undefined ? 'free' : headEnd;
     if (!available(project)) throw new Error(unavailableMessage(project));
     if (!points || points.length !== 2) {
       throw new Error('An anchor needs a head and a tail.');
@@ -190,11 +177,12 @@ App.Anchors = (function () {
     if (!ends.every(function (p) { return p.every(Number.isFinite); })) {
       throw new Error('Every anchor coordinate must be a number.');
     }
-    var head = snapHead(project, ends[0], headAt).map(round);
+    var head = snapHead(project, ends[0], headEnd).map(round);
     var tail = ends[1];
-    if (!insideDomain(project, head) || !insideDomain(project, tail)) {
-      throw new Error('The anchor must stay inside the model domain.');
-    }
+    var headAt = headEnd !== undefined ? headEnd
+      : insideDomain(project, head) ? 'free' : 'fixed';
+    var end = tailEnd !== undefined ? tailEnd
+      : insideDomain(project, tail) ? 'free' : 'fixed';
     var problem = headProblem(project, head, headAt);
     if (problem) throw new Error(problem);
     if (head.every(function (value, axis) { return value === tail[axis]; })) {
@@ -300,35 +288,42 @@ App.Anchors = (function () {
     if (!Number.isFinite(anchor.prestress)) return 'Prestress must be a number.';
     var target = project || App.PROJECT;
     if (!target) return null;
-    if (!insideDomain(target, anchor.head) || !insideDomain(target, anchor.tail)) {
-      return 'The anchor must stay inside the model domain.';
-    }
-    var headEnd = anchor.head_end === undefined ? 'free' : anchor.head_end;
-    if (ANCHOR_ENDS.indexOf(headEnd) < 0) return 'The head end is free or fixed.';
-    // A free head on no structure is a node of the soil mesh (headProblem).
-    if (headEnd === 'free' && !onStructure(target, anchor)
-        && anchor.head[1] > extent(target).y_top) {
-      return HEAD_IN_AIR;
-    }
-    return tailEndProblem(target, anchor.tail_end, anchor.tail);
+    return headProblem(target, anchor.head, anchor.head_end)
+      || tailEndProblem(target, anchor.tail_end, anchor.tail);
   }
 
-  var HEAD_IN_AIR = 'An anchor head on no structure must be in the soil. Move the head '
-    + 'down, onto a structure, or make the head end fixed.';
-
   /* Why an anchor cannot start at `head`, or null (core/model/drafts.py
-     `head_problem`). A free head on no structure is a node of the soil mesh, so it has
-     to be where soil can be, as a free tail does. A fixed head is held in place and may
-     be anywhere in the model. */
+     `head_problem`). A fixed head may be anywhere; a free one, which a head that does
+     not say is, must be inside the model. On no structure it is a
+     node of the soil mesh, but it may be drawn where there is no soil yet -- above the
+     ground, or in a project with no soil at all -- as a free tail may: whether there
+     is soil there is only known once the model is built, and the export says so if
+     there is not. */
   function headProblem(project, head, headEnd) {
     if (headEnd !== undefined && ANCHOR_ENDS.indexOf(headEnd) < 0) {
       return 'The head end is free or fixed.';
     }
-    if (!project || headEnd === 'fixed') return null;
-    var on = nearestOnPile(project, head);
-    if (on && on.distance <= 1e-6) return null;
-    if (head[1] > extent(project).y_top) return HEAD_IN_AIR;
-    return null;
+    return freeEndProblem(project, 'head', headEnd === undefined ? 'free' : headEnd, head);
+  }
+
+  /* Why the `end` of an anchor cannot be free at `point`, or null
+     (core/model/drafts.py `_free_end_problem`). */
+  function freeEndProblem(project, end, kind, point) {
+    if (kind === 'fixed' || insideDomain(project, point)) return null;
+    return 'A free ' + end + ' must stay inside the model domain. To put the ' + end
+      + ' outside, make the ' + end + ' end fixed.';
+  }
+
+  /* What to say of a new anchor with a fixed end outside the model, where an end starts
+     fixed, or null (core/model/drafts.py `anchor_outside_note`, word for word). */
+  function outsideNote(project, anchor) {
+    var names = ['head', 'tail'].filter(function (end) {
+      return anchor[end + '_end'] === 'fixed' && !insideDomain(project, anchor[end]);
+    });
+    if (!names.length) return null;
+    var one = names.length === 1;
+    return 'The ' + names.join(' and ') + ' of anchor ' + anchor.id + (one ? ' is' : ' are')
+      + ' outside the model, so ' + (one ? 'it is' : 'they are') + ' fixed (held in place).';
   }
 
   /* What an anchor end is joined to (core/model/schemas.py `AnchorEnd`). A new anchor
@@ -338,18 +333,65 @@ App.Anchors = (function () {
   var END_LABELS = { free: 'Free (attached to the mesh)', fixed: 'Fixed (held in place)' };
 
   /* Why `tailEnd` cannot be used with this tail, or null (core/model/drafts.py
-     `tail_end_problem`). A free tail is a node of the soil mesh, so it has to be where
-     soil can be; in a section the top is otherwise open, for a fixed strut end in the
-     air. Whether there really is soil there is only known once the model is built, and
-     the export says so if there is not. */
+     `tail_end_problem`). A fixed tail may be anywhere, and one that does not say is
+     fixed. A free tail must be inside the model. It is a node of the soil mesh, but it may be drawn
+     where there is no soil yet: whether there is soil there is only known once the
+     model is built, and the export says so if there is not. */
   function tailEndProblem(project, tailEnd, tail) {
     if (tailEnd === undefined) return null;
     if (ANCHOR_ENDS.indexOf(tailEnd) < 0) return 'The tail end is free or fixed.';
-    if (tailEnd === 'free' && project && tail[1] > extent(project).y_top) {
-      return 'A free anchor tail must be in the soil. Move the tail down, '
-        + 'or make the tail end fixed.';
+    return freeEndProblem(project, 'tail', tailEnd, tail);
+  }
+
+  /* Whether the head of `anchor` is on a live structure of its own kind, whose node it
+     then shares (core/model/schemas.py `Project.anchor_on_structure`). */
+  function onStructure(project, anchor) {
+    var wanted = anchor.kind === 'anchor3d' ? ['panel', 'member'] : ['beam'];
+    return ((project && project.beams) || []).some(function (beam) {
+      if (beam.active === false || wanted.indexOf(beam.kind || 'beam') < 0) return false;
+      var found = beam.kind === 'panel' ? nearestOnPanel(beam, anchor.head)
+                                        : nearestOnPolyline(beam.points || [], anchor.head);
+      return !!found && found.distance <= 1e-6;
+    });
+  }
+
+  /* Whether there is any soil yet: a layer, or a part that is soil, with a material
+     or none yet (`Project.has_soil`, `CustomPart.soil`). */
+  function hasSoil(project) {
+    return ((project && project.layers) || []).length > 0
+      || ((project && project.custom_parts) || []).some(function (part) {
+        return !!(part.soil || part.mat);
+      });
+  }
+
+  /* A warning, not a refusal, for an active anchor with a free end joined to the soil
+     where there is no soil yet: in a project with no soil, or above the top of the
+     model (core/model/drafts.py `anchor_soil_warning`, word for word). The anchor is
+     saved all the same, since the soil may come later; the export refuses it if
+     there is still no soil there. Null when there is nothing to say. */
+  function soilWarning(project, anchor) {
+    if (!project || !anchor || anchor.active === false) return null;
+    var ends = [];
+    if ((anchor.head_end || 'free') === 'free' && !onStructure(project, anchor)) {
+      ends.push(['head', anchor.head]);
     }
-    return null;
+    if (anchor.tail_end === 'free') ends.push(['tail', anchor.tail]);
+    var soil = hasSoil(project);
+    if (soil) {
+      var top = extent(project).y_top;
+      ends = ends.filter(function (end) { return end[1][1] > top; });
+    }
+    if (!ends.length) return null;
+    var one = ends.length === 1;
+    var names = ends.map(function (end) { return end[0]; }).join(' and ');
+    var where = soil ? 'above the soil' : 'joined to the soil, but there is no soil yet';
+    var fix = one && soil ? 'move the ' + names + ' down, or make the ' + names + ' end fixed'
+      : one ? 'or make the ' + names + ' end fixed'
+      : soil ? 'move them down, or make those ends fixed'
+      : 'or make those ends fixed';
+    return 'The free ' + names + ' of anchor ' + anchor.id + ' ' + (one ? 'is' : 'are')
+      + ' ' + where + '. Before you calculate, add soil' + (soil ? ' there' : '') + ', '
+      + fix + '.';
   }
 
   function validateSection(section) {
@@ -420,6 +462,8 @@ App.Anchors = (function () {
                  'Saved anchor ' + anchor.name + '.')
       .then(function () {
         if (App.selectObject) App.selectObject(anchor.id, 'tree');
+        var warning = soilWarning(App.PROJECT, anchor);
+        if (warning && App.Command) App.Command.note(warning);
         return anchor;
       });
   }
@@ -509,7 +553,21 @@ App.Anchors = (function () {
                        || library[0]);
     var axes = anchor.kind === 'anchor3d' ? ['x', 'y', 'z'] : ['x', 'y'];
     var el = App.UI.el, controls = {}, ends = { head: [], tail: [] }, sectionControls = {};
-    var shell, message;
+    var shell, message, note;
+
+    /* The soil warning for what the window holds now, kept up to date as the ends and
+       their kinds are edited: it says so before Save, and does not stop it. */
+    function refreshNote() {
+      var shown = Object.assign({}, anchor, {
+        head_end: controls.head_end.value, tail_end: controls.tail_end.value,
+        active: controls.active.checked
+      });
+      ['head', 'tail'].forEach(function (end) {
+        shown[end] = ends[end].map(function (control) { return Number(control.value); });
+      });
+      shown.head = snapHead(App.PROJECT, shown.head, shown.head_end);
+      note.textContent = soilWarning(App.PROJECT, shown) || '';
+    }
 
     function submit() {
       anchor.name = controls.name.value.trim();
@@ -587,8 +645,8 @@ App.Anchors = (function () {
         // moved onto the nearest structure on Save (snapHead).
         var endHelp = {
           head: 'Free: a node of the structure within 1 m, or else of the soil. '
-            + 'Fixed: held in place.',
-          tail: 'Free: a node of the soil. Fixed: held in place.'
+            + 'Fixed: held in place, also outside the model.',
+          tail: 'Free: a node of the soil. Fixed: held in place, also outside the model.'
         };
         [['head', 'Head'], ['tail', 'Tail']].forEach(function (end) {
           anchor[end[0]].forEach(function (value, axis) {
@@ -604,6 +662,9 @@ App.Anchors = (function () {
           controls[key].value = anchor[key];
           row(end[1] + ' end', controls[key], endHelp[end[0]]);
         });
+        // Under the ends it is about, so it is seen without scrolling.
+        note = el('div.mesh-settings-note');
+        row('', note, '');
 
         controls.prestress = input(staged && staged.prestress !== undefined
           ? staged.prestress : anchor.prestress);
@@ -649,6 +710,9 @@ App.Anchors = (function () {
 
         message = el('div.mesh-settings-message');
         row('', message, '');
+        form.addEventListener('input', refreshNote);
+        form.addEventListener('change', refreshNote);
+        refreshNote();
       }
     });
     return shell;
@@ -691,6 +755,8 @@ App.Anchors = (function () {
           if (App.Command) App.Command.err(error.message);
           return null;
         }
+        var note = outsideNote(App.PROJECT, anchor);
+        if (note && App.Command) App.Command.note(note);
         return open(anchor);
       }
     });
@@ -708,7 +774,8 @@ App.Anchors = (function () {
     nearestOnPolyline: nearestOnPolyline, spatial: spatial, livePiles: livePiles,
     unavailableMessage: unavailableMessage,
     sectionsFor: sectionsFor, sectionOf: sectionOf,
-    validate: validate, validateSection: validateSection,
+    validate: validate, validateSection: validateSection, soilWarning: soilWarning,
+    outsideNote: outsideNote,
     save: save, remove: remove, start: start, draw: draw, edit: edit, open: open,
     isAnchorKey: isAnchorKey, length: length, inclination: inclination,
     defaultSection: defaultSection, ANCHOR_ENDS: ANCHOR_ENDS, END_LABELS: END_LABELS

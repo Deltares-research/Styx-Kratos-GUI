@@ -871,12 +871,12 @@ def test_an_anchor_head_off_the_pile_is_a_soil_node():
     assert [end for end, _ in project.anchor_soil_ends(project.anchors[0])] == ["head"]
 
 
-def test_an_anchor_end_joined_to_the_soil_may_not_be_above_it():
-    with pytest.raises(ValidationError, match="head at .* is joined to the soil"):
-        schemas.Project.model_validate(_with_anchors([_anchor(head=[5.0, 3.0])]))
-    with pytest.raises(ValidationError, match="tail at .* is joined to the soil"):
-        schemas.Project.model_validate(
-            _with_anchors([_anchor(tail=[20.0, 3.0], tail_end="free")]))
+def test_an_anchor_end_joined_to_the_soil_may_be_where_there_is_no_soil_yet():
+    """Drawn before the soil, or in the air: the export, not the project, refuses a
+    free end that still has no soil node to be joined to."""
+    schemas.Project.model_validate(_with_anchors([_anchor(head=[5.0, 3.0])]))
+    schemas.Project.model_validate(
+        _with_anchors([_anchor(tail=[20.0, 3.0], tail_end="free")]))
     # A fixed tail in the air is a strut's: no soil has to hold it.
     schemas.Project.model_validate(_with_anchors([_anchor(tail=[20.0, 3.0])]))
 
@@ -904,10 +904,23 @@ def test_an_inactive_anchor_is_not_required_to_be_attached():
     assert project.anchors[0].active is False
 
 
-def test_project_rejects_an_anchor_outside_the_domain():
+def test_only_a_fixed_anchor_end_may_be_outside_the_domain():
     outside = seed_project(simple=False).domain.x1 + 5.0
+    with pytest.raises(ValidationError, match="outside the domain.*only a fixed end may"):
+        schemas.Project.model_validate(
+            _with_anchors([_anchor(tail=[outside, -8.0], tail_end="free")]))
     with pytest.raises(ValidationError, match="outside the domain"):
-        schemas.Project.model_validate(_with_anchors([_anchor(tail=[outside, -8.0])]))
+        schemas.Project.model_validate(_with_anchors([_anchor(head=[outside, -2.0])]))
+
+    held = schemas.Project.model_validate(
+        _with_anchors([_anchor(tail=[outside, -999.0], tail_end="fixed")]))
+    assert held.anchors[0].tail == (outside, -999.0)
+
+
+def test_a_fixed_space_anchor_end_may_be_outside_the_domain():
+    held = schemas.Project.model_validate(
+        _with_3d([_panel()], [_space_anchor(tail=[999.0, 8.0, -10.0], tail_end="fixed")]))
+    assert held.space_anchors[0].tail == (999.0, 8.0, -10.0)
 
 
 def test_the_legacy_anchor_row_block_still_loads_under_its_new_name():
@@ -1090,7 +1103,7 @@ def test_ids_stay_unique_across_every_pile_kind():
     ([_panel(footprint=[[999.0, 4.0], [999.0, 26.0]])], []),
     ([_panel(y_toe=-999.0)], []),
     ([_member(points=[[999.0, 0.0, 10.0], [999.0, -12.0, 10.0]])], []),
-    ([_panel()], [_space_anchor(tail=[999.0, -8.0, 10.0])]),
+    ([_panel()], [_space_anchor(tail=[999.0, -8.0, 10.0], tail_end="free")]),
 ])
 def test_a_3d_structure_outside_the_domain_is_rejected(beams, anchors):
     with pytest.raises(ValidationError, match="outside the domain"):

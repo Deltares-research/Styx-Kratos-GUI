@@ -389,7 +389,7 @@ App.BoundaryConditions = (function () {
       if (keys.indexOf(key) < 0) keys.push(key);
     });
     ((project && project.custom_parts) || []).forEach(function (part) {
-      if (part.mat) keys.push(part.key);
+      if (part.soil || part.mat) keys.push(part.key);   // CustomPart.soil
     });
     return keys;
   }

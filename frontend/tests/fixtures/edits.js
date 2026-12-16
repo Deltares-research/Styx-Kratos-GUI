@@ -545,6 +545,7 @@ window.EDITS_FIXTURE =
         "soil_L_mid__retained": "m_upper",
         "soil_L_bot": "m_lower"
       },
+      "soil_without_material": [],
       "stageable_parts": [
         "soil_L_top__lift1",
         "soil_L_top__retained",
@@ -1101,6 +1102,7 @@ window.EDITS_FIXTURE =
           },
           "imported_from": null,
           "mat": null,
+          "soil": false,
           "bbox": [
             0.0,
             -5.0,
@@ -1140,6 +1142,7 @@ window.EDITS_FIXTURE =
         "soil_L_mid__retained": "m_upper",
         "soil_L_bot": "m_lower"
       },
+      "soil_without_material": [],
       "stageable_parts": [
         "soil_L_top__lift1",
         "soil_L_top__retained",
@@ -1727,6 +1730,7 @@ window.EDITS_FIXTURE =
         "soil_L_mid__retained": "m_upper",
         "soil_L_bot": "m_lower"
       },
+      "soil_without_material": [],
       "stageable_parts": [
         "soil_L_top__lift1",
         "soil_L_top__retained",
@@ -2304,6 +2308,7 @@ window.EDITS_FIXTURE =
         "soil_L_mid__retained": "m_upper",
         "soil_L_bot": "m_lower"
       },
+      "soil_without_material": [],
       "stageable_parts": [
         "soil_L_top__lift1",
         "soil_L_top__retained",
@@ -2834,6 +2839,7 @@ window.EDITS_FIXTURE =
         "soil_L_mid__retained": "m_upper",
         "soil_L_bot": "m_lower"
       },
+      "soil_without_material": [],
       "stageable_parts": [
         "soil_L_top__lift1",
         "soil_L_top__retained",
@@ -3606,6 +3612,7 @@ window.EDITS_FIXTURE =
         "soil_L_mid__retained": "m_upper",
         "soil_L_bot": "m_lower"
       },
+      "soil_without_material": [],
       "stageable_parts": [
         "soil_L_top__lift1",
         "soil_L_top__retained",

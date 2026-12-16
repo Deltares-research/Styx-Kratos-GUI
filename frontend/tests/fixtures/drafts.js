@@ -1913,6 +1913,22 @@ window.DRAFTS_FIXTURE =
           "interface_permeability": "Impermeable"
         }
       ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": "m2",
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": "m4",
+          "top": -8.0,
+          "bottom": -25.0
+        }
+      ],
       "loads": [
         {
           "id": "load",
@@ -2059,7 +2075,669 @@ window.DRAFTS_FIXTURE =
           "active": true
         }
       ],
-      "custom_parts": []
+      "custom_parts": [],
+      "soil_without_material": []
+    },
+    "one_without_material": {
+      "name": "Deep excavation — Rotterdam Zuid",
+      "dimension": 2,
+      "unit_system": "SI",
+      "section_offset": 12.5,
+      "domain": {
+        "x0": 0.0,
+        "x1": 25.0,
+        "z0": 0.0,
+        "z1": 25.0,
+        "y_top": 0.0,
+        "y_bottom": -25.0
+      },
+      "materials": [
+        {
+          "constitutive_law": "GeoLinearElasticPlaneStrain2DLaw",
+          "variables": {
+            "GEO_DRAINAGE_TYPE": "CONSTANT_PW_FIELD",
+            "YOUNG_MODULUS": 15000000.0,
+            "POISSON_RATIO": 0.3,
+            "DENSITY_SOLID": 1732.9255861365953,
+            "POROSITY": 0.3,
+            "BULK_MODULUS_SOLID": 10000000000.0,
+            "PERMEABILITY_XX": 1.1574074074074073e-05,
+            "PERMEABILITY_YY": 1.1574074074074073e-05,
+            "PERMEABILITY_XY": 0.0,
+            "PERMEABILITY_ZZ": 1.1574074074074073e-05,
+            "PERMEABILITY_YZ": 0.0,
+            "PERMEABILITY_ZX": 0.0,
+            "GEO_COHESION": 1000.0,
+            "GEO_FRICTION_ANGLE": 30.0
+          },
+          "tables": {},
+          "id": "m1",
+          "name": "Fill",
+          "color": "#d8c48a",
+          "r_inter": 0.7,
+          "interface_permeability": "Neutral"
+        },
+        {
+          "constitutive_law": "GeoLinearElasticPlaneStrain2DLaw",
+          "variables": {
+            "GEO_DRAINAGE_TYPE": "CONSTANT_PW_FIELD",
+            "YOUNG_MODULUS": 25000000.0,
+            "POISSON_RATIO": 0.28,
+            "DENSITY_SOLID": 1834.8623853211009,
+            "POROSITY": 0.3,
+            "BULK_MODULUS_SOLID": 10000000000.0,
+            "PERMEABILITY_XX": 1.736111111111111e-05,
+            "PERMEABILITY_YY": 1.736111111111111e-05,
+            "PERMEABILITY_XY": 0.0,
+            "PERMEABILITY_ZZ": 1.736111111111111e-05,
+            "PERMEABILITY_YZ": 0.0,
+            "PERMEABILITY_ZX": 0.0,
+            "GEO_COHESION": 500.0,
+            "GEO_FRICTION_ANGLE": 32.0
+          },
+          "tables": {},
+          "id": "m2",
+          "name": "Sand, loose",
+          "color": "#c4a86a",
+          "r_inter": 0.7,
+          "interface_permeability": "Neutral"
+        },
+        {
+          "constitutive_law": "GeoLinearElasticPlaneStrain2DLaw",
+          "variables": {
+            "GEO_DRAINAGE_TYPE": "FULLY_COUPLED",
+            "YOUNG_MODULUS": 4000000.0,
+            "POISSON_RATIO": 0.35,
+            "DENSITY_SOLID": 1529.051987767584,
+            "POROSITY": 0.3,
+            "BULK_MODULUS_SOLID": 10000000000.0,
+            "PERMEABILITY_XX": 1.1574074074074074e-09,
+            "PERMEABILITY_YY": 1.1574074074074074e-09,
+            "PERMEABILITY_XY": 0.0,
+            "PERMEABILITY_ZZ": 1.1574074074074074e-09,
+            "PERMEABILITY_YZ": 0.0,
+            "PERMEABILITY_ZX": 0.0,
+            "GEO_COHESION": 5000.0,
+            "GEO_FRICTION_ANGLE": 22.0
+          },
+          "tables": {},
+          "id": "m3",
+          "name": "Clay, soft",
+          "color": "#8fa86b",
+          "r_inter": 0.5,
+          "interface_permeability": "Impermeable"
+        },
+        {
+          "constitutive_law": "GeoLinearElasticPlaneStrain2DLaw",
+          "variables": {
+            "GEO_DRAINAGE_TYPE": "FULLY_COUPLED",
+            "YOUNG_MODULUS": 12000000.0,
+            "POISSON_RATIO": 0.33,
+            "DENSITY_SOLID": 1783.893985728848,
+            "POROSITY": 0.3,
+            "BULK_MODULUS_SOLID": 10000000000.0,
+            "PERMEABILITY_XX": 5.787037037037037e-09,
+            "PERMEABILITY_YY": 5.787037037037037e-09,
+            "PERMEABILITY_XY": 0.0,
+            "PERMEABILITY_ZZ": 5.787037037037037e-09,
+            "PERMEABILITY_YZ": 0.0,
+            "PERMEABILITY_ZX": 0.0,
+            "GEO_COHESION": 15000.0,
+            "GEO_FRICTION_ANGLE": 25.0
+          },
+          "tables": {},
+          "id": "m4",
+          "name": "Clay, stiff",
+          "color": "#6f8fa8",
+          "r_inter": 0.55,
+          "interface_permeability": "Impermeable"
+        },
+        {
+          "constitutive_law": "GeoLinearElasticPlaneStrain2DLaw",
+          "variables": {
+            "GEO_DRAINAGE_TYPE": "CONSTANT_PW_FIELD",
+            "YOUNG_MODULUS": 45000000.0,
+            "POISSON_RATIO": 0.25,
+            "DENSITY_SOLID": 1936.7991845056065,
+            "POROSITY": 0.3,
+            "BULK_MODULUS_SOLID": 10000000000.0,
+            "PERMEABILITY_XX": 5.787037037037037e-05,
+            "PERMEABILITY_YY": 5.787037037037037e-05,
+            "PERMEABILITY_XY": 0.0,
+            "PERMEABILITY_ZZ": 5.787037037037037e-05,
+            "PERMEABILITY_YZ": 0.0,
+            "PERMEABILITY_ZX": 0.0,
+            "GEO_COHESION": 0.0,
+            "GEO_FRICTION_ANGLE": 36.0
+          },
+          "tables": {},
+          "id": "m5",
+          "name": "Sand, dense",
+          "color": "#b08a6a",
+          "r_inter": 0.75,
+          "interface_permeability": "Neutral"
+        },
+        {
+          "constitutive_law": "GeoLinearElasticPlaneStrain2DLaw",
+          "variables": {
+            "GEO_DRAINAGE_TYPE": "CONSTANT_PW_FIELD",
+            "YOUNG_MODULUS": 2000000000.0,
+            "POISSON_RATIO": 0.2,
+            "DENSITY_SOLID": 2446.4831804281343,
+            "POROSITY": 0.3,
+            "BULK_MODULUS_SOLID": 10000000000.0,
+            "PERMEABILITY_XX": 0.0,
+            "PERMEABILITY_YY": 0.0,
+            "PERMEABILITY_XY": 0.0,
+            "PERMEABILITY_ZZ": 0.0,
+            "PERMEABILITY_YZ": 0.0,
+            "PERMEABILITY_ZX": 0.0
+          },
+          "tables": {},
+          "id": "m6",
+          "name": "Bedrock",
+          "color": "#8d8d99",
+          "r_inter": 1.0,
+          "interface_permeability": "Impermeable"
+        }
+      ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": null,
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": "m4",
+          "top": -8.0,
+          "bottom": -25.0
+        }
+      ],
+      "loads": [
+        {
+          "id": "load",
+          "name": "SurfaceLoad_1",
+          "kind": "surface",
+          "x0": 1.0,
+          "x1": 10.0,
+          "z0": 14.0,
+          "z1": 26.0,
+          "y": null,
+          "thickness": 0.25,
+          "components": [
+            0.0,
+            -20000.0,
+            0.0
+          ],
+          "distribution": "Uniform",
+          "active": true,
+          "derived_from": null
+        },
+        {
+          "id": "load_2d",
+          "name": "LineLoad_1",
+          "kind": "line",
+          "x0": 1.0,
+          "x1": 10.0,
+          "y": 0.0,
+          "y1": null,
+          "thickness": 0.25,
+          "components": [
+            0.0,
+            -20000.0
+          ],
+          "distribution": "Uniform",
+          "active": true,
+          "derived_from": "load"
+        }
+      ],
+      "beam_sections": [],
+      "panel_sections": [],
+      "beams": [],
+      "anchor_sections": [],
+      "anchors": [],
+      "interface_sections": [],
+      "interfaces": [],
+      "normal_loads": [],
+      "water": {
+        "y": -1.5,
+        "margin": 3.0,
+        "thickness": 0.06
+      },
+      "boundary_conditions": [
+        {
+          "id": "fixed_bottom",
+          "name": "Fixed bottom",
+          "kind": "displacement",
+          "on": "face",
+          "face": "bottom",
+          "part": null,
+          "points": null,
+          "fixed": [
+            true,
+            true,
+            true
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_left",
+          "name": "Roller left",
+          "kind": "displacement",
+          "on": "face",
+          "face": "left",
+          "part": null,
+          "points": null,
+          "fixed": [
+            true,
+            false,
+            false
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_right",
+          "name": "Roller right",
+          "kind": "displacement",
+          "on": "face",
+          "face": "right",
+          "part": null,
+          "points": null,
+          "fixed": [
+            true,
+            false,
+            false
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_front",
+          "name": "Roller front",
+          "kind": "displacement",
+          "on": "face",
+          "face": "front",
+          "part": null,
+          "points": null,
+          "fixed": [
+            false,
+            false,
+            true
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_back",
+          "name": "Roller back",
+          "kind": "displacement",
+          "on": "face",
+          "face": "back",
+          "part": null,
+          "points": null,
+          "fixed": [
+            false,
+            false,
+            true
+          ],
+          "active": true
+        },
+        {
+          "id": "pore_pressure",
+          "name": "Pore pressure",
+          "kind": "water_pressure",
+          "on": "domain",
+          "face": null,
+          "part": null,
+          "points": null,
+          "fluid_pressure_type": "Hydrostatic",
+          "is_fixed": true,
+          "value": 0.0,
+          "reference_coordinate": -1.5,
+          "x_coordinates": null,
+          "y_coordinates": null,
+          "z_coordinates": null,
+          "pressure_tension_cut_off": 0.0,
+          "active": true
+        }
+      ],
+      "custom_parts": [],
+      "soil_without_material": [
+        "Soil_1"
+      ]
+    },
+    "none_with_material": {
+      "name": "Deep excavation — Rotterdam Zuid",
+      "dimension": 2,
+      "unit_system": "SI",
+      "section_offset": 12.5,
+      "domain": {
+        "x0": 0.0,
+        "x1": 25.0,
+        "z0": 0.0,
+        "z1": 25.0,
+        "y_top": 0.0,
+        "y_bottom": -25.0
+      },
+      "materials": [
+        {
+          "constitutive_law": "GeoLinearElasticPlaneStrain2DLaw",
+          "variables": {
+            "GEO_DRAINAGE_TYPE": "CONSTANT_PW_FIELD",
+            "YOUNG_MODULUS": 15000000.0,
+            "POISSON_RATIO": 0.3,
+            "DENSITY_SOLID": 1732.9255861365953,
+            "POROSITY": 0.3,
+            "BULK_MODULUS_SOLID": 10000000000.0,
+            "PERMEABILITY_XX": 1.1574074074074073e-05,
+            "PERMEABILITY_YY": 1.1574074074074073e-05,
+            "PERMEABILITY_XY": 0.0,
+            "PERMEABILITY_ZZ": 1.1574074074074073e-05,
+            "PERMEABILITY_YZ": 0.0,
+            "PERMEABILITY_ZX": 0.0,
+            "GEO_COHESION": 1000.0,
+            "GEO_FRICTION_ANGLE": 30.0
+          },
+          "tables": {},
+          "id": "m1",
+          "name": "Fill",
+          "color": "#d8c48a",
+          "r_inter": 0.7,
+          "interface_permeability": "Neutral"
+        },
+        {
+          "constitutive_law": "GeoLinearElasticPlaneStrain2DLaw",
+          "variables": {
+            "GEO_DRAINAGE_TYPE": "CONSTANT_PW_FIELD",
+            "YOUNG_MODULUS": 25000000.0,
+            "POISSON_RATIO": 0.28,
+            "DENSITY_SOLID": 1834.8623853211009,
+            "POROSITY": 0.3,
+            "BULK_MODULUS_SOLID": 10000000000.0,
+            "PERMEABILITY_XX": 1.736111111111111e-05,
+            "PERMEABILITY_YY": 1.736111111111111e-05,
+            "PERMEABILITY_XY": 0.0,
+            "PERMEABILITY_ZZ": 1.736111111111111e-05,
+            "PERMEABILITY_YZ": 0.0,
+            "PERMEABILITY_ZX": 0.0,
+            "GEO_COHESION": 500.0,
+            "GEO_FRICTION_ANGLE": 32.0
+          },
+          "tables": {},
+          "id": "m2",
+          "name": "Sand, loose",
+          "color": "#c4a86a",
+          "r_inter": 0.7,
+          "interface_permeability": "Neutral"
+        },
+        {
+          "constitutive_law": "GeoLinearElasticPlaneStrain2DLaw",
+          "variables": {
+            "GEO_DRAINAGE_TYPE": "FULLY_COUPLED",
+            "YOUNG_MODULUS": 4000000.0,
+            "POISSON_RATIO": 0.35,
+            "DENSITY_SOLID": 1529.051987767584,
+            "POROSITY": 0.3,
+            "BULK_MODULUS_SOLID": 10000000000.0,
+            "PERMEABILITY_XX": 1.1574074074074074e-09,
+            "PERMEABILITY_YY": 1.1574074074074074e-09,
+            "PERMEABILITY_XY": 0.0,
+            "PERMEABILITY_ZZ": 1.1574074074074074e-09,
+            "PERMEABILITY_YZ": 0.0,
+            "PERMEABILITY_ZX": 0.0,
+            "GEO_COHESION": 5000.0,
+            "GEO_FRICTION_ANGLE": 22.0
+          },
+          "tables": {},
+          "id": "m3",
+          "name": "Clay, soft",
+          "color": "#8fa86b",
+          "r_inter": 0.5,
+          "interface_permeability": "Impermeable"
+        },
+        {
+          "constitutive_law": "GeoLinearElasticPlaneStrain2DLaw",
+          "variables": {
+            "GEO_DRAINAGE_TYPE": "FULLY_COUPLED",
+            "YOUNG_MODULUS": 12000000.0,
+            "POISSON_RATIO": 0.33,
+            "DENSITY_SOLID": 1783.893985728848,
+            "POROSITY": 0.3,
+            "BULK_MODULUS_SOLID": 10000000000.0,
+            "PERMEABILITY_XX": 5.787037037037037e-09,
+            "PERMEABILITY_YY": 5.787037037037037e-09,
+            "PERMEABILITY_XY": 0.0,
+            "PERMEABILITY_ZZ": 5.787037037037037e-09,
+            "PERMEABILITY_YZ": 0.0,
+            "PERMEABILITY_ZX": 0.0,
+            "GEO_COHESION": 15000.0,
+            "GEO_FRICTION_ANGLE": 25.0
+          },
+          "tables": {},
+          "id": "m4",
+          "name": "Clay, stiff",
+          "color": "#6f8fa8",
+          "r_inter": 0.55,
+          "interface_permeability": "Impermeable"
+        },
+        {
+          "constitutive_law": "GeoLinearElasticPlaneStrain2DLaw",
+          "variables": {
+            "GEO_DRAINAGE_TYPE": "CONSTANT_PW_FIELD",
+            "YOUNG_MODULUS": 45000000.0,
+            "POISSON_RATIO": 0.25,
+            "DENSITY_SOLID": 1936.7991845056065,
+            "POROSITY": 0.3,
+            "BULK_MODULUS_SOLID": 10000000000.0,
+            "PERMEABILITY_XX": 5.787037037037037e-05,
+            "PERMEABILITY_YY": 5.787037037037037e-05,
+            "PERMEABILITY_XY": 0.0,
+            "PERMEABILITY_ZZ": 5.787037037037037e-05,
+            "PERMEABILITY_YZ": 0.0,
+            "PERMEABILITY_ZX": 0.0,
+            "GEO_COHESION": 0.0,
+            "GEO_FRICTION_ANGLE": 36.0
+          },
+          "tables": {},
+          "id": "m5",
+          "name": "Sand, dense",
+          "color": "#b08a6a",
+          "r_inter": 0.75,
+          "interface_permeability": "Neutral"
+        },
+        {
+          "constitutive_law": "GeoLinearElasticPlaneStrain2DLaw",
+          "variables": {
+            "GEO_DRAINAGE_TYPE": "CONSTANT_PW_FIELD",
+            "YOUNG_MODULUS": 2000000000.0,
+            "POISSON_RATIO": 0.2,
+            "DENSITY_SOLID": 2446.4831804281343,
+            "POROSITY": 0.3,
+            "BULK_MODULUS_SOLID": 10000000000.0,
+            "PERMEABILITY_XX": 0.0,
+            "PERMEABILITY_YY": 0.0,
+            "PERMEABILITY_XY": 0.0,
+            "PERMEABILITY_ZZ": 0.0,
+            "PERMEABILITY_YZ": 0.0,
+            "PERMEABILITY_ZX": 0.0
+          },
+          "tables": {},
+          "id": "m6",
+          "name": "Bedrock",
+          "color": "#8d8d99",
+          "r_inter": 1.0,
+          "interface_permeability": "Impermeable"
+        }
+      ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": null,
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": null,
+          "top": -8.0,
+          "bottom": -25.0
+        }
+      ],
+      "loads": [
+        {
+          "id": "load",
+          "name": "SurfaceLoad_1",
+          "kind": "surface",
+          "x0": 1.0,
+          "x1": 10.0,
+          "z0": 14.0,
+          "z1": 26.0,
+          "y": null,
+          "thickness": 0.25,
+          "components": [
+            0.0,
+            -20000.0,
+            0.0
+          ],
+          "distribution": "Uniform",
+          "active": true,
+          "derived_from": null
+        },
+        {
+          "id": "load_2d",
+          "name": "LineLoad_1",
+          "kind": "line",
+          "x0": 1.0,
+          "x1": 10.0,
+          "y": 0.0,
+          "y1": null,
+          "thickness": 0.25,
+          "components": [
+            0.0,
+            -20000.0
+          ],
+          "distribution": "Uniform",
+          "active": true,
+          "derived_from": "load"
+        }
+      ],
+      "beam_sections": [],
+      "panel_sections": [],
+      "beams": [],
+      "anchor_sections": [],
+      "anchors": [],
+      "interface_sections": [],
+      "interfaces": [],
+      "normal_loads": [],
+      "water": {
+        "y": -1.5,
+        "margin": 3.0,
+        "thickness": 0.06
+      },
+      "boundary_conditions": [
+        {
+          "id": "fixed_bottom",
+          "name": "Fixed bottom",
+          "kind": "displacement",
+          "on": "face",
+          "face": "bottom",
+          "part": null,
+          "points": null,
+          "fixed": [
+            true,
+            true,
+            true
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_left",
+          "name": "Roller left",
+          "kind": "displacement",
+          "on": "face",
+          "face": "left",
+          "part": null,
+          "points": null,
+          "fixed": [
+            true,
+            false,
+            false
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_right",
+          "name": "Roller right",
+          "kind": "displacement",
+          "on": "face",
+          "face": "right",
+          "part": null,
+          "points": null,
+          "fixed": [
+            true,
+            false,
+            false
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_front",
+          "name": "Roller front",
+          "kind": "displacement",
+          "on": "face",
+          "face": "front",
+          "part": null,
+          "points": null,
+          "fixed": [
+            false,
+            false,
+            true
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_back",
+          "name": "Roller back",
+          "kind": "displacement",
+          "on": "face",
+          "face": "back",
+          "part": null,
+          "points": null,
+          "fixed": [
+            false,
+            false,
+            true
+          ],
+          "active": true
+        },
+        {
+          "id": "pore_pressure",
+          "name": "Pore pressure",
+          "kind": "water_pressure",
+          "on": "domain",
+          "face": null,
+          "part": null,
+          "points": null,
+          "fluid_pressure_type": "Hydrostatic",
+          "is_fixed": true,
+          "value": 0.0,
+          "reference_coordinate": -1.5,
+          "x_coordinates": null,
+          "y_coordinates": null,
+          "z_coordinates": null,
+          "pressure_tension_cut_off": 0.0,
+          "active": true
+        }
+      ],
+      "custom_parts": [],
+      "soil_without_material": [
+        "Soil_1",
+        "Soil_2"
+      ]
     },
     "section_kn": {
       "name": "Deep excavation — Rotterdam Zuid",
@@ -2224,6 +2902,22 @@ window.DRAFTS_FIXTURE =
           "interface_permeability": "Impermeable"
         }
       ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": "m2",
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": "m4",
+          "top": -8.0,
+          "bottom": -25.0
+        }
+      ],
       "loads": [
         {
           "id": "load",
@@ -2370,7 +3064,8 @@ window.DRAFTS_FIXTURE =
           "active": true
         }
       ],
-      "custom_parts": []
+      "custom_parts": [],
+      "soil_without_material": []
     },
     "dry": {
       "name": "Deep excavation — Rotterdam Zuid",
@@ -2535,6 +3230,22 @@ window.DRAFTS_FIXTURE =
           "interface_permeability": "Impermeable"
         }
       ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": "m2",
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": "m4",
+          "top": -8.0,
+          "bottom": -25.0
+        }
+      ],
       "loads": [
         {
           "id": "load",
@@ -2583,7 +3294,8 @@ window.DRAFTS_FIXTURE =
       "normal_loads": [],
       "water": null,
       "boundary_conditions": [],
-      "custom_parts": []
+      "custom_parts": [],
+      "soil_without_material": []
     },
     "lined": {
       "name": "Deep excavation — Rotterdam Zuid",
@@ -2748,6 +3460,22 @@ window.DRAFTS_FIXTURE =
           "interface_permeability": "Impermeable"
         }
       ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": "m2",
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": "m4",
+          "top": -8.0,
+          "bottom": -25.0
+        }
+      ],
       "loads": [
         {
           "id": "load",
@@ -2821,7 +3549,8 @@ window.DRAFTS_FIXTURE =
           "active": true
         }
       ],
-      "custom_parts": []
+      "custom_parts": [],
+      "soil_without_material": []
     },
     "section_pile_kn": {
       "name": "Deep excavation — Rotterdam Zuid",
@@ -2984,6 +3713,22 @@ window.DRAFTS_FIXTURE =
           "color": "#8d8d99",
           "r_inter": 1.0,
           "interface_permeability": "Impermeable"
+        }
+      ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": "m2",
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": "m4",
+          "top": -8.0,
+          "bottom": -25.0
         }
       ],
       "loads": [
@@ -3166,7 +3911,8 @@ window.DRAFTS_FIXTURE =
           "active": true
         }
       ],
-      "custom_parts": []
+      "custom_parts": [],
+      "soil_without_material": []
     },
     "section_tall_pile": {
       "name": "Deep excavation — Rotterdam Zuid",
@@ -3329,6 +4075,22 @@ window.DRAFTS_FIXTURE =
           "color": "#8d8d99",
           "r_inter": 1.0,
           "interface_permeability": "Impermeable"
+        }
+      ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": "m2",
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": "m4",
+          "top": -8.0,
+          "bottom": -25.0
         }
       ],
       "loads": [
@@ -3511,7 +4273,8 @@ window.DRAFTS_FIXTURE =
           "active": true
         }
       ],
-      "custom_parts": []
+      "custom_parts": [],
+      "soil_without_material": []
     },
     "pile": {
       "name": "Staged excavation",
@@ -3572,6 +4335,29 @@ window.DRAFTS_FIXTURE =
           "color": "#b08a6a",
           "r_inter": 0.7,
           "interface_permeability": "Neutral"
+        }
+      ],
+      "layers": [
+        {
+          "id": "L_top",
+          "name": "Soil_Top",
+          "mat": "m_upper",
+          "top": 0.0,
+          "bottom": -7.0
+        },
+        {
+          "id": "L_mid",
+          "name": "Soil_Middle",
+          "mat": "m_upper",
+          "top": -7.0,
+          "bottom": -10.0
+        },
+        {
+          "id": "L_bot",
+          "name": "Soil_Bottom",
+          "mat": "m_lower",
+          "top": -10.0,
+          "bottom": -40.0
         }
       ],
       "lines": [
@@ -3894,7 +4680,8 @@ window.DRAFTS_FIXTURE =
           "active": true
         }
       ],
-      "custom_parts": []
+      "custom_parts": [],
+      "soil_without_material": []
     },
     "solid": {
       "name": "Deep excavation — Rotterdam Zuid",
@@ -4059,6 +4846,22 @@ window.DRAFTS_FIXTURE =
           "interface_permeability": "Impermeable"
         }
       ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": "m2",
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": "m4",
+          "top": -8.0,
+          "bottom": -25.0
+        }
+      ],
       "loads": [
         {
           "id": "load",
@@ -4188,7 +4991,218 @@ window.DRAFTS_FIXTURE =
           "active": true
         }
       ],
-      "custom_parts": []
+      "custom_parts": [],
+      "soil_without_material": []
+    },
+    "blank": {
+      "name": "Untitled project",
+      "dimension": 2,
+      "unit_system": "SI",
+      "section_offset": 0.0,
+      "domain": {
+        "x0": 0.0,
+        "x1": 20.0,
+        "z0": -10.0,
+        "z1": 10.0,
+        "y_top": 0.0,
+        "y_bottom": -15.0
+      },
+      "materials": [],
+      "layers": [],
+      "loads": [],
+      "beam_sections": [],
+      "panel_sections": [],
+      "beams": [],
+      "anchor_sections": [],
+      "anchors": [],
+      "interface_sections": [],
+      "interfaces": [],
+      "normal_loads": [],
+      "water": null,
+      "boundary_conditions": [
+        {
+          "id": "fixed_bottom",
+          "name": "Fixed bottom",
+          "kind": "displacement",
+          "on": "face",
+          "face": "bottom",
+          "part": null,
+          "points": null,
+          "fixed": [
+            true,
+            true,
+            true
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_left",
+          "name": "Roller left",
+          "kind": "displacement",
+          "on": "face",
+          "face": "left",
+          "part": null,
+          "points": null,
+          "fixed": [
+            true,
+            false,
+            false
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_right",
+          "name": "Roller right",
+          "kind": "displacement",
+          "on": "face",
+          "face": "right",
+          "part": null,
+          "points": null,
+          "fixed": [
+            true,
+            false,
+            false
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_front",
+          "name": "Roller front",
+          "kind": "displacement",
+          "on": "face",
+          "face": "front",
+          "part": null,
+          "points": null,
+          "fixed": [
+            false,
+            false,
+            true
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_back",
+          "name": "Roller back",
+          "kind": "displacement",
+          "on": "face",
+          "face": "back",
+          "part": null,
+          "points": null,
+          "fixed": [
+            false,
+            false,
+            true
+          ],
+          "active": true
+        }
+      ],
+      "custom_parts": [],
+      "soil_without_material": []
+    },
+    "solid_blank": {
+      "name": "Untitled project",
+      "dimension": 3,
+      "unit_system": "SI",
+      "section_offset": null,
+      "domain": {
+        "x0": 0.0,
+        "x1": 20.0,
+        "z0": -10.0,
+        "z1": 10.0,
+        "y_top": 0.0,
+        "y_bottom": -15.0
+      },
+      "materials": [],
+      "layers": [],
+      "loads": [],
+      "beam_sections": [],
+      "panel_sections": [],
+      "beams": [],
+      "anchor_sections": [],
+      "anchors": [],
+      "interface_sections": [],
+      "interfaces": [],
+      "normal_loads": [],
+      "water": null,
+      "boundary_conditions": [
+        {
+          "id": "fixed_bottom",
+          "name": "Fixed bottom",
+          "kind": "displacement",
+          "on": "face",
+          "face": "bottom",
+          "part": null,
+          "points": null,
+          "fixed": [
+            true,
+            true,
+            true
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_left",
+          "name": "Roller left",
+          "kind": "displacement",
+          "on": "face",
+          "face": "left",
+          "part": null,
+          "points": null,
+          "fixed": [
+            true,
+            false,
+            false
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_right",
+          "name": "Roller right",
+          "kind": "displacement",
+          "on": "face",
+          "face": "right",
+          "part": null,
+          "points": null,
+          "fixed": [
+            true,
+            false,
+            false
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_front",
+          "name": "Roller front",
+          "kind": "displacement",
+          "on": "face",
+          "face": "front",
+          "part": null,
+          "points": null,
+          "fixed": [
+            false,
+            false,
+            true
+          ],
+          "active": true
+        },
+        {
+          "id": "roller_back",
+          "name": "Roller back",
+          "kind": "displacement",
+          "on": "face",
+          "face": "back",
+          "part": null,
+          "points": null,
+          "fixed": [
+            false,
+            false,
+            true
+          ],
+          "active": true
+        }
+      ],
+      "custom_parts": [],
+      "soil_without_material": []
     },
     "solid_wall": {
       "name": "Deep excavation — Rotterdam Zuid",
@@ -4351,6 +5365,22 @@ window.DRAFTS_FIXTURE =
           "color": "#8d8d99",
           "r_inter": 1.0,
           "interface_permeability": "Impermeable"
+        }
+      ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": "m2",
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": "m4",
+          "top": -8.0,
+          "bottom": -25.0
         }
       ],
       "loads": [
@@ -4516,7 +5546,8 @@ window.DRAFTS_FIXTURE =
           "active": true
         }
       ],
-      "custom_parts": []
+      "custom_parts": [],
+      "soil_without_material": []
     },
     "solid_member": {
       "name": "Deep excavation — Rotterdam Zuid",
@@ -4679,6 +5710,22 @@ window.DRAFTS_FIXTURE =
           "color": "#8d8d99",
           "r_inter": 1.0,
           "interface_permeability": "Impermeable"
+        }
+      ],
+      "layers": [
+        {
+          "id": "L1",
+          "name": "Soil_1",
+          "mat": "m2",
+          "top": 0.0,
+          "bottom": -8.0
+        },
+        {
+          "id": "L2",
+          "name": "Soil_2",
+          "mat": "m4",
+          "top": -8.0,
+          "bottom": -25.0
         }
       ],
       "loads": [
@@ -4846,7 +5893,8 @@ window.DRAFTS_FIXTURE =
           "active": true
         }
       ],
-      "custom_parts": []
+      "custom_parts": [],
+      "soil_without_material": []
     }
   },
   "calls": [
@@ -5327,7 +6375,7 @@ window.DRAFTS_FIXTURE =
       }
     },
     {
-      "title": "a free anchor tail in the air is refused",
+      "title": "a free anchor tail may be in the air",
       "call": "Anchors.draftFromPoints",
       "project": "section_tall_pile",
       "args": [
@@ -5342,10 +6390,27 @@ window.DRAFTS_FIXTURE =
           ]
         ]
       ],
-      "error": "A free anchor tail must be in the soil. Move the tail down, or make the tail end fixed."
+      "result": {
+        "id": "anchor_1",
+        "name": "Anchor 1",
+        "kind": "anchor",
+        "section": "tendon_1",
+        "head": [
+          12.0,
+          4.0
+        ],
+        "tail": [
+          16.0,
+          4.0
+        ],
+        "prestress": 0.0,
+        "head_end": "free",
+        "tail_end": "free",
+        "active": true
+      }
     },
     {
-      "title": "an anchor tail below the model is refused",
+      "title": "a fixed anchor tail may be below the model",
       "call": "Anchors.draftFromPoints",
       "project": "section_tall_pile",
       "args": [
@@ -5361,7 +6426,250 @@ window.DRAFTS_FIXTURE =
         ],
         "fixed"
       ],
-      "error": "The anchor must stay inside the model domain."
+      "result": {
+        "id": "anchor_1",
+        "name": "Anchor 1",
+        "kind": "anchor",
+        "section": "tendon_1",
+        "head": [
+          12.0,
+          4.0
+        ],
+        "tail": [
+          16.0,
+          -40.0
+        ],
+        "prestress": 0.0,
+        "head_end": "free",
+        "tail_end": "fixed",
+        "active": true
+      }
+    },
+    {
+      "title": "a free anchor tail below the model is refused",
+      "call": "Anchors.draftFromPoints",
+      "project": "section_tall_pile",
+      "args": [
+        [
+          [
+            12,
+            4
+          ],
+          [
+            16,
+            -40
+          ]
+        ],
+        "free"
+      ],
+      "error": "A free tail must stay inside the model domain. To put the tail outside, make the tail end fixed."
+    },
+    {
+      "title": "a free anchor head beside the model is refused",
+      "call": "Anchors.draftFromPoints",
+      "project": "section",
+      "args": [
+        [
+          [
+            -4,
+            3
+          ],
+          [
+            5,
+            -2
+          ]
+        ],
+        "free",
+        "free"
+      ],
+      "error": "A free head must stay inside the model domain. To put the head outside, make the head end fixed."
+    },
+    {
+      "title": "an anchor tail beside the model starts fixed",
+      "call": "Anchors.draftFromPoints",
+      "project": "section",
+      "args": [
+        [
+          [
+            5,
+            3
+          ],
+          [
+            -4,
+            1
+          ]
+        ]
+      ],
+      "result": {
+        "id": "anchor_1",
+        "name": "Anchor 1",
+        "kind": "anchor",
+        "section": "tendon_1",
+        "head": [
+          5.0,
+          3.0
+        ],
+        "tail": [
+          -4.0,
+          1.0
+        ],
+        "prestress": 0.0,
+        "head_end": "free",
+        "tail_end": "fixed",
+        "active": true
+      }
+    },
+    {
+      "title": "both anchor ends beside the model start fixed",
+      "call": "Anchors.draftFromPoints",
+      "project": "section",
+      "args": [
+        [
+          [
+            -4,
+            3
+          ],
+          [
+            -8,
+            1
+          ]
+        ]
+      ],
+      "result": {
+        "id": "anchor_1",
+        "name": "Anchor 1",
+        "kind": "anchor",
+        "section": "tendon_1",
+        "head": [
+          -4.0,
+          3.0
+        ],
+        "tail": [
+          -8.0,
+          1.0
+        ],
+        "prestress": 0.0,
+        "head_end": "fixed",
+        "tail_end": "fixed",
+        "active": true
+      }
+    },
+    {
+      "title": "a 3D anchor tail beside the model starts fixed",
+      "call": "Anchors.draftFromPoints",
+      "project": "solid",
+      "args": [
+        [
+          [
+            2,
+            -2,
+            1
+          ],
+          [
+            -8,
+            5,
+            1
+          ]
+        ]
+      ],
+      "result": {
+        "id": "anchor_1",
+        "name": "Anchor 1",
+        "kind": "anchor3d",
+        "section": "tendon_1",
+        "head": [
+          2.0,
+          -2.0,
+          1.0
+        ],
+        "tail": [
+          -8.0,
+          5.0,
+          1.0
+        ],
+        "prestress": 0.0,
+        "head_end": "free",
+        "tail_end": "fixed",
+        "active": true
+      }
+    },
+    {
+      "title": "no note for an anchor inside the model",
+      "call": "Anchors.outsideNote",
+      "project": "section",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            5.0,
+            3.0
+          ],
+          "tail": [
+            9.0,
+            1.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "free",
+          "active": true
+        }
+      ],
+      "result": null
+    },
+    {
+      "title": "a tail fixed outside the model is noted",
+      "call": "Anchors.outsideNote",
+      "project": "section",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            5.0,
+            3.0
+          ],
+          "tail": [
+            -4.0,
+            1.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "fixed",
+          "active": true
+        }
+      ],
+      "result": "The tail of anchor anchor_1 is outside the model, so it is fixed (held in place)."
+    },
+    {
+      "title": "a head and tail fixed outside the model are noted",
+      "call": "Anchors.outsideNote",
+      "project": "section",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            -4.0,
+            3.0
+          ],
+          "tail": [
+            -8.0,
+            1.0
+          ],
+          "prestress": 0.0,
+          "head_end": "fixed",
+          "tail_end": "fixed",
+          "active": true
+        }
+      ],
+      "result": "The head and tail of anchor anchor_1 are outside the model, so they are fixed (held in place)."
     },
     {
       "title": "an anchor raking back from a pile above the ground",
@@ -5412,7 +6720,7 @@ window.DRAFTS_FIXTURE =
       }
     },
     {
-      "title": "an anchor head in the air on no structure is refused",
+      "title": "a free anchor head on no structure may be in the air",
       "call": "Anchors.draftFromPoints",
       "project": "section",
       "args": [
@@ -5428,7 +6736,24 @@ window.DRAFTS_FIXTURE =
         ],
         "fixed"
       ],
-      "error": "An anchor head on no structure must be in the soil. Move the head down, onto a structure, or make the head end fixed."
+      "result": {
+        "id": "anchor_1",
+        "name": "Anchor 1",
+        "kind": "anchor",
+        "section": "tendon_1",
+        "head": [
+          20.0,
+          3.0
+        ],
+        "tail": [
+          25.0,
+          -8.0
+        ],
+        "prestress": 0.0,
+        "head_end": "free",
+        "tail_end": "fixed",
+        "active": true
+      }
     },
     {
       "title": "a fixed anchor head is not snapped onto the pile",
@@ -5503,6 +6828,317 @@ window.DRAFTS_FIXTURE =
         "tail_end": "free",
         "active": true
       }
+    },
+    {
+      "title": "no warning for an anchor in the soil",
+      "call": "Anchors.soilWarning",
+      "project": "section",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            10.0,
+            -2.0
+          ],
+          "tail": [
+            20.0,
+            -8.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "free",
+          "active": true
+        }
+      ],
+      "result": null
+    },
+    {
+      "title": "a free head above the soil is warned about",
+      "call": "Anchors.soilWarning",
+      "project": "section",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            20.0,
+            3.0
+          ],
+          "tail": [
+            25.0,
+            -8.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "free",
+          "active": true
+        }
+      ],
+      "result": "The free head of anchor anchor_1 is above the soil. Before you calculate, add soil there, move the head down, or make the head end fixed."
+    },
+    {
+      "title": "a free head and tail above the soil are warned about",
+      "call": "Anchors.soilWarning",
+      "project": "section",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            20.0,
+            3.0
+          ],
+          "tail": [
+            25.0,
+            2.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "free",
+          "active": true
+        }
+      ],
+      "result": "The free head and tail of anchor anchor_1 are above the soil. Before you calculate, add soil there, move them down, or make those ends fixed."
+    },
+    {
+      "title": "no warning for ends that are fixed",
+      "call": "Anchors.soilWarning",
+      "project": "section",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            20.0,
+            3.0
+          ],
+          "tail": [
+            25.0,
+            2.0
+          ],
+          "prestress": 0.0,
+          "head_end": "fixed",
+          "tail_end": "fixed",
+          "active": true
+        }
+      ],
+      "result": null
+    },
+    {
+      "title": "no warning for a head on a pile above the ground",
+      "call": "Anchors.soilWarning",
+      "project": "section_tall_pile",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            12.0,
+            4.0
+          ],
+          "tail": [
+            16.0,
+            4.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "fixed",
+          "active": true
+        }
+      ],
+      "result": null
+    },
+    {
+      "title": "a free tail above the soil from a pile is warned about",
+      "call": "Anchors.soilWarning",
+      "project": "section_tall_pile",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            12.0,
+            4.0
+          ],
+          "tail": [
+            16.0,
+            4.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "free",
+          "active": true
+        }
+      ],
+      "result": "The free tail of anchor anchor_1 is above the soil. Before you calculate, add soil there, move the tail down, or make the tail end fixed."
+    },
+    {
+      "title": "a free head with no soil yet is warned about",
+      "call": "Anchors.soilWarning",
+      "project": "blank",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            5.0,
+            -2.0
+          ],
+          "tail": [
+            10.0,
+            -5.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "fixed",
+          "active": true
+        }
+      ],
+      "result": "The free head of anchor anchor_1 is joined to the soil, but there is no soil yet. Before you calculate, add soil, or make the head end fixed."
+    },
+    {
+      "title": "a free head and tail with no soil yet are warned about",
+      "call": "Anchors.soilWarning",
+      "project": "blank",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            5.0,
+            -2.0
+          ],
+          "tail": [
+            10.0,
+            -5.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "free",
+          "active": true
+        }
+      ],
+      "result": "The free head and tail of anchor anchor_1 are joined to the soil, but there is no soil yet. Before you calculate, add soil, or make those ends fixed."
+    },
+    {
+      "title": "no warning for an anchor on a wall with a fixed tail",
+      "call": "Anchors.soilWarning",
+      "project": "solid_wall",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor3d",
+          "section": "tendon_1",
+          "head": [
+            12.5,
+            -3.125,
+            12.5
+          ],
+          "tail": [
+            21.0,
+            -9.0,
+            12.5
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "fixed",
+          "active": true
+        }
+      ],
+      "result": null
+    },
+    {
+      "title": "a free 3D anchor with no soil yet is warned about",
+      "call": "Anchors.soilWarning",
+      "project": "solid_blank",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor3d",
+          "section": "tendon_1",
+          "head": [
+            2.0,
+            -2.0,
+            1.0
+          ],
+          "tail": [
+            8.0,
+            -5.0,
+            1.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "free",
+          "active": true
+        }
+      ],
+      "result": "The free head and tail of anchor anchor_1 are joined to the soil, but there is no soil yet. Before you calculate, add soil, or make those ends fixed."
+    },
+    {
+      "title": "no warning for an anchor that is switched off",
+      "call": "Anchors.soilWarning",
+      "project": "blank",
+      "args": [
+        {
+          "id": "anchor_1",
+          "name": "Anchor 1",
+          "kind": "anchor",
+          "section": "tendon_1",
+          "head": [
+            5.0,
+            -2.0
+          ],
+          "tail": [
+            10.0,
+            -5.0
+          ],
+          "prestress": 0.0,
+          "head_end": "free",
+          "tail_end": "free",
+          "active": false
+        }
+      ],
+      "result": null
+    },
+    {
+      "title": "every soil has a material",
+      "call": "Calculate.noMaterial",
+      "project": "section",
+      "args": [],
+      "result": null
+    },
+    {
+      "title": "a layer with no material yet",
+      "call": "Calculate.noMaterial",
+      "project": "one_without_material",
+      "args": [],
+      "result": "Soil_1 has no material yet: every soil needs one before the model is exported or calculated."
+    },
+    {
+      "title": "layers with no material yet",
+      "call": "Calculate.noMaterial",
+      "project": "none_with_material",
+      "args": [],
+      "result": "Soil_1 and Soil_2 have no material yet: every soil needs one before the model is exported or calculated."
     },
     {
       "title": "an anchor on a wall",

@@ -141,11 +141,12 @@ App.SoilVolumeDialog = (function () {
     return (recipe.vertices || []).map(function (v) { return [v[0], v[1]]; });
   }
 
-  /* A custom part's outline in the section, [[x, y], ...], when it is a soil surface: a
-     material, and a polygon swept along z alone (CustomPart.section_outline). Else null. */
+  /* A custom part's outline in the section, [[x, y], ...], when it is a soil surface:
+     soil, with a material or none yet, and a polygon swept along z alone
+     (CustomPart.section_outline). Else null. */
   function surfaceOutline(part) {
     var recipe = part && part.recipe;
-    if (!part || !part.mat || !recipe || recipe.kind !== 'polygon_extrude') return null;
+    if (!part || !(part.soil || part.mat) || !recipe || recipe.kind !== 'polygon_extrude') return null;
     var e = recipe.extrusion || [];
     if (Math.abs(e[0]) > 1e-12 || Math.abs(e[1]) > 1e-12 || !(Math.abs(e[2]) > 1e-12)) {
       return null;
@@ -345,14 +346,18 @@ App.SoilVolumeDialog = (function () {
     row('Name', nameInput, 'Shown in the Model explorer.');
 
     /* ── Material ─────────────────────────────────────────────── */
+    // A new soil takes the first material, or none yet: it can be drawn before there
+    // is a material, and given one later, here or in the Selection explorer.
+    var chosen = editing ? editing.mat
+      : (App.MATERIALS && App.MATERIALS.length ? App.MATERIALS[0].id : null);
     var matSelect = el('select.mesh-setting-control');
-    (App.MATERIALS || []).forEach(function (m) {
-      matSelect.appendChild(el('option', { value: m.id, text: m.name }));
+    App.materialChoices(chosen).forEach(function (choice) {
+      matSelect.appendChild(el('option', { value: choice.value, text: choice.text }));
     });
-    if (editing && editing.mat) matSelect.value = editing.mat;
-    else if (App.MATERIALS && App.MATERIALS.length) matSelect.value = App.MATERIALS[0].id;
+    matSelect.value = chosen || '';
     row('Material', matSelect,
-        'The ' + form + ' is meshed as soil with this material’s properties, and takes its colour.');
+        'The ' + form + ' is meshed as soil with this material’s properties, and takes its '
+        + 'colour. With no material yet it is drawn grey, and Calculate waits until it has one.');
 
     /* ── Corner table ─────────────────────────────────────────── */
     var vertexRows = [];
@@ -509,7 +514,8 @@ App.SoilVolumeDialog = (function () {
       var payload = {
         kind: 'polygon_extrude',
         label: nameInput.value.trim() || ('Soil ' + form),
-        material: matSelect.value,
+        material: matSelect.value || null,
+        soil: true,
         vertices: shape.vertices,
         extrusion: shape.extrusion
       };
@@ -529,8 +535,9 @@ App.SoilVolumeDialog = (function () {
           App.Explorer.mountTree(App.state.mode);
           if (App.state.selection) App.Explorer.mountSelection(App.state.selection);
           App.Command.ok((editing ? 'Updated' : 'Created') + ' soil ' + form + ' "' +
-                         named + '" — ' + state.summary.split('· ')[1] + ' of ' +
-                         App.matById(matSelect.value).name + '.');
+                         named + '" — ' + state.summary.split('· ')[1] +
+                         (matSelect.value ? ' of ' + App.matById(matSelect.value).name
+                                          : ', with no material yet') + '.');
           close();
           if (options.onSaved) options.onSaved();
         })

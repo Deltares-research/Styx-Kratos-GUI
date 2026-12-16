@@ -222,9 +222,6 @@ App.SoilLayersDialog = (function () {
   function open() {
     var el = App.UI.el, fixed = App.UI.fixed;
     var work = copy(App.LAYERS || []);
-    var materialsAtOpen = copy(App.MATERIALS || []);
-    var projectAtOpen = App.PROJECT;
-    var addedMaterial = false, committed = false;
     var selected = 0;
     var rows = [];   // per layer: its row and the cells an edit elsewhere rewrites
     var tableWrap, columnWrap, bodyHost, hint;
@@ -234,19 +231,24 @@ App.SoilLayersDialog = (function () {
       hint.classList.toggle('invalid', !!message);
     }
 
-    /* Esc and the close button close without OK too, so the library is put back
-       here rather than on Cancel alone. A library the server took on the way (Material
-       sets…, or a custom volume saved) stays. */
-    function discard() {
-      if (!addedMaterial || App.PROJECT !== projectAtOpen) return;
-      App.MATERIALS = materialsAtOpen;
-      if (App.Model && App.Model.rebuildDerived) App.Model.rebuildDerived();
+    /* A new layer is of the last layer's material, else of the first material, else
+       of none yet: the soil can be drawn before there is a material, and given one
+       later, here or in the Selection explorer. */
+    function material() {
+      var last = work[work.length - 1];
+      if (last) return last.mat;
+      return App.MATERIALS.length ? App.MATERIALS[0].id : null;
     }
 
-    function material() {
-      if (!App.MATERIALS.length) { App.addMaterial(); addedMaterial = true; }
-      var last = work[work.length - 1];
-      return last ? last.mat : App.MATERIALS[0].id;
+    /* A Material list (App.materialChoices, js/model.js): No material yet only while
+       the soil has none. */
+    function materialSelect(current) {
+      var select = el('select');
+      App.materialChoices(current).forEach(function (choice) {
+        select.appendChild(el('option', { value: choice.value, text: choice.text }));
+      });
+      select.value = current || '';
+      return select;
     }
 
     function groundTop() {
@@ -339,13 +341,9 @@ App.SoilLayersDialog = (function () {
         var matCell = el('div.cell-mat');
         var swatch = el('span.tree-swatch');
         swatch.style.background = (App.matById(layer.mat) || {}).color || '';
-        var select = el('select');
-        App.MATERIALS.forEach(function (m) {
-          select.appendChild(el('option', { value: m.id, text: m.name }));
-        });
-        select.value = layer.mat;
+        var select = materialSelect(layer.mat);
         select.addEventListener('change', function () {
-          layer.mat = select.value;
+          layer.mat = select.value || null;
           say(null);
           syncValues();
         });
@@ -414,7 +412,6 @@ App.SoilLayersDialog = (function () {
       title: 'Modify soil layers', width: 900, height: 560,
       buttons: [{ label: 'OK', primary: true, keepOpen: true, onClick: commit },
                 { label: 'Cancel' }],
-      onClose: function () { if (!committed) discard(); },
       build: build
     });
 
@@ -436,7 +433,6 @@ App.SoilLayersDialog = (function () {
         App.Model.apply(response.project);
         return App.Viewport.refresh();
       }).then(function () {
-        committed = true;
         if (App.Explorer && App.state) App.Explorer.mountTree(App.state.mode);
         App.Command.ok('Soil layers updated — ' + App.LAYERS.length + ' layers.');
         handle.close();
@@ -455,7 +451,6 @@ App.SoilLayersDialog = (function () {
     /* Add, Insert and Delete go through the server, which answers with the whole
        project, so the stack is saved first or those answers would undo its edits. */
     function saveStack() {
-      if (!App.MATERIALS.length) App.addMaterial();
       return App.Api.patch('/api/project/layers', {
         layers: copy(work), materials: App.Model.materialsToServer(App.MATERIALS)
       }).then(function (response) { App.Model.apply(response.project); });
@@ -464,7 +459,8 @@ App.SoilLayersDialog = (function () {
     function renderBodies() {
       App.UI.clear(bodyHost);
       var bodies = ((App.PROJECT && App.PROJECT.custom_parts) || [])
-        .filter(function (part) { return !!part.mat; });
+        // Soil, with a material or none yet (CustomPart.soil).
+        .filter(function (part) { return !!(part.soil || part.mat); });
       var chosen = bodies.length ? bodies[0].key : null;
 
       var section = el('div.soil-body-section');
@@ -529,13 +525,9 @@ App.SoilLayersDialog = (function () {
         var matCell = el('div.cell-mat');
         var swatch = el('span.tree-swatch');
         swatch.style.background = part.color;
-        var select = el('select');
-        (App.MATERIALS || []).forEach(function (m) {
-          select.appendChild(el('option', { value: m.id, text: m.name }));
-        });
-        select.value = part.mat;
+        var select = materialSelect(part.mat);
         select.addEventListener('change', function () {
-          part.mat = select.value;
+          part.mat = select.value || null;
           part.color = App.matById(part.mat).color;
           swatch.style.background = part.color;
           save();

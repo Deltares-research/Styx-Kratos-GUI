@@ -1088,6 +1088,21 @@ def test_the_anchor_support_is_pinned(anchored):
     assert pinned["value"] == [0.0, 0.0, 0.0]
 
 
+def test_a_fixed_tail_outside_the_model_is_a_held_node_there(session):
+    """No soil has to hold a fixed end, so it may be beside the model: one node at the
+    place it was drawn, pinned, and in no face of the domain."""
+    project = anchored_project()
+    outside = (project.domain.x1 + 7.0, 3.0)
+    anchor = project.anchors[0].model_copy(update={"tail_end": "fixed", "tail": outside})
+    deck = deck_of(writer.export_project(project.model_copy(update={"anchors": [anchor]}),
+                                         MeshRequest(element_size=3.0, order=2)))
+    _, tail = next(iter(truss_of(deck).entries.values()))
+
+    assert deck.nodes[tail][:2] == pytest.approx(outside, abs=1e-6)
+    assert deck.parts["Anchor_1_Support"].nodes == [tail]
+    assert tail not in deck.parts["Right_Edge"].nodes
+
+
 # ── A free tail: a node of the soil mesh ────────────────────────────────────
 
 def free_anchored_project(tail=(20.0, -8.0)):

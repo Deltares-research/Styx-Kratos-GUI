@@ -11586,7 +11586,32 @@ window.STAGE_FIXTURE =
       "size_bands": {},
       "refinements": []
     },
-    "custom_parts": [],
+    "custom_parts": [
+      {
+        "key": "drawn_0",
+        "label": "Fill",
+        "color": "#888888",
+        "source": "gui",
+        "source_file": null,
+        "recipe": null,
+        "imported_from": null,
+        "mat": null,
+        "soil": true,
+        "bbox": null
+      },
+      {
+        "key": "drawn_1",
+        "label": "Shed",
+        "color": "#888888",
+        "source": "gui",
+        "source_file": null,
+        "recipe": null,
+        "imported_from": null,
+        "mat": null,
+        "soil": false,
+        "bbox": null
+      }
+    ],
     "stages": [
       {
         "id": "initial",
@@ -11856,6 +11881,9 @@ window.STAGE_FIXTURE =
       "soil_L3__pit": "m2",
       "soil_L3__outside": "m2"
     },
+    "soil_without_material": [
+      "Fill"
+    ],
     "stageable_parts": [
       "soil_L1__lift1",
       "soil_L1__outside",
@@ -11867,6 +11895,8 @@ window.STAGE_FIXTURE =
       "soil_L3__outside",
       "pile",
       "tie",
+      "drawn_0",
+      "drawn_1",
       "load",
       "fixed_bottom",
       "roller_left",
@@ -11891,6 +11921,8 @@ window.STAGE_FIXTURE =
     "soil_L3__outside",
     "pile",
     "tie",
+    "drawn_0",
+    "drawn_1",
     "load",
     "fixed_bottom",
     "roller_left",
@@ -11905,6 +11937,8 @@ window.STAGE_FIXTURE =
   "active_parts": {
     "initial": [
       "clay",
+      "drawn_0",
+      "drawn_1",
       "fixed_bottom",
       "high",
       "low",
@@ -11921,6 +11955,8 @@ window.STAGE_FIXTURE =
     ],
     "null_step": [
       "clay",
+      "drawn_0",
+      "drawn_1",
       "fixed_bottom",
       "high",
       "low",
@@ -11937,6 +11973,8 @@ window.STAGE_FIXTURE =
     ],
     "build_wall": [
       "clay",
+      "drawn_0",
+      "drawn_1",
       "fixed_bottom",
       "high",
       "load",
@@ -11955,6 +11993,8 @@ window.STAGE_FIXTURE =
     ],
     "dig_1": [
       "clay",
+      "drawn_0",
+      "drawn_1",
       "fixed_bottom",
       "high",
       "load",
@@ -11973,6 +12013,8 @@ window.STAGE_FIXTURE =
     ],
     "prop": [
       "clay",
+      "drawn_0",
+      "drawn_1",
       "fixed_bottom",
       "high",
       "load",
@@ -11992,6 +12034,8 @@ window.STAGE_FIXTURE =
     ],
     "dig_2": [
       "clay",
+      "drawn_0",
+      "drawn_1",
       "fixed_bottom",
       "high",
       "load",
@@ -12012,6 +12056,8 @@ window.STAGE_FIXTURE =
     ],
     "settle": [
       "clay",
+      "drawn_0",
+      "drawn_1",
       "fixed_bottom",
       "high",
       "load",
@@ -12134,7 +12180,8 @@ window.STAGE_FIXTURE =
       "soil_L2__pit": "m1",
       "soil_L2__outside": "m1",
       "soil_L3__pit": "m2",
-      "soil_L3__outside": "m2"
+      "soil_L3__outside": "m2",
+      "drawn_0": null
     },
     "initial": {
       "soil_L1": "m1",
@@ -12147,7 +12194,8 @@ window.STAGE_FIXTURE =
       "soil_L2__pit": "m1",
       "soil_L2__outside": "m1",
       "soil_L3__pit": "m2",
-      "soil_L3__outside": "m2"
+      "soil_L3__outside": "m2",
+      "drawn_0": null
     },
     "null_step": {
       "soil_L1": "m1",
@@ -12160,7 +12208,8 @@ window.STAGE_FIXTURE =
       "soil_L2__pit": "m1",
       "soil_L2__outside": "m1",
       "soil_L3__pit": "m2",
-      "soil_L3__outside": "m2"
+      "soil_L3__outside": "m2",
+      "drawn_0": null
     },
     "build_wall": {
       "soil_L1": "m1",
@@ -12173,7 +12222,8 @@ window.STAGE_FIXTURE =
       "soil_L2__pit": "m1",
       "soil_L2__outside": "m1",
       "soil_L3__pit": "m2",
-      "soil_L3__outside": "m2"
+      "soil_L3__outside": "m2",
+      "drawn_0": null
     },
     "dig_1": {
       "soil_L1": "m1",
@@ -12186,7 +12236,8 @@ window.STAGE_FIXTURE =
       "soil_L2__pit": "m1",
       "soil_L2__outside": "m1",
       "soil_L3__pit": "m2",
-      "soil_L3__outside": "m2"
+      "soil_L3__outside": "m2",
+      "drawn_0": null
     },
     "prop": {
       "soil_L1": "m3",
@@ -12199,7 +12250,8 @@ window.STAGE_FIXTURE =
       "soil_L2__pit": "m5",
       "soil_L2__outside": "m5",
       "soil_L3__pit": "m2",
-      "soil_L3__outside": "m2"
+      "soil_L3__outside": "m2",
+      "drawn_0": null
     },
     "dig_2": {
       "soil_L1": "m3",
@@ -12212,7 +12264,8 @@ window.STAGE_FIXTURE =
       "soil_L2__pit": "m5",
       "soil_L2__outside": "m5",
       "soil_L3__pit": "m2",
-      "soil_L3__outside": "m2"
+      "soil_L3__outside": "m2",
+      "drawn_0": null
     },
     "settle": {
       "soil_L1": "m3",
@@ -12225,7 +12278,8 @@ window.STAGE_FIXTURE =
       "soil_L2__pit": "m5",
       "soil_L2__outside": "m5",
       "soil_L3__pit": "m2",
-      "soil_L3__outside": "m2"
+      "soil_L3__outside": "m2",
+      "drawn_0": null
     }
   },
   "sections_in": {

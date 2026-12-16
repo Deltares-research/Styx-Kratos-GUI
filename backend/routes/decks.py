@@ -14,9 +14,20 @@ from core.analysis import calculation
 from core.geometry.solid_model import GeometryError
 from core.kratos.writer import ExportError
 from core.geometry.meshing import MeshingError
+from core.model import drafts
 from core.model.schemas import Deck, ExportRequest
 
 router = APIRouter()
+
+
+def refuse_no_material(project) -> None:
+    """Soil with no material yet is refused as a 422, before gmsh is started, in the
+    words `kratos-cli check` and the GUI's Calculate button use (`drafts.no_material`).
+    The GUI greys Calculate out on the same list, so this is for Export, a stale page or a
+    script."""
+    missing = drafts.no_material(project)
+    if missing:
+        raise HTTPException(status_code=422, detail=missing)
 
 
 @router.post("/api/export/mdpa")
@@ -28,6 +39,7 @@ async def export_mdpa(settings: ExportRequest) -> dict:
     """
     project = store.get()
     not_for_a_deck(project, "exported")
+    refuse_no_material(project)
     check_mesh_keys(project, settings)
     return await run_mesh_job(gmsh_worker.export_job, project, settings,
                               (GeometryError, MeshingError, ExportError))
@@ -71,6 +83,7 @@ async def calculate_project(settings: ExportRequest) -> dict:
     empty = session.nothing_to_mesh(project)
     if empty:
         raise HTTPException(status_code=422, detail=empty)
+    refuse_no_material(project)
     check_mesh_keys(project, settings)
     with calculation.preparing():
         export = await run_mesh_job(gmsh_worker.export_job, project,

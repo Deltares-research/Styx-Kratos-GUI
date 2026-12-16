@@ -37,7 +37,7 @@ from typing import Any
 
 import gmsh
 
-from core.model import polylines, soil_models, stages
+from core.model import drafts, polylines, soil_models, stages
 from core.geometry import solid_model, meshing
 from core.kratos import condition_checks
 from core.kratos import deck_files, interfaces
@@ -258,8 +258,9 @@ def export_project(project: Project, settings: MeshRequest | None = None,
 
 
 def _export(project: Project, settings: MeshRequest, include_materials: bool) -> dict:
-    # Before meshing: a flow project that cannot run says so without the wait.
-    refused = condition_checks.flow_refusal(project)
+    # Before meshing: soil with no material yet, and a flow project that cannot run, say
+    # so without the wait.
+    refused = drafts.no_material(project) or condition_checks.flow_refusal(project)
     if refused:
         raise ExportError(refused)
     # A groundwater flow deck is the soil alone, of water pressure elements: no
@@ -3362,7 +3363,7 @@ def _water_by_stage(project: Project, dim: int, resolved: list[Resolved],
     lines = {line.id: line for line in project.water_lines()}
     soil_nodes = set().union(*body_nodes.values()) if body_nodes else set()
     bodies = [key for key in [key for key, *_ in project.soil_bodies()]
-              + [part.key for part in project.custom_parts if part.mat is not None]
+              + [part.key for part in project.custom_parts if part.soil]
               if key in body_nodes]
 
     entries: list[Entry] = []
@@ -3568,7 +3569,8 @@ def _overlapping_water_pressures(
 
 def _part_materials(project: Project, names: dict[str, str],
                     blocks: list[tuple[str, str, list[list[int]]]],
-                    material_of: dict[str, str] | None = None) -> list[tuple[str, str]]:
+                    material_of: dict[str, str | None] | None = None
+                    ) -> list[tuple[str, str]]:
     """(sub-model part name, material id) for every exported body that has a material:
     the model as built's, or, given `material_of` (`stages.materials_in`), the material
     of each soil in a stage."""

@@ -39,6 +39,10 @@ Kratos' reference, so the soil weighs DENSITY_SOLID g -- 17 kN/m3 -- above and b
 water alike. What the GUI gives a layer that has no soil to be of; a soil the user
 creates starts blank (`soil`)."""
 
+NO_MATERIAL = "no material yet"
+"""What a layer or a soil surface with no material is said to have, in the lists of
+kratos-cli and the GUI's windows and explorers (`App.NO_MATERIAL`)."""
+
 LAYER_THICKNESS = 5.0
 """How thick the soil dialog's Add makes a new layer, in metres."""
 
@@ -205,11 +209,11 @@ def reads_flow(project: Project) -> bool:
         return False
 
 
-def layer(project: Project, id: str, material: str, *, name: str | None = None,
+def layer(project: Project, id: str, material: str | None, *, name: str | None = None,
           bottom: float | None = None, thickness: float | None = None) -> SoilLayer:
     """A new layer under the stack: its top is the last layer's bottom -- the top of the
     domain for the first -- and its bottom is `bottom`, or `thickness` below its top
-    (5 m, as the soil dialog's Add makes it)."""
+    (5 m, as the soil dialog's Add makes it). With no `material`, it has none yet."""
     top = project.layers[-1].bottom if project.layers else project.domain.y_top
     if bottom is None:
         bottom = top - (LAYER_THICKNESS if thickness is None else thickness)
@@ -549,9 +553,9 @@ def anchor_head(project: Project, point, head_end: str = "free") -> tuple[float,
 
 
 def _inside(project: Project, point) -> bool:
-    """Whether an anchor end may be here: inside the model's extent, with a section's
-    top open (`Project`'s check): a strut from the part of a pile above the ground ends
-    at a fixed point in the air."""
+    """Whether a free anchor end may be here: inside the model's extent, with a
+    section's top open (`Project`'s check): soil may still be added there. A fixed end
+    may be anywhere."""
     span = project.extent()
     return (span.x0 <= point[0] <= span.x1 and span.y_bottom <= point[1]
             and (len(point) == 2
@@ -589,23 +593,27 @@ def _default_head(project: Project) -> list[float]:
 
 def anchor(project: Project, head=None, tail=None, *, id: str | None = None,
            name: str | None = None, section: str | None = None,
-           prestress: float = 0.0, head_end: str = "free", tail_end: str = "free"):
+           prestress: float = 0.0, head_end: str | None = None,
+           tail_end: str | None = None):
     """A new anchor from `head` to `tail` (`App.Anchors.draft`, `draftFromPoints`). A
     head near a structure is snapped onto it; one further away is a node of the soil
     mesh. Without a head it hangs a quarter of the way down the first structure, or sits
     in the middle of the soil when there is none; without a tail it rakes back and down
-    from its head. Both ends are free -- attached to the mesh -- unless `head_end` or
-    `tail_end` is "fixed": then that end is held in place, and a fixed head is not
-    snapped."""
+    from its head. An end is free -- attached to the mesh -- unless `head_end` or
+    `tail_end` is "fixed": then it is held in place, and a fixed head is not snapped.
+    With neither said, an end outside the model is fixed, as no soil can hold it there
+    (`anchor_outside_note` says so)."""
     width = 2 if project.dimension == 2 else 3
     head = _default_head(project) if head is None else list(head)
     tail = _raked(project, head) if tail is None else list(tail)
     if len(head) != width or len(tail) != width:
         raise DraftError(f"An anchor's head and tail are {width} coordinates each here.")
     _finite([head, tail], "Every anchor coordinate must be a number.")
-    snapped = anchor_head(project, head, head_end)
-    if not (_inside(project, snapped) and _inside(project, tail)):
-        raise DraftError("The anchor must stay inside the model domain.")
+    snapped = anchor_head(project, head, head_end or "free")
+    if head_end is None:
+        head_end = "free" if _inside(project, snapped) else "fixed"
+    if tail_end is None:
+        tail_end = "free" if _inside(project, tail) else "fixed"
     problem = head_problem(project, snapped, head_end)
     if problem:
         raise DraftError(problem)
@@ -631,37 +639,99 @@ ANCHOR_ENDS = ("free", "fixed")
 
 
 def head_problem(project: Project, head, head_end: str = "free") -> str | None:
-    """Why an anchor cannot start at `head`, or None (`App.Anchors.headProblem`). A free
-    head on no structure is a node of the soil mesh, so it has to be where soil can be,
-    as a free tail does (`tail_end_problem`). A fixed head is held in place and may be
-    anywhere in the model."""
+    """Why an anchor cannot start at `head`, or None (`App.Anchors.headProblem`).
+
+    A fixed head is held in place, so it may be anywhere. A free one must be inside the
+    model (`_inside`). On no structure it is a node of the soil
+    mesh, but it may be drawn where there is no soil yet -- above the ground, or in a
+    project with no soil at all -- as a free tail may (`tail_end_problem`): whether
+    there is soil there is only known once the model is built, and the export says so
+    if there is not (`core.kratos.writer._anchor_ties`)."""
     if head_end not in ANCHOR_ENDS:
         return "The head end is free or fixed."
-    if head_end == "fixed":
+    return _free_end_problem(project, "head", head_end, head)
+
+
+def _free_end_problem(project: Project, end: str, kind: str, point) -> str | None:
+    """Why the `end` ("head" or "tail") of an anchor cannot be free at `point`, or None
+    (`App.Anchors.freeEndProblem`)."""
+    if kind == "fixed" or _inside(project, point):
         return None
-    on = nearest_on_pile(project, head)
-    if on is not None and on[1] <= 1e-6:
+    return (f"A free {end} must stay inside the model domain. To put the {end} outside, "
+            f"make the {end} end fixed.")
+
+
+def anchor_outside_note(project: Project, anchor) -> str | None:
+    """What to say of a new anchor with a fixed end outside the model, where an end
+    starts fixed, or None. Said after `anchor add`, and by the GUI when the anchor is
+    drawn (`App.Anchors.outsideNote`)."""
+    names = [end for end, kind, point in (("head", anchor.head_end, anchor.head),
+                                          ("tail", anchor.tail_end, anchor.tail))
+             if kind == "fixed" and not _inside(project, point)]
+    if not names:
         return None
-    if head[1] > project.extent().y_top:
-        return ("An anchor head on no structure must be in the soil. Move the head "
-                "down, onto a structure, or make the head end fixed.")
-    return None
+    one = len(names) == 1
+    return (f"The {' and '.join(names)} of anchor {anchor.id} {'is' if one else 'are'} "
+            f"outside the model, so {'it is' if one else 'they are'} fixed (held in place).")
 
 
 def tail_end_problem(project: Project, tail_end: str, tail) -> str | None:
     """Why `tail_end` cannot be used with this tail, or None (`App.Anchors.validate`).
 
-    A free tail is a node of the soil mesh, so it has to be where soil can be: in a
-    section the model's top is otherwise open, for a fixed strut end in the air above
-    the pit. Whether there really is soil at the tail is only known once the model is
-    built; the export says so if there is not (`core.kratos.writer._anchor_ties`)."""
+    A fixed tail is held in place, so it may be anywhere. A free one must be inside the
+    model (`_inside`). It is a node of the soil mesh, but it may be drawn where there is
+    no soil yet: whether there is soil at the tail is only known once the model is built,
+    and the export says so if there is not (`core.kratos.writer._anchor_ties`)."""
     if tail_end not in ANCHOR_ENDS:
-
         return "The tail end is free or fixed."
-    if tail_end == "free" and tail[1] > project.extent().y_top:
-        return ("A free anchor tail must be in the soil. Move the tail down, "
-                "or make the tail end fixed.")
-    return None
+    return _free_end_problem(project, "tail", tail_end, tail)
+
+
+def anchor_soil_warning(project: Project, anchor) -> str | None:
+    """A warning, not a refusal, for an active anchor with a free end that is joined to
+    the soil (`Project.anchor_soil_ends`) where there is no soil yet: in a project with
+    no soil at all, or above the top of the model. The anchor is kept, since the soil may
+    come later; the export refuses it if there is still no soil there
+    (`core.kratos.writer._anchor_ties`). Said after `anchor add` and `anchor set`, by
+    `kratos-cli check`, and by the GUI when an anchor is saved
+    (`App.Anchors.soilWarning`)."""
+    if anchor.active is False:
+        return None
+    ends = project.anchor_soil_ends(anchor)
+    soil = project.has_soil()
+    if soil:
+        top = project.extent().y_top
+        ends = [(end, point) for end, point in ends if point[1] > top]
+    if not ends:
+        return None
+    one = len(ends) == 1
+    names = " and ".join(end for end, _ in ends)
+    where = "above the soil" if soil else "joined to the soil, but there is no soil yet"
+    fix = (f"move the {names} down, or make the {names} end fixed" if one and soil
+           else f"or make the {names} end fixed" if one
+           else "move them down, or make those ends fixed" if soil
+           else "or make those ends fixed")
+    return (f"The free {names} of anchor {anchor.id} {'is' if one else 'are'} {where}. "
+            f"Before you calculate, add soil{' there' if soil else ''}, {fix}.")
+
+
+def no_material(project: Project) -> str | None:
+    """Why `project` cannot be exported or calculated yet, or None: soil that has no
+    material (`Project.soil_without_material`). A layer or a soil surface may be drawn
+    before there is a material, and is meshed and shown in grey, but Kratos needs the
+    properties of every soil.
+
+    One rule for every way in, as `core.session.nothing_to_mesh` is: the export
+    (`core.kratos.writer`), `POST /api/export/mdpa` and `/api/calculate`, `kratos-cli
+    check`, `export` and `calculate`, and the GUI's Calculate button, which reads the
+    same published list (`App.Calculate.state`). Each adds its own hint on how to give a
+    material."""
+    names = project.soil_without_material
+    if not names:
+        return None
+    listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    return (f"{listed} {'has' if len(names) == 1 else 'have'} no material yet: every soil "
+            "needs one before the model is exported or calculated.")
 
 
 # Interfaces and normal loads -- plane strain only

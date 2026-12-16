@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 import gmsh
 
 from core.geometry import solid_model
-from core.model.schemas import Project
+from core.model.schemas import NO_MATERIAL_COLOR, Project
 
 DECIMALS = 4
 """0.1 mm at metre scale. Python's float repr is 17 significant digits by default."""
@@ -186,7 +186,8 @@ def _colors_by_volume(project: Project, result: solid_model.BuildResult) -> dict
         # .get, not [...]: in a 2D section a layer that does not cross the plane keeps
         # its key but owns nothing.
         for tag in result.volumes.get(key, []):
-            colors[tag] = project.material(material).color
+            colors[tag] = (project.material(material).color if material is not None
+                           else NO_MATERIAL_COLOR)
     for key, color in PART_COLORS.items():
         for tag in result.volumes.get(key, []):
             colors[tag] = color
@@ -196,7 +197,8 @@ def _colors_by_volume(project: Project, result: solid_model.BuildResult) -> dict
     for custom in project.custom_parts:
         # A part with a material is soil, so it takes the material's colour the same
         # way a stack layer does; `color` is only the fallback for plain geometry.
-        color = project.material(custom.mat).color if custom.mat else custom.color
+        color = (project.material(custom.mat).color if custom.mat
+                 else NO_MATERIAL_COLOR if custom.soil else custom.color)
         for tag in result.volumes.get(custom.key, []):
             colors[tag] = color
     return colors

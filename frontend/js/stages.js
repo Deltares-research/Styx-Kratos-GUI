@@ -916,8 +916,8 @@ App.Stages = (function () {
 
   /* `stages.materials_in`: the material of every soil in stage `id`, or of the model as
      built for null -- each layer (`soil_<id>`), each piece a line cut off a layer or a
-     surface, and each custom part with a material -- to a material's id. Its own as
-     built with the stages' `soil_material` over it, in order; a piece's own entry wins
+     surface, and each custom part that is soil -- to a material's id, or to null for
+     soil with no material yet. Its own as built with the stages' `soil_material` over it, in order; a piece's own entry wins
      over its layer's or surface's, which stands for every piece without one. */
   function materialsIn(project, id) {
     var own = {};
@@ -926,7 +926,7 @@ App.Stages = (function () {
     });
     Object.assign(own, (project && project.soil_body_materials) || {});
     ((project && project.custom_parts) || []).forEach(function (part) {
-      if (part.mat) own[part.key] = part.mat;
+      if (part.soil || part.mat) own[part.key] = part.mat || null;   // CustomPart.soil
     });
     var chosen = {};
     (id == null ? [] : chainTo(project, id)).forEach(function (stage) {

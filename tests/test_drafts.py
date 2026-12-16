@@ -282,11 +282,29 @@ def test_a_strut_may_hang_from_a_pile_above_the_ground():
     strut = drafts.anchor(project, (12.3, 4), (16, 4), tail_end="fixed")
 
     assert (strut.head, strut.tail, strut.tail_end) == ((12, 4), (16, 4), "fixed")
-    with pytest.raises(drafts.DraftError, match="inside the model domain"):
-        drafts.anchor(project, (12, 4), (16, -40), tail_end="fixed")
-    # A free tail is a node of the soil mesh, and there is no soil in the air.
-    with pytest.raises(drafts.DraftError, match="free anchor tail must be in the soil"):
-        drafts.anchor(project, (12.3, 4), (16, 4))
+    with pytest.raises(drafts.DraftError, match="make the tail end fixed"):
+        drafts.anchor(project, (12, 4), (16, -40), tail_end="free")
+    # A free tail is a node of the soil mesh, but it may be drawn where there is no soil
+    # yet; the export says so if there is still none there.
+    tie = drafts.anchor(project, (12.3, 4), (16, 4))
+    assert (tie.tail, tie.tail_end) == ((16, 4), "free")
+
+
+def test_an_anchor_end_outside_the_model_starts_fixed_and_says_so():
+    project = _plane_strain()
+    outside = project.domain.x0 - 4
+
+    tie = drafts.anchor(project, (5, 3), (outside, 1))
+    both = drafts.anchor(project, (outside, 3), (outside, 1))
+
+    assert (tie.head_end, tie.tail_end, tie.tail) == ("free", "fixed", (outside, 1))
+    assert drafts.anchor_outside_note(project, tie) == (
+        "The tail of anchor anchor_1 is outside the model, so it is fixed (held in place).")
+    assert (both.head_end, both.tail_end) == ("fixed", "fixed")
+    assert "head and tail" in (drafts.anchor_outside_note(project, both) or "")
+    assert drafts.anchor_outside_note(project, drafts.anchor(project, (5, 3), (9, 1))) is None
+    with pytest.raises(drafts.DraftError, match="A free head must stay inside"):
+        drafts.anchor(project, (outside, 3), (5, 1), head_end="free")
 
 
 def test_a_new_anchor_has_a_free_tail_unless_told_otherwise():
@@ -309,6 +327,26 @@ def test_an_anchor_saved_without_a_tail_end_keeps_its_fixed_tail():
                                  "head": [0, 0], "tail": [1, -1]})
 
     assert old.tail_end == "fixed"
+
+
+def test_a_drawn_part_that_is_soil_is_soil_for_the_anchor_warning():
+    """A project whose only soil is a drawn part is not the empty site: an anchor in it
+    is not warned about, with the part's material or with none yet (issue #197). A part
+    that is plain geometry is no soil."""
+    from core.model.schemas import CustomPart
+
+    blank = blank_project()
+    tie = drafts.anchor(blank, (5, -2), (10, -5), tail_end="free")
+    fill = CustomPart(key="fill", label="Fill", source="gui", mat="clay")
+    unmade = CustomPart(key="fill", label="Fill", source="gui", soil=True)
+    plain = CustomPart(key="fill", label="Fill", source="gui")
+    drawn, waiting, shape = (blank.model_copy(update={"custom_parts": [part]})
+                             for part in (fill, unmade, plain))
+
+    assert drawn.has_soil() and waiting.has_soil() and not shape.has_soil()
+    assert drafts.anchor_soil_warning(drawn, tie) is None
+    assert drafts.anchor_soil_warning(waiting, tie) is None
+    assert "no soil yet" in drafts.anchor_soil_warning(shape, tie)
 
 
 def test_a_new_wall_is_swept_from_the_ground_to_half_the_depth():
@@ -408,12 +446,14 @@ def test_an_anchor_with_no_pile_starts_in_the_middle_of_the_soil():
     assert anchor.tail_end == "free"
 
 
-def test_an_anchor_head_on_no_structure_must_be_in_the_soil():
+def test_an_anchor_head_on_no_structure_may_be_where_there_is_no_soil_yet():
     project = _plane_strain()
     top = project.extent().y_top
 
-    with pytest.raises(drafts.DraftError, match="head on no structure must be in the soil"):
-        drafts.anchor(project, head=(20.0, top + 1.0), tail=(25.0, -8.0), tail_end="fixed")
+    anchor = drafts.anchor(project, head=(20.0, top + 1.0), tail=(25.0, top + 2.0))
+
+    assert anchor.head == (20.0, top + 1.0)
+    assert (anchor.head_end, anchor.tail_end) == ("free", "free")
 
 
 def test_a_3d_anchor_hangs_from_a_wall():

@@ -178,7 +178,7 @@ def register(commands, common: argparse.ArgumentParser) -> None:
     existing(made, "stage", "stages")
     made.add_argument("soil", metavar="SOIL",
                       help="a soil, as `parts` lists it: a layer soil_<id> with all its "
-                           "pieces, one body, or a custom part with a material")
+                           "pieces, one body, or a custom part that is soil")
     made.add_argument("material", metavar="MATERIAL",
                       help=f"a material's id, as `materials list` lists it, or {INHERIT} "
                            "for the stage before's")
@@ -468,7 +468,7 @@ def material_lines(project: Project, id: str) -> list[str]:
     return [f"  soil {soil}: {names.get(material, material)} ({material})"
             + (" *" if soil in stage.soil_material else "")
             for soil, material in stages.materials_in(project, id).items()
-            if material != built.get(soil)]
+            if material and material != built.get(soil)]
 
 
 def stage_soil_material(args: argparse.Namespace) -> Answer:

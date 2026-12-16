@@ -129,7 +129,8 @@ App.MeshSettings = (function () {
       bodies = bodies.concat(pieces('soil_' + layer.id, layer.name || layer.id));
     });
     ((project && project.custom_parts) || []).forEach(function (part) {
-      if (part.mat) bodies = bodies.concat(pieces(part.key, part.label));
+      // Soil, with a material or none yet (CustomPart.soil).
+      if (part.soil || part.mat) bodies = bodies.concat(pieces(part.key, part.label));
     });
     return bodies;
   }

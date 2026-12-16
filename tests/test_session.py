@@ -886,10 +886,11 @@ def test_an_anchor_moved_off_its_pile_is_joined_to_the_soil():
     assert not project.anchor_on_structure(project.anchors[0])
 
 
-def test_an_anchor_head_moved_into_the_air_is_refused():
-    with pytest.raises(ValidationError, match="joined to the soil but lies above it"):
-        session.update_structure(excavation_project(staged=False), "strut",
-                                 head=(10.0, 3.0))
+def test_an_anchor_head_may_be_moved_above_the_ground():
+    project = session.update_structure(excavation_project(staged=False), "strut",
+                                       head=(10.0, 3.0))
+
+    assert project.anchors[0].head == (10.0, 3.0)
 
 
 def test_a_structure_that_is_not_there_is_named_with_those_that_are():

@@ -36,6 +36,20 @@
     }, extra || {});
   }
 
+  /* Soil drawn as a part counts as soil, as a layer does, with a material or with none
+     yet; a part that is not soil is only a shape (core/model/drafts.py
+     `anchor_soil_warning`, CustomPart.soil). */
+  test('the soil warning counts a drawn part that is soil as soil', function () {
+    var tie = { id: 'tie', kind: 'anchor', head: [30, -2], tail: [40, -5],
+                head_end: 'free', tail_end: 'free', active: true };
+    var drawn = section({ layers: [], custom_parts: [{ key: 'fill', mat: 'clay' }] });
+    var waiting = section({ layers: [], custom_parts: [{ key: 'fill', mat: null, soil: true }] });
+    var shape = section({ layers: [], custom_parts: [{ key: 'fill', mat: null }] });
+    T.eq(App.Anchors.soilWarning(drawn, tie), null, 'in the drawn soil: nothing to say');
+    T.eq(App.Anchors.soilWarning(waiting, tie), null, 'soil with no material yet is soil');
+    T.ok(/no soil yet/.test(App.Anchors.soilWarning(shape, tie)), 'a shape is no soil');
+  });
+
   test('an anchor is available in any project, with or without a structure',
     function () {
       T.eq(App.Anchors.available(section()), true);
@@ -101,13 +115,16 @@
     T.eq(App.Anchors.validate(anchor, section({ beams: [] })), null);
   });
 
-  test('a head on no structure must be in the soil', function () {
-    var message = '';
-    try {
-      App.Anchors.draftFromPoints(section({ beams: [] }), [[25, 2], [30, -8]], 'fixed');
-    } catch (e) { message = e.message; }
-    T.ok(/head on no structure must be in the soil/.test(message), message);
-  });
+  test('a free head on no structure may be above the ground, where no soil is yet',
+    function () {
+      var project = section({ beams: [] });
+      var anchor = App.Anchors.draftFromPoints(project, [[25, 2], [30, 3]]);
+      T.eq(anchor.head, [25, 2]);
+      T.eq(anchor.tail, [30, 3], 'and so may a free tail');
+      T.eq(anchor.head_end, 'free');
+      T.eq(anchor.tail_end, 'free');
+      T.eq(App.Anchors.validate(anchor, project), null);
+    });
 
   test('a drafted anchor puts its head on the pile and its tail in the retained soil',
     function () {
@@ -173,9 +190,21 @@
          'a zero-length anchor');
     T.eq(App.Anchors.validate(Object.assign({}, ok, { head: [30, -2] }), section()), null,
          'a head off the pile is a node of the soil');
-    T.ok(App.Anchors.validate(Object.assign({}, ok, { head: [30, 2] }), section()),
-         'a head off the pile and above the ground');
+    T.eq(App.Anchors.validate(Object.assign({}, ok, { head: [30, 2] }), section()), null,
+         'a head off the pile and above the ground: the export says if no soil is there');
     T.ok(App.Anchors.validate(Object.assign({}, ok, { prestress: NaN }), section()));
+  });
+
+  test('only a fixed end may be outside the model', function () {
+    var out = { id: 'anchor_1', name: 'Anchor 1', kind: 'anchor', section: 'strand',
+                head: [12, -2], tail: [-6, 4], tail_end: 'fixed', prestress: 0, active: true };
+    T.eq(App.Anchors.validate(out, section()), null, 'a fixed tail is held in place');
+    T.ok(/make the tail end fixed/.test(
+      App.Anchors.validate(Object.assign({}, out, { tail_end: 'free' }), section())));
+    T.ok(/make the head end fixed/.test(
+      App.Anchors.validate(Object.assign({}, out, { head: [-9, 2] }), section())));
+    T.eq(App.Anchors.validate(
+      Object.assign({}, out, { head: [-9, 2], head_end: 'fixed' }), section()), null);
   });
 
   test('tendon validation refuses unusable structural properties', function () {

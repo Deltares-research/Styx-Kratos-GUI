@@ -84,6 +84,8 @@ input.mesh-setting-control[type="checkbox"] { width: 16px; height: 16px; justify
 .mesh-body-size, .mesh-body-band { width: 100%; height: 24px; }
 .mesh-structure-size, .mesh-structure-band { width: 100%; height: 24px; }
 .mesh-settings-message { color: #a12622; max-width: 280px; }
+/* A warning that does not stop the Save, such as an anchor end with no soil yet. */
+.mesh-settings-note { color: #8a5a00; max-width: 280px; }
 
 /* ── Create soil volume ────────────────────────────────────────── */
 .soil-volume-body { padding: 14px 18px; overflow: auto; }

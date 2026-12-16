@@ -817,6 +817,23 @@
     ctx.restore();
   });
 
+  test('selection explorer: the first material of a soil is its own, also in a stage',
+       function () {
+    var ctx = soilRig();
+    App.LAYERS[0].mat = null;
+    App.PROJECT.layers[0].mat = null;
+    if (App.PROJECT.soil_body_materials) App.PROJECT.soil_body_materials.soil_L_top = null;
+    App.Model.rebuildDerived();
+    showIn('soil_L_top', 'soil', 'dig_1');
+    var row = gridRow('soil_L_top', 'General', 'Material');
+    T.eq(row[1], 'No material yet');
+    T.eq(gridRow('soil_L_top', 'General', 'Stage'), undefined, 'not a change of the stage');
+    row[4].set('m_lower');
+    T.eq(App.Model.stagedSoilEdit('soil_L_top'), null);
+    T.eq(App.LAYERS[0].mat, 'm_lower', 'the layer as built has it, as Calculate asks for');
+    ctx.restore();
+  });
+
   test('model explorer: a soil row names the material of the stage on screen', function () {
     var ctx = soilRig();
     try {
