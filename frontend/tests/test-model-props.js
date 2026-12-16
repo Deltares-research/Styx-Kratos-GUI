@@ -401,16 +401,25 @@
           return Promise.resolve();
         };
         ['Loads', 'NormalLoads', 'Beams', 'Anchors', 'Interfaces', 'SoilVolumeDialog',
-         'BoundaryConditions', 'MeshSettings'].forEach(function (module) {
+         'BoundaryConditions', 'MeshSettings', 'StructureMaterials'].forEach(function (module) {
           saved[module] = App[module];
           App[module] = Object.assign({}, App[module]);
-          (module === 'SoilVolumeDialog' ? ['open']
+          (module === 'SoilVolumeDialog' || module === 'StructureMaterials' ? ['open']
             : module === 'MeshSettings' ? ['saveLocalSize'] : ['edit', 'remove']).forEach(function (verb) {
             App[module][verb] = function () {
               reached.push({ method: module + '.' + verb, args: Array.prototype.slice.call(arguments) });
               return Promise.resolve();
             };
           });
+        });
+        // A record shown as it is in the tab's stage has the button to its window of
+        // values in that stage (model.js `stagedProps`).
+        saved.LivePatches = App.LivePatches;
+        App.LivePatches = Object.assign({}, App.LivePatches, {
+          openStageValues: function () {
+            reached.push({ method: 'LivePatches.openStageValues',
+                           args: Array.prototype.slice.call(arguments) });
+          }
         });
         try {
           var broken = [];
@@ -432,12 +441,22 @@
                 expected = { method: 'MeshSettings.saveLocalSize', args: [key, null, null] };
               }
               else if (part) expected = { method: 'SoilVolumeDialog.open', args: [part] };
+              else if (label === 'Stage') {
+                expected = { method: 'LivePatches.openStageValues',
+                             args: [key, App.Stages.selectedId(App.PROJECT, App.state.phase)] };
+              }
               else if (label === 'Stiffness' || label === 'Limit' || label === 'Strength') {
                 expected = { method: 'commitSelectionEdit', args: [key] };
               }
               // The water level is no record of a module: it goes by its own key.
               else if (key === 'water' && label === 'Delete') {
                 expected = { method: 'LivePatches.deleteObject', args: ['water', 'water'] };
+              }
+              // A structure's material, in the Structural materials window.
+              else if (label === 'Materials' && module) {
+                var made = module[1].filter(function (record) { return record.id === key; })[0];
+                expected = { method: 'StructureMaterials.open',
+                             args: [App.Model.materialKind(made), made.section] };
               }
               else {
                 T.ok(module, where + ': no expected object family');

@@ -86,16 +86,29 @@ test('the archive holds the deck, its materials and its process file', function 
 });
 
 test('a process file the deck runs goes into the archive beside it', function () {
-  // The temporary prestress workaround: Kratos imports it from the deck's directory,
+  // What a carried stress is measured with: Kratos imports it from the deck's directory,
   // so an archive without it is a deck that stops at the stage that needs it.
   var result = { mdpa: 'Begin Properties 0\r\n', materials: '{"properties": []}',
                  project_parameters: '{"stages": {}}',
-                 process_files: { 'kratos_gui_prestress_workaround.py': 'import x\n' } };
+                 process_files: { 'kratos_gui_carried_stress.py': 'import x\n' } };
   var files = App.Export.files(result, 'model.mdpa');
   T.eq(files.map(function (f) { return f.name; }),
        ['model.mdpa', 'MaterialParameters.json', 'ProjectParameters.json',
-        'kratos_gui_prestress_workaround.py']);
+        'kratos_gui_carried_stress.py']);
   T.eq(files[3].text, 'import x\n');
+});
+
+test('a stage made of other soils has its materials file in the archive', function () {
+  // Its parameters name it: without it, Kratos stops when that stage starts.
+  var result = { mdpa: 'Begin Properties 0\r\n', materials: '{"properties": []}',
+                 initial_materials: '{"properties": [1]}',
+                 project_parameters: '{"stages": {}}',
+                 stage_materials: { 'MaterialParameters_stage_3.json': '{"properties": [3]}' } };
+  var files = App.Export.files(result, 'model.mdpa');
+  T.eq(files.map(function (f) { return f.name; }),
+       ['model.mdpa', 'MaterialParameters.json', 'initial_materials.json',
+        'MaterialParameters_stage_3.json', 'ProjectParameters.json']);
+  T.eq(files[3].text, '{"properties": [3]}');
 });
 
 test('the real export save writes its archive to the picked file', function () {

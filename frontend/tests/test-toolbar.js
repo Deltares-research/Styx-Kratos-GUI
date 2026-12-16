@@ -470,6 +470,7 @@
     });
     T.eq(keys, [
       'select',
+      '-', 'structureMaterials',
       '-', 'drawLine',
       '-', 'createSheetPile', 'createMember', 'createAnchor', 'interface',
       '-', 'loads', 'createBoundaryCondition', 'mechanicalConditions'
@@ -591,7 +592,9 @@
 
   test('a water line right-clicked in Flow conditions can be made the phreatic line',
        function () {
-    withWater(waterProject(), { mode: 'flow' }, function (calls) {
+    var unstaged = waterProject();
+    unstaged.stages = [];
+    withWater(unstaged, { mode: 'flow' }, function (calls) {
       var P = App.LivePatches;
       var rows = P.withSoilWaterRows([], 'low');
       T.eq([rows[0].label, rows[0].action, !!rows[0].disabled],
@@ -607,6 +610,39 @@
       T.eq(P.runWaterItem(null), false);
       T.eq(calls, [['makePhreatic', 'low'], ['setSoilWater', 'soil_L1', 'dry'],
                    ['openSoilPressure', 'soil_L1']]);
+    });
+  });
+
+  test('in a staged project, Flow conditions picks the selected stage\'s phreatic line',
+       function () {
+    withWater(waterProject(), { mode: 'flow', phase: 's2' }, function (calls) {
+      var P = App.LivePatches;
+      var row = P.withSoilWaterRows([], 'high')[0];
+      T.eq([row.label, row.action, row.stageId, !!row.disabled],
+           ['Phreatic line from Second', 'stagePhreatic', 's2', false]);
+      // Second already has Low as its phreatic line.
+      T.eq(P.withSoilWaterRows([], 'low')[0].disabled, true);
+      P.runWaterItem(row);
+      T.eq(calls, [['setStagePhreatic', 's2', 'high']]);
+    });
+  });
+
+  test('in a staged project, Flow conditions gives a soil its water in the selected stage',
+       function () {
+    withWater(waterProject(), { mode: 'flow', phase: 's2' }, function (calls) {
+      var P = App.LivePatches;
+      var soil = P.withSoilWaterRows([], 'soil_L1')[0];
+      T.eq(soil.label.indexOf('Water from Second: '), 0);
+      var actions = soil.sub.filter(function (row) { return row !== '-'; })
+        .map(function (row) { return row.action; });
+      T.ok(actions.indexOf('soilWater') < 0, 'no model-wide soil water in a staged project');
+      T.ok(actions.indexOf('stageSoilWater') >= 0);
+      T.ok(actions.indexOf('soilPressure') >= 0, 'a uniform pressure is still offered');
+      var dry = soil.sub.filter(function (row) {
+        return row !== '-' && row.soilWater === 'dry';
+      })[0];
+      P.runWaterItem(dry);
+      T.eq(calls, [['setStageSoilWater', 's2', 'soil_L1', 'dry']]);
     });
   });
 
@@ -630,6 +666,40 @@
            ['setStagePhreatic', 'openRecord', 'setStageSoilWater']);
       T.eq(calls[0].slice(1), ['s1', 'low']);
       T.eq(calls[1][3], 's1');
+    });
+  });
+
+  test('a load or a support right-clicked in Structures has its values in the stage',
+       function () {
+    var p = waterProject();
+    p.loads = [{ id: 'surcharge', name: 'Surcharge', kind: 'line', x0: 1, x1: 2, y: 0,
+                 components: [0, -10], active: true }];
+    p.boundary_conditions.push({ id: 'roller', name: 'Roller', kind: 'displacement',
+                                 on: 'face', face: 'left', fixed: [true, false, false],
+                                 active: true });
+    p.stages[1].condition_values = { surcharge: { components: [0, -20] } };
+    withWater(p, { mode: 'structures', phase: 's2' }, function (calls) {
+      var P = App.LivePatches;
+      var row = P.stageValueRow('surcharge');
+      T.eq([row.label, row.action, row.stageId, row.checked],
+           ['Values in Second…', 'stageValues', 's2', true]);
+      T.eq(P.stageValueRow('roller').checked, false);
+      T.eq(P.stageValueRow('clay'), null, "a water pressure is Flow conditions'");
+      T.eq(P.withSoilWaterRows([], 'surcharge')[0].action, 'stageValues');
+      P.runWaterItem(P.stageValueRow('roller'));
+      T.eq(calls[0][0], 'openRecord');
+      T.eq([calls[0][2], calls[0][3]], ['mechanical', 's2']);
+    });
+    withWater(p, { mode: 'flow', phase: 's2' }, function () {
+      T.eq(App.LivePatches.stageValueRow('surcharge'), null, "a load is Structures'");
+      T.eq(App.LivePatches.stageValueRow('clay').action, 'stageValues');
+    });
+    withWater(p, { mode: 'staged', phase: 's2' }, function () {
+      T.ok(App.LivePatches.stageValueRow('surcharge'), 'all of them in Calculation settings');
+    });
+    var unstaged = Object.assign({}, p, { stages: [] });
+    withWater(unstaged, { mode: 'structures' }, function () {
+      T.eq(App.LivePatches.stageValueRow('surcharge'), null, 'no stage, no values');
     });
   });
 

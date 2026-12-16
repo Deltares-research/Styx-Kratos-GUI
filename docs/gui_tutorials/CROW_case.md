@@ -306,11 +306,16 @@ anchor.
     ![The Create anchor window with the values of the strut. The Create anchor tool is outlined.](images/crow/08_strut.png)
 
 6. Click **Save**. Styx adds the strut and selects it.
-7. In the Selection explorer, in the **Tension limit** row, click **No tension limit**.
+7. In the Selection explorer of the strut, click **Structural materials…**. The
+   **Structural materials** window opens on the strut's tendon. The numbers of a tendon
+   are its material's, the same for every anchor and stage made of it, so they change
+   here.
+8. In the **Tension limit** row, click **No tension limit**. Leave **Compression limit**
+   empty. The strut then has no force limits.
 
-    Leave **Compression limit** empty. The strut then has no force limits.
+    ![The Structural materials window on the strut's tendon. The Tension limit row is outlined.](images/crow/08_strut_limits.png)
 
-    ![The Selection explorer of the strut. The Tension limit row is outlined.](images/crow/08_strut_limits.png)
+9. Click **OK**.
 
 The head of the strut is on the wall, so it becomes a node of the wall. The tail is a fixed
 support.
@@ -335,14 +340,18 @@ by the soil's own **Rinter** from step 2.
 
     ![The Create interface window. The Create interface tool is outlined.](images/crow/09_interface_window.png)
 
-5. In the Selection explorer of the interface, in **Law**, select **Coulomb**.
-6. Keep the other values of a new interface. **Stiffness** shows **From the soil** and
+6. In the Selection explorer of the interface, click **Structural materials…**. The
+   **Structural materials** window opens on the interface's contact.
+7. In **Law**, select **Coulomb**.
+8. Keep the other values of a new interface. **Stiffness** shows **From the soil** and
    **R_inter** shows **Each soil's own**, so each part of the interface uses the
    stiffness and the Rinter of its soil. **Virtual thickness** is 1 m, so the stiffness of
    the interface comes directly from the shear modulus of the soil, as the next paragraph
    shows.
 
-![The Selection explorer of the interface. The Law, Stiffness, R_inter and Virtual thickness rows are outlined.](images/crow/09_interface_contact.png)
+    ![The Structural materials window on the interface's contact. The Law, Stiffness, R_inter and Virtual thickness rows are outlined.](images/crow/09_interface_contact.png)
+
+9. Click **OK**.
 
 A Coulomb interface slips when the shear stress reaches the reduced strength of the soil.
 Styx derives the stiffness of the interface from the soil: the shear stiffness is G / t
@@ -427,13 +436,17 @@ of the mesh shows them:
 ## 12. Set up the seven stages
 
 A stage is one calculation step of the construction. Each stage starts from the stage
-before it. In Staged construction mode, the check box of a row in the Model explorer says
-whether that object is in the model in the selected stage.
+before it. You add the stages and set how each one is calculated in the **Calculation
+settings** tab. You switch objects on and off in a stage in the **Soil**, **Structures** and
+**Flow conditions** tabs: choose the stage in the **Stage** list beside the tabs, and the
+check box of a row in the Model explorer then says whether that object is in the model in
+that stage. An object that is switched off is drawn faded. It is still meshed: Kratos uses
+one mesh for all the stages.
 
 A new project already has the initial stage. It calculates the initial stresses in the
 soil. Set it to the K0 procedure:
 
-1. Click the **Staged construction** tab.
+1. Click the **Calculation settings** tab.
 2. In the Stages explorer, click **Initial stage**.
 3. Click **Stages…**.
 4. In **Stress initialisation**, select **K0 procedure**.
@@ -445,12 +458,13 @@ The initial stage also sets the calculation type of all stages: **Mechanical (U-
 it. The K0 procedure makes the initial stresses in the soil without the wall, so switch
 off the objects that are not there yet:
 
-1. In the Stages explorer, click **Initial stage**.
-2. In the Model explorer, clear the check boxes of **SheetPileWall**, **Strut**,
+1. Click the **Structures** tab.
+2. In the **Stage** list beside the tabs, select **1 Initial stage**.
+3. In the Model explorer, clear the check boxes of **SheetPileWall**, **Strut**,
    **Interface**, **WaterLoad_AfterLift1**, **WaterLoad_AfterLift2**, **WaterLoad_AfterLift3** and
    **Load**.
 
-![The initial stage, with the wall, strut, interface and loads switched off in the Model explorer. The Add stage button is outlined.](images/crow/12_stages_initial.png)
+![The initial stage in the Structures tab, with the wall, strut, interface and loads switched off in the Model explorer. The Stage list is outlined.](images/crow/12_stages_initial.png)
 
 Then add the null step and the five construction stages:
 
@@ -473,24 +487,26 @@ only what the construction does. Kratos' own CROW test resets them in the same s
 
 For each stage in the table:
 
-1. In the toolbar of the Stages explorer, click **Add stage** (the first button). The new
+1. Click the **Calculation settings** tab.
+2. In the toolbar of the Stages explorer, click **Add stage** (the first button). The new
    stage comes after the last stage.
-2. Click **Stages…**. The Stages window opens with the new stage selected.
-3. Type the **Name**, the **Max iterations** and the **Tolerated error**. Press Enter
+3. Click **Stages…**. The Stages window opens with the new stage selected.
+4. Type the **Name**, the **Max iterations** and the **Tolerated error**. Press Enter
    after each value.
-4. For Wall installation only: select **Reset displacements to zero**.
-5. Click **Close**.
-6. In the Stages explorer, click the new stage.
-7. In the Model explorer, select the check boxes of the objects to switch on, and clear the
-   check boxes of the objects to switch off.
+5. For Wall installation only: select **Reset displacements to zero**.
+6. Click **Close**.
+7. Click the **Structures** tab. The **Stage** list shows the new stage.
+8. In the Model explorer, select the check boxes of the objects to switch on, and clear the
+   check boxes of the objects to switch off. A switch changes this stage only: the stages
+   before it keep what they had.
 
 The Stages window of the stage Wall installation:
 
 ![The Stages window of the stage Wall installation. The Reset displacements to zero row is outlined.](images/crow/12_stages_reset.png)
 
-After the last stage, the Stages explorer shows seven stages:
+After the last stage, the **Stage** list has seven stages:
 
-![The stage Third excavation. The Add stage button and the two water loads that it changes are outlined.](images/crow/12_stages_last.png)
+![The stage Third excavation in the Structures tab. The Stage list and the two water loads that it changes are outlined.](images/crow/12_stages_last.png)
 
 ## 13. Calculate and look at the wall
 
@@ -521,7 +537,8 @@ updates its inverse from the residuals, so each iteration costs much less. For t
 the bending moment and the wall displacement stay the same, and Kratos took about 7 s
 against about 70 s with Newton-Raphson (measured on 2026-11-16).
 
-The strategy is a setting of each stage. For each of the seven stages:
+The strategy is a setting of each stage. In the **Calculation settings** tab, for each of
+the seven stages:
 
 1. In the Stages explorer, click the stage.
 2. Click **Stages…**.
@@ -541,7 +558,7 @@ on a new model compare one calculation with a Newton-Raphson calculation.
 1. Click **Close** in the Plot along the wall window, then click **Close** in the
    Convergence window.
 2. In the Results explorer, at the bottom right, in **Stage**, select **7 Third
-   excavation**.
+   excavation**. The **Stage** list beside the mode tabs does the same.
 3. In **Field**, select **Effective stresses · σxx (Pa)**. This is the horizontal
    effective stress.
 

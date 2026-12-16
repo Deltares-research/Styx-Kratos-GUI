@@ -39,6 +39,9 @@ def check_deck(export: dict) -> list[str]:
     params = json.loads(export["project_parameters"])
     files = {name: json.loads(export[key]) for name, key in MATERIAL_FILES.items()
              if export.get(key)}
+    # A stage made of other soils reads a file of its own (`Stage.soil_material`).
+    files.update({name: json.loads(text)
+                  for name, text in (export.get("stage_materials") or {}).items()})
     out: list[str] = []
     out += _connectivity(deck)
     out += _properties(deck)
@@ -53,6 +56,8 @@ def check_deck(export: dict) -> list[str]:
     out += _condition_order(deck)
     out += _mesh_read_once(params)
     out += _own_processes(params, export)
+    out += _materials_read(params, files)
+    out += _materials_apart(files)
     return out
 
 
@@ -333,13 +338,14 @@ def _mesh_read_once(params) -> list[str]:
     return out
 
 
-# 15. a process that is not Kratos' own ships with the deck, and the temporary prestress
-#     workaround sits directly before the stress carry-over and names only what it carries
+# 15. a process that is not Kratos' own ships with the deck, and what a carried stress is
+#     measured with sits directly before the stress carry-over and names only what it
+#     carries
 CARRY = "apply_final_stresses_of_previous_stage_to_initial_state"
 
 
 def _own_processes(params, export) -> list[str]:
-    from core.kratos.deck_files import PRESTRESS_WORKAROUND_MODULE
+    from core.kratos.deck_files import CARRIED_STRESS_MODULE
     shipped = set(export.get("process_files") or {})
     used: set[str] = set()
     out = []
@@ -354,18 +360,57 @@ def _own_processes(params, export) -> list[str]:
                 if module not in shipped:
                     out.append(f"rule 15: stage {name} runs {module}, which the deck does "
                                "not ship")
-                if process["python_module"] != PRESTRESS_WORKAROUND_MODULE:
+                if process["python_module"] != CARRIED_STRESS_MODULE:
                     continue
                 following = processes[index + 1] if index + 1 < len(processes) else {}
                 if following.get("python_module") != CARRY:
-                    out.append(f"rule 15: in stage {name} ({listing}) the prestress "
-                               f"workaround is not directly before {CARRY}")
+                    out.append(f"rule 15: in stage {name} ({listing}) what the carried "
+                               f"stress is measured with is not directly before {CARRY}")
                     continue
-                hidden = set(process["Parameters"]["model_part_name_list"])
+                hidden = (set(process["Parameters"]["model_part_name_list"])
+                          | set(process["Parameters"]["values"]))
                 carried = set(following["Parameters"]["model_part_name_list"])
                 if not hidden <= carried:
-                    out.append(f"rule 15: in stage {name} the prestress workaround names "
+                    out.append(f"rule 15: in stage {name} the carried stress is measured "
+                               "with values for "
                                f"{sorted(hidden - carried)}, which are not carried")
     out += [f"rule 15: the deck ships {module}, which no stage runs"
             for module in sorted(shipped - used)]
     return out
+
+
+# 16. every stage reads a materials file the deck ships -- one made of other soils than
+#     the model as built reads a file of its own (`Stage.soil_material`)
+def _materials_read(params, files) -> list[str]:
+    if not files:
+        return []        # `include_materials=False`, as rule 12
+    out = []
+    for name, body in (params.get("stages") or {}).items():
+        solver = (body.get("stage_settings") or {}).get("solver_settings") or {}
+        read = (solver.get("material_import_settings") or {}).get("materials_filename")
+        if read and read not in files:
+            out.append(f"rule 16: stage {name} reads {read!r}, which the export did not "
+                       "write")
+    return out
+
+
+# 17. no two materials files number a property set alike, but a stage's K0 file and its
+#     other one -- Kratos never clears a property set, so a file that writes into one an
+#     earlier file made would keep what that file gave and it leaves out
+STAGE_FILE = re.compile(r"_stage_(\d+)\.json$")
+
+
+def _materials_apart(files) -> list[str]:
+    def pair(name: str) -> int:
+        found = STAGE_FILE.search(name)
+        return int(found.group(1)) if found else 0
+    first: dict[int, str] = {}
+    clashes: set[tuple[str, str]] = set()
+    for name, document in files.items():
+        for entry in document.get("properties", []):
+            number = entry.get("properties_id")
+            other = first.setdefault(number, name)
+            if pair(other) != pair(name):
+                clashes.add((other, name))
+    return [f"rule 17: {a} and {b} number a property set alike"
+            for a, b in sorted(clashes)]

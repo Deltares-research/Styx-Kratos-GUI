@@ -25,21 +25,34 @@ INITIAL_MATERIALS_NAME = "initial_materials.json"
 deck has a stage that reads it. The reference deck pairs its own two files exactly this
 way (plan sec C4)."""
 
+def stage_materials_names(position: int) -> tuple[str, str]:
+    """The materials files of a stage whose soils or structures are made of other
+    materials than the model as built's, or whose anchors have another prestress
+    (`Stage.soil_material`, `Stage.structure_section`, `Stage.anchor_prestress`): the
+    one it reads, and the one it reads
+    instead with the K0 variables in it, if it runs the K0 procedure (as
+    `INITIAL_MATERIALS_NAME` is to `MATERIALS_NAME`). `position` is the first stage, by
+    its number in the sequence from 1, that is made of these materials; every later stage
+    made of the same reads the same file."""
+    return (f"MaterialParameters_stage_{position}.json",
+            f"initial_materials_stage_{position}.json")
+
+
 UNITS_NAME = "kratos_gui_units.json"
 """Beside the deck: the unit system its numbers are in, so its results are labelled in it
 (`core.results.catalog.run_unit_system`). Kratos never reads it."""
 
-PRESTRESS_WORKAROUND_NAME = "kratos_gui_prestress_workaround.py"
-"""TEMPORARY. A process of the deck's own, shipped only in a deck that carries a
-prestressed anchor's stress into a later stage. It is a workaround for a Kratos
-limitation, and it goes once Kratos is fixed: see `core/kratos/prestress_workaround.py`,
-which is copied here unchanged. Kratos imports it by its module name
-(`PRESTRESS_WORKAROUND_MODULE`) from the deck's directory, which is the directory the
-deck runs in."""
+CARRIED_STRESS_NAME = "kratos_gui_carried_stress.py"
+"""A process of the deck's own, shipped only in a deck with a stage that carries the
+stress of a structure it makes of another material, or of a prestressed anchor. It gives
+the structure's properties, while Kratos measures the stress to carry, the values that
+stress has to be measured with: see `core/kratos/carried_stress.py`, which is copied here
+unchanged. Kratos imports it by its module name (`CARRIED_STRESS_MODULE`) from the deck's
+directory, which is the directory the deck runs in."""
 
-PRESTRESS_WORKAROUND_MODULE = Path(PRESTRESS_WORKAROUND_NAME).stem
+CARRIED_STRESS_MODULE = Path(CARRIED_STRESS_NAME).stem
 
-PRESTRESS_WORKAROUND_SOURCE = Path(__file__).with_name("prestress_workaround.py")
+CARRIED_STRESS_SOURCE = Path(__file__).with_name("carried_stress.py")
 """The file the deck's copy is made from. It is read as text and never imported: it
 imports Kratos, which the server does not have."""
 
@@ -55,7 +68,20 @@ FLOW_ELEMENTS_MODULE = Path(FLOW_ELEMENTS_NAME).stem
 
 FLOW_ELEMENTS_SOURCE = Path(__file__).with_name("flow_elements_process.py")
 """The file the deck's copy is made from. Read as text and never imported, like
-`PRESTRESS_WORKAROUND_SOURCE`."""
+`CARRIED_STRESS_SOURCE`."""
+
+FREE_VARIABLE_NAME = "kratos_gui_free_variable.py"
+"""A process of the deck's own, shipped only in a deck with a stage that frees the nodes
+of an interpolated soil the stage before had: it frees a variable on a part's nodes and
+leaves their values, which no process of Kratos does. See
+`core/kratos/free_variable_process.py`, which is copied here unchanged. Kratos imports it
+by its module name (`FREE_VARIABLE_MODULE`) from the deck's directory."""
+
+FREE_VARIABLE_MODULE = Path(FREE_VARIABLE_NAME).stem
+
+FREE_VARIABLE_SOURCE = Path(__file__).with_name("free_variable_process.py")
+"""The file the deck's copy is made from. Read as text and never imported, like
+`CARRIED_STRESS_SOURCE`."""
 
 
 def write_text(path: Path, text: str) -> None:

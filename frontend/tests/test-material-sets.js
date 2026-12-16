@@ -65,6 +65,22 @@
     return host.querySelector('.material-variables').parentNode.querySelector('.lay-hint');
   }
 
+  T.test('a material a stage makes a soil of is not deleted, and the window says which',
+         function () {
+    return withDialog(function (host) {
+      App.PROJECT = Object.assign({}, App.PROJECT, { stages: [
+        { id: 'initial', name: 'Initial stage', parent: null },
+        { id: 'grout', name: 'Grouting', parent: 'initial', soil_material: { soil_L1: 'm1' } }
+      ] });
+      host.querySelector('.dlg-toolbar [data-action="delete"]').click();
+      T.eq(App.MATERIALS.map(function (m) { return m.id; }), ['m1'], 'still there');
+      var said = host.querySelector('.lay-hint');
+      T.ok(/"Sand" is what stage Grouting makes a soil of/.test(said.textContent),
+           said.textContent);
+      T.ok(said.classList.contains('invalid'));
+    });
+  });
+
   T.test('selecting a material and editing its identification, colour and interface defaults persists', function () {
     withDialog(function (host) {
       host.querySelector('.material-sets tbody tr').click();

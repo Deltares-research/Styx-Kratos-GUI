@@ -1892,4 +1892,79 @@
       });
     });
   });
+
+  function stagedLoads() {
+    var p = project();
+    p.loads = [{ id: 'surcharge', name: 'Surcharge', kind: 'line', x0: 5, x1: 10, y: 0,
+                 thickness: 0.15, components: [0, -10], distribution: 'Uniform',
+                 active: true }];
+    p.normal_loads = [{ id: 'push', name: 'Push', kind: 'normal',
+                        points: [[15, 0], [20, 0]], fluid_pressure_type: 'Uniform',
+                        pressure: 5, active: true }];
+    p.boundary_conditions = [App.BoundaryConditions.draftDisplacement(p, 'face', {
+      id: 'roller_left', name: 'Left', face: 'left', fixed: [true, false, false] })];
+    p.stageable_parts = ['soil_L1', 'soil_L2', 'surcharge', 'push', 'roller_left'];
+    p.stages = [{ id: 's1', name: 'First', parent: null },
+                { id: 's2', name: 'Second', parent: 's1' },
+                { id: 's3', name: 'Third', parent: 's2' }];
+    return p;
+  }
+
+  test("a load's force in a stage is the stage's own, and the stage after keeps its own",
+       function () {
+    return withEnvironment(stagedLoads(), function (ctx) {
+      App.Loads.editInStage('surcharge', 's2');
+      var dialog = latest(ctx);
+      T.eq(dialog.options.title, 'Surcharge in Second');
+      T.eq(field(dialog, 'x min').disabled, true, 'a stage changes the force, not where');
+      T.eq(field(dialog, 'Name').disabled, true);
+      T.eq(field(dialog, 'qy').disabled, false);
+      T.eq(field(dialog, 'qy').value, '-10', 'the force of the stage before');
+      field(dialog, 'qy').value = '-25';
+      return button(dialog, 'Save').then(function () {
+        var sent = ctx.requests[0];
+        T.eq(sent.path, '/api/project/stages');
+        T.eq(sent.body.stages[1].condition_values, { surcharge: { components: [0, -25] } });
+        T.eq(sent.body.stages[2].condition_values,
+             { surcharge: { components: [0, -10] } }, 'Third keeps the force it had');
+        T.ok(dialog.closed);
+        // Opened again, the window shows the stage's force; As the stage before takes it.
+        App.Loads.editInStage('surcharge', 's2');
+        T.eq(field(latest(ctx), 'qy').value, '-25');
+        return button(latest(ctx), 'As the stage before');
+      }).then(function () {
+        T.eq(ctx.requests[1].body.stages[1].condition_values, {});
+      });
+    });
+  });
+
+  test("a normal load's pressure in a stage is the stage's own", function () {
+    return withEnvironment(stagedLoads(), function (ctx) {
+      App.NormalLoads.editInStage('push', 's2');
+      var dialog = latest(ctx);
+      T.eq(dialog.options.title, 'Push in Second');
+      T.eq(field(dialog, 'Type').disabled, true);
+      field(dialog, 'Pressure').value = '8';
+      return button(dialog, 'Save').then(function () {
+        T.eq(ctx.requests[0].body.stages[1].condition_values, { push: { pressure: 8 } });
+      });
+    });
+  });
+
+  test('a support holds in a stage what the stage ticks', function () {
+    return withEnvironment(stagedLoads(), function (ctx) {
+      App.BoundaryConditions.openRecord(App.PROJECT.boundary_conditions[0], 'mechanical',
+                                        's2');
+      var dialog = latest(ctx);
+      T.eq(dialog.options.title, 'Left in Second');
+      T.eq(field(dialog, 'Where').disabled, true);
+      var boxes = field(dialog, 'Fixed').querySelectorAll('input[type=checkbox]');
+      T.eq(boxes[1].disabled, false, 'what a support holds is its value in a stage');
+      boxes[1].checked = true;
+      return button(dialog, 'Save').then(function () {
+        T.eq(ctx.requests[0].body.stages[1].condition_values,
+             { roller_left: { fixed: [true, true, false] } });
+      });
+    });
+  });
 })();

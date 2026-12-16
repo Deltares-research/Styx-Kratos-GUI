@@ -70,15 +70,19 @@ follows the same process's own Kratos source
 (`GeoMechanicsApplication/custom_processes/apply_normal_load_table_process.cpp`) for
 which fields that branch reads, but check it against the first real run.
 
-One process here is not Kratos' own, and it is temporary: `_exclude_prestress`. It works
-around Kratos counting an anchor's prestress twice when the anchor's stress is carried
-into the next stage. It is written only for prestressed anchors, and it is removed once
-Kratos is fixed (`core/kratos/prestress_workaround.py`).
+Three processes here are not Kratos' own. `_measure_carried_stress`: Kratos measures the
+stress it carries into the next stage with the properties the stage has just read, so a
+structure the stage makes of another material would carry another stress than it ended
+with, and a prestressed anchor would carry its prestress and then get it again. The
+process gives the properties the values to measure with while Kratos does. Its prestress
+part is temporary (`core/kratos/carried_stress.py`).
 
-The other is not a workaround: `_switch_flow_elements` gives a groundwater flow stage the
-water pressure elements its time integration needs, because the .mdpa holds one class
-for every stage and Kratos decides steady or transient by the element alone
-(`core/kratos/flow_elements_process.py`).
+The other two are not workarounds. `_switch_flow_elements` gives a groundwater flow stage
+the water pressure elements its time integration needs, because the .mdpa holds one
+class for every stage and Kratos decides steady or transient by the element alone
+(`core/kratos/flow_elements_process.py`). `_free_water_pressure` frees the nodes of an
+interpolated soil the stage before had, and sets nothing, as no process of Kratos frees a
+node without setting its value (`core/kratos/free_variable_process.py`).
 """
 
 from __future__ import annotations
@@ -86,11 +90,12 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
-from core.kratos.deck_files import (FLOW_ELEMENTS_MODULE, MATERIALS_NAME,
-                                    PRESTRESS_WORKAROUND_MODULE)
+from core.kratos.deck_files import (CARRIED_STRESS_MODULE, FLOW_ELEMENTS_MODULE,
+                                    FREE_VARIABLE_MODULE,
+                                    MATERIALS_NAME)
 from core.model import solver, units
 
 ORCHESTRATOR = "Orchestrators.KratosMultiphysics.SequentialOrchestrator"
@@ -281,7 +286,8 @@ class Stage:
 
     `conditions` is the boundary conditions on in this stage -- water pressures and
     supports -- by id: a condition a stage switched off is not written in it. `None`
-    writes every one, as an unstaged deck does.
+    writes every one, as an unstaged deck does. A condition or a load a stage gives a
+    value of its own is here under the key of that value (`<id>#<n>`) instead.
 
     `convergence_criterion`, `max_iterations`, `tolerated_error` and
     `absolute_tolerance` are `None` for "whatever `SOLVER` says",
@@ -301,8 +307,11 @@ class Stage:
     is the deck's: the stage runs from `start_time` to `start_time + duration` in steps
     of `time_step`.
 
-    `prestressed` is the anchors in `final_stresses` that have a prestress. The temporary
-    prestress workaround runs for them (`_exclude_prestress`).
+    `prestressed` is the anchors in `final_stresses` that have a prestress: their stress
+    is measured with a prestress of zero, until Kratos counts it once
+    (`_measure_carried_stress`, TEMPORARY). `measured_with` is, for the parts in
+    `final_stresses` whose stiffness this stage changes, (part, ((variable, the value of
+    the stage before), ...)): their stress is measured with those.
 
     `flow_elements` is (sub-model part, water pressure element class) for each soil part
     of a groundwater flow stage whose time integration needs other elements than the
@@ -321,6 +330,7 @@ class Stage:
     find_neighbours: tuple[str, ...] = ()
     final_stresses: tuple[str, ...] = ()
     prestressed: tuple[str, ...] = ()
+    measured_with: tuple[tuple[str, tuple[tuple[str, float], ...]], ...] = ()
     extrapolate: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = ()
     json_output: tuple[tuple[str, str, tuple[str, ...]], ...] = ()
     reset_displacements: bool = False
@@ -364,7 +374,9 @@ class WaterPressure:
 
     `initial` is a water line's start values (`schemas.Project.water_lines`): the soils'
     initial pressure, written in a stage that has it on only if the stage before did
-    not, so a stage that keeps it carries on from the pressure the one before left."""
+    not, so a stage that keeps it carries on from the pressure the one before left.
+    `name` is the name of the condition or water line it comes from, for what the export
+    says about it (`start_values_written`)."""
     part: str | None
     fluid_pressure_type: str
     is_fixed: bool
@@ -377,6 +389,7 @@ class WaterPressure:
     specific_weight: float
     condition: str = ""
     initial: bool = False
+    name: str = ""
 
 
 @dataclass(frozen=True)
@@ -412,10 +425,13 @@ def stage_name(index: int, label: str) -> str:
 
 def project_parameters(
     constraints: Sequence[tuple[str, list[bool]] | tuple[str, list[bool], str]],
-    loads: list[tuple[str, str, list[bool], list[float]]],
+    loads: Sequence[tuple[str, str, list[bool], list[float]]
+                    | tuple[str, str, list[bool], list[float], str]],
     stages: list[Stage],
     normal_loads: Sequence[tuple[str, str, float, float, float]
-                           | tuple[str, str, float, float, float, PhreaticLine]] = (),
+                           | tuple[str, str, float, float, float, PhreaticLine | None]
+                           | tuple[str, str, float, float, float, PhreaticLine | None,
+                                   str]] = (),
     *,
     water_pressures: Sequence[WaterPressure] = (),
     fluxes: Sequence[Flux] = (),
@@ -429,14 +445,19 @@ def project_parameters(
     """`constraints` is (sub-model part name, DISPLACEMENT is_fixed per axis), with
     optionally the id of the support it comes from, which a stage switches
     (`Stage.conditions`); an empty or missing id is in every stage its part is.
-    `loads` is (sub-model part name, Kratos variable, active per axis, value).
+    `loads` is (sub-model part name, Kratos variable, active per axis, value), with
+    optionally the key a stage switches it by (`Stage.conditions`): a load a stage gives
+    a force of its own is one entry per force, each written in the stages that have its
+    key on. An empty or missing key is in every stage its part is.
     `stages` is the deck's stages in execution order -- see `Stage`, and `core.kratos.writer`
     for where they come from. There is always at least one.
     `normal_loads` is (sub-model part name, fluid_pressure_type, pressure, water level,
     water specific weight) -- one per active `NormalLoad`; the last three are read only
     for the mode `fluid_pressure_type` names (see `_normal_load`). A `"Phreatic_Line"`
     entry carries its line's two points as a sixth item: the water on the ground that
-    the writer adds itself (`core.kratos.writer._water_surface_loads`). Written in the
+    the writer adds itself (`core.kratos.writer._water_surface_loads`). A seventh, after a
+    sixth of None for a load drawn by the user, is the key a stage switches it by, as a
+    load's. Written in the
     order given, which matters there: a later process on a node sets its value again.
     `water_pressures` is the water pressure conditions, in the order they are written:
     start values first, so that where a fixed value acts on the same node it is the one
@@ -455,8 +476,7 @@ def project_parameters(
     rendered: dict[str, dict] = {}
     before: set[int] = set()
     for index, stage in enumerate(stages):
-        live = stage.active
-        keep = (lambda name: True) if live is None else (lambda name: name in live)
+        keep = _keep(stage)
 
         # Gravity first, and in every stage of a deck that has it: it is what gives the
         # continuum elements their self weight, and it is not filtered because the part
@@ -464,45 +484,29 @@ def project_parameters(
         loads_processes = [_gravity(gravity_acceleration)] if gravity else []
         # In the project's units, which are the deck's: written as they stand.
         loads_processes += [_load(name, variable, active, list(value))
-                            for name, variable, active, value in loads if keep(name)]
-        loads_processes += [
-            _normal_load(name, fluid_pressure_type, pressure, water_y, specific_weight,
-                         line[0] if line else None)
-            for name, fluid_pressure_type, pressure, water_y, specific_weight, *line
-            in normal_loads if keep(name)
-        ]
+                            for name, variable, active, value, *of in loads
+                            if keep(name) and _switched_on(stage, of)]
+        for name, fluid_pressure_type, pressure, water_y, specific_weight, *rest                 in normal_loads:
+            line, key = _line_and_key(rest)
+            if keep(name) and _switched_on(stage, [key]):
+                loads_processes.append(_normal_load(name, fluid_pressure_type, pressure,
+                                                    water_y, specific_weight, line))
         loads_processes += [_seepage(name) for name in stage.seepage]
         loads_processes += [_normal_flux(flux.part, flux.inflow) for flux in fluxes
                             if keep(flux.part) and _switched_on(stage, [flux.condition])]
         constraint_processes = [_constraint(name, is_fixed)
                                 for name, is_fixed, *of in constraints
                                 if keep(name) and _switched_on(stage, of)]
-        # On the whole soil a condition is filtered by nothing, as the soil is the porous
-        # domain itself; on a face or a part it goes with the stretch or body it names.
-        # And it is in the stages whose stage has it switched on. An interpolated soil
-        # reads its pressure off the others, so it is on in the stages that have any --
-        # and, where it carries a key, that interpolate it.
-        # A water line's start values are written where it comes on, not again in each
-        # stage that keeps it: Kratos carries the pressure from stage to stage, and a
-        # flow or coupled stage would lose what the one before made of it.
-        watered = (stage.conditions is None
-                   or any(pressure.condition in stage.conditions
-                          for pressure in water_pressures
-                          if pressure.fluid_pressure_type != INTERPOLATE_LINE))
-
-        def on(pressure: WaterPressure) -> bool:
-            if pressure.part is not None and not keep(pressure.part):
-                return False
-            if pressure.fluid_pressure_type == INTERPOLATE_LINE:
-                return watered and (not pressure.condition or stage.conditions is None
-                                    or pressure.condition in stage.conditions)
-            return (not pressure.condition or stage.conditions is None
-                    or pressure.condition in stage.conditions)
-
-        now = {at for at, pressure in enumerate(water_pressures) if on(pressure)}
+        now = _water_on(stage, water_pressures)
+        # A fixed one the stage before had on and this one has not goes first, freed:
+        # Kratos would go on holding its nodes otherwise (`_switched_off`).
+        constraint_processes += [_free_water_pressure(part) for part in
+                                 _freed_soils(water_pressures, before, now, keep)]
+        constraint_processes += [_water_pressure(pressure) for pressure in
+                                 _freed(water_pressures, before, now, keep)]
         constraint_processes += [_water_pressure(pressure)
                                  for at, pressure in enumerate(water_pressures)
-                                 if at in now and not (pressure.initial and at in before)]
+                                 if _written(pressure, at, before, now)]
         before = now
         constraint_processes += [_master_slave_constraint(master, slave)
                                  for master, slave in stage.ties]
@@ -533,9 +537,73 @@ def project_parameters(
     }, indent=4)
 
 
+def _line_and_key(rest: Sequence[PhreaticLine | str | None]
+                  ) -> tuple[PhreaticLine | None, str]:
+    """The optional items of a `normal_loads` entry after its fifth: the line of the
+    writer's own water on the ground, and the key a stage switches a user's load by."""
+    line = rest[0] if rest and isinstance(rest[0], tuple) else None
+    key = rest[1] if len(rest) > 1 and isinstance(rest[1], str) else ""
+    return line, key
+
+
+def _water_on(stage: Stage, water_pressures: Sequence[WaterPressure]) -> set[int]:
+    """The index of each of `water_pressures` that `stage` has on.
+
+    On the whole soil a pressure is filtered by nothing, as the soil is the porous domain
+    itself; on a face or a part it goes with the stretch or body it names. And it is in
+    the stages whose stage has it switched on. An interpolated soil reads its pressure
+    off the others, so it is on in the stages that have any -- and, where it carries a
+    key, that interpolate it."""
+    keep = _keep(stage)
+    watered = (stage.conditions is None
+               or any(pressure.condition in stage.conditions
+                      for pressure in water_pressures
+                      if pressure.fluid_pressure_type != INTERPOLATE_LINE))
+
+    def on(pressure: WaterPressure) -> bool:
+        if pressure.part is not None and not keep(pressure.part):
+            return False
+        switched = (not pressure.condition or stage.conditions is None
+                    or pressure.condition in stage.conditions)
+        if pressure.fluid_pressure_type == INTERPOLATE_LINE:
+            return watered and switched
+        return switched
+
+    return {at for at, pressure in enumerate(water_pressures) if on(pressure)}
+
+
+def _written(pressure: WaterPressure, at: int, before: set[int], now: set[int]) -> bool:
+    """Whether a stage that has the pressures `now` on, after one that had `before`,
+    writes the pressure of index `at`. A water line's start values are written where it
+    comes on, not again in each stage that keeps it: Kratos carries the pressure from
+    stage to stage, and a flow or coupled stage would lose what the one before made of
+    it."""
+    return at in now and not (pressure.initial and at in before)
+
+
+def start_values_written(water_pressures: Sequence[WaterPressure], stages: list[Stage]
+                         ) -> list[list[WaterPressure]]:
+    """By stage, the start values of the user's conditions and water lines the stage
+    writes: each pressure that is not fixed, where `project_parameters` writes it. A
+    water line's where it comes on, or comes on with other values; any other start
+    value in every stage that has it on. Not the writer's own pressures, which have no
+    condition: the wet surface a stage frees sets the values its nodes have
+    (`core.kratos.writer._wet_surface`), as `_freed` does."""
+    out: list[list[WaterPressure]] = []
+    before: set[int] = set()
+    for stage in stages:
+        now = _water_on(stage, water_pressures)
+        out.append([pressure for at, pressure in enumerate(water_pressures)
+                    if not pressure.is_fixed and pressure.condition
+                    and _written(pressure, at, before, now)])
+        before = now
+    return out
+
+
 def _switched_on(stage: Stage, of: list[str]) -> bool:
-    """Whether the support a constraint comes from (`of`, its id or nothing) is on in
-    `stage`. A constraint no support owns -- an anchor's pinned end -- always is."""
+    """Whether the process keyed `of` (its key, or nothing) is on in `stage`: a support's
+    constraint, a flux, a load. A constraint no support owns -- an anchor's pinned end --
+    and a load the stages give one force always are."""
     condition = of[0] if of else ""
     return not condition or stage.conditions is None or condition in stage.conditions
 
@@ -586,9 +654,10 @@ def _auxiliary(stage: Stage) -> list[dict]:
     then the interface neighbour search, then the extrapolations that read what they
     set up.
 
-    The temporary prestress workaround comes directly before the stress carry-over. It
-    has to: it hides the prestress in its `ExecuteInitialize`, and the carry-over stores
-    the stresses in its own `ExecuteInitialize`, which Kratos runs next.
+    What the carried stress is measured with comes directly before the stress
+    carry-over. It has to: it sets the values in its `ExecuteInitialize`, and the
+    carry-over measures the stresses in its own `ExecuteInitialize`, which Kratos runs
+    next.
 
     A flow stage's element switch comes first of all, so whatever follows it already
     finds the elements the stage solves with.
@@ -597,8 +666,8 @@ def _auxiliary(stage: Stage) -> list[dict]:
     if stage.k0_parts:
         out.append(_k0_procedure(stage.k0_parts))
     if stage.final_stresses:
-        if stage.prestressed:
-            out.append(_exclude_prestress(stage.prestressed))
+        if stage.prestressed or stage.measured_with:
+            out.append(_measure_carried_stress(stage))
         out.append(_apply_final_stresses(stage.final_stresses))
     if stage.find_neighbours:
         out.append(_find_neighbours_of_interfaces(stage.find_neighbours))
@@ -760,28 +829,38 @@ def _switch_flow_elements(stage: Stage) -> list[dict]:
     } for element, parts in by_class.items()]
 
 
-PRESTRESS_WORKAROUND_PROCESS = "ExcludePrestressFromCarriedStress"
+CARRIED_STRESS_PROCESS = "MeasureCarriedStress"
+
+PRESTRESS = "TRUSS_PRESTRESS_PK2"
 
 
-def _exclude_prestress(parts: tuple[str, ...]) -> dict:
-    """TEMPORARY WORKAROUND for a Kratos limitation. Remove it when Kratos is fixed.
+def _measure_carried_stress(stage: Stage) -> dict:
+    """What the stage's carried stresses are measured with, by part and variable.
 
-    `ApplyFinalStressesOfPreviousStageToInitialState` carries an anchor's stress *with*
-    its prestress, and the truss element then adds the prestress again. Without this,
-    every stage after the anchor's installation adds the full prestress to the anchor
-    once more. This process hides the prestress while Kratos stores the stresses.
-    `core/kratos/prestress_workaround.py` explains how, and what to delete once Kratos
-    counts the prestress once.
+    `ApplyFinalStressesOfPreviousStageToInitialState` measures the stress it carries with
+    the properties the stage has just read. A structure the stage makes of another
+    material is measured with the stiffness of the stage before (`Stage.measured_with`),
+    so it carries the stress it ended with. A prestressed anchor is measured with a
+    prestress of zero (`Stage.prestressed`): Kratos would carry its prestress *with* its
+    stress, and the truss element then adds the prestress again. That part is TEMPORARY,
+    until Kratos counts the prestress once. `core/kratos/carried_stress.py` explains how,
+    and what to delete when.
 
     This is a user-defined process: there is no `kratos_module`, so Kratos imports
     `python_module` as it is, from the deck's own directory. The exporter ships the file
-    with the deck (`deck_files.PRESTRESS_WORKAROUND_NAME`).
+    with the deck (`deck_files.CARRIED_STRESS_NAME`).
     """
+    values: dict[str, dict[str, float]] = {}
+    for name, measured in stage.measured_with:
+        values.setdefault(f"PorousDomain.{name}", {}).update(measured)
+    for name in stage.prestressed:
+        values.setdefault(f"PorousDomain.{name}", {})[PRESTRESS] = 0.0
     return {
-        "python_module": PRESTRESS_WORKAROUND_MODULE,
-        "process_name": PRESTRESS_WORKAROUND_PROCESS,
+        "python_module": CARRIED_STRESS_MODULE,
+        "process_name": CARRIED_STRESS_PROCESS,
         "Parameters": {
-            "model_part_name_list": [f"PorousDomain.{name}" for name in parts],
+            "model_part_name_list": list(values),
+            "values": values,
         },
     }
 
@@ -1000,6 +1079,95 @@ def _constraint(part_name: str, is_fixed: list[bool]) -> dict:
             "is_fixed": list(is_fixed),
             "value": [0.0, 0.0, 0.0],
             "table": [0, 0, 0],
+        },
+    }
+
+
+def _switched_off(water_pressures: Sequence[WaterPressure], before: set[int],
+                  now: set[int], keep) -> list[WaterPressure]:
+    """The fixed pressures the stage before had on and this one has not, whose nodes
+    Kratos would go on holding: what the stage frees (`_freed`, `_freed_soils`).
+
+    Kratos' Hydrostatic, Phreatic and Interpolate pressure processes fix their nodes
+    and have no `ExecuteFinalize`, so their nodes stay fixed at the last values after
+    the stage, until a process frees them. Without this, a stage that switched off a
+    river level or a drain went on holding the water of a coupled soil, or of a flow, at
+    the old pressure, and whether "off" meant off depended on the condition's type.
+
+    Not a Uniform one, which frees its nodes when its stage ends. Not where a fixed one
+    of the stage is on the same part or on the whole soil, which fixes the nodes again
+    anyway, nor where the part is gone from the stage, which has nothing to name it by."""
+    fixed_now = {water_pressures[at].part for at in now if water_pressures[at].is_fixed}
+    return [pressure for pressure in (water_pressures[at] for at in sorted(before - now))
+            if pressure.is_fixed and pressure.fluid_pressure_type != "Uniform"
+            and pressure.part not in fixed_now and None not in fixed_now
+            and (pressure.part is None or keep(pressure.part))]
+
+
+def _freed(water_pressures: Sequence[WaterPressure], before: set[int], now: set[int],
+           keep) -> list[WaterPressure]:
+    """The Hydrostatic and Phreatic pressures the stage frees (`_switched_off`), each
+    again as a process that is not fixed: Kratos' process then frees the nodes, and
+    sets the values it fixed, which they still have. A drained soil
+    (`CONSTANT_PW_FIELD`) keeps its pressure as it was. Written before every other
+    pressure of the stage, so one that fixes the same nodes again still does.
+
+    Not an interpolated soil (`_freed_soils`): its process works in the first step's
+    `ExecuteInitializeSolutionStep`, after every other process of the stage, so written
+    again it would overwrite the start values the stage gives that soil, and free the
+    nodes it shares with a neighbour that a fixed pressure of the stage has just fixed."""
+    return [replace(pressure, is_fixed=False, initial=False)
+            for pressure in _switched_off(water_pressures, before, now, keep)
+            if pressure.fluid_pressure_type != INTERPOLATE_LINE]
+
+
+def _freed_soils(water_pressures: Sequence[WaterPressure], before: set[int],
+                 now: set[int], keep) -> list[str]:
+    """The interpolated soils the stage frees (`_switched_off`): each is freed by the
+    deck's own process, which frees the nodes and sets nothing
+    (`_free_water_pressure`). A stage that gives the soil other water then sets or fixes
+    its nodes as it would any other's; one that gives it none -- the phreatic line
+    already on, or no water at all -- leaves them free at the pressure they have."""
+    return [pressure.part for pressure in _switched_off(water_pressures, before, now, keep)
+            if pressure.fluid_pressure_type == INTERPOLATE_LINE and pressure.part]
+
+
+def freed_soils(water_pressures: Sequence[WaterPressure], stages: list[Stage]
+                ) -> list[list[str]]:
+    """By stage, the interpolated soils whose nodes it frees (`_freed_soils`): the
+    stages that run the deck's own process (`deck_files.FREE_VARIABLE_NAME`)."""
+    out: list[list[str]] = []
+    before: set[int] = set()
+    for stage in stages:
+        now = _water_on(stage, water_pressures)
+        out.append(_freed_soils(water_pressures, before, now, _keep(stage)))
+        before = now
+    return out
+
+
+def _keep(stage: Stage):
+    """Whether a process on a part is in `stage`: every part, or the ones it has alive."""
+    live = stage.active
+    return (lambda name: True) if live is None else (lambda name: name in live)
+
+
+FREE_VARIABLE_PROCESS = "FreeScalarVariable"
+
+
+def _free_water_pressure(part: str) -> dict:
+    """Free `WATER_PRESSURE` on the nodes of `part`, and set nothing: the deck's own
+    process (`core/kratos/free_variable_process.py`), as no process of Kratos frees a
+    node without setting its value. Written before every other pressure of the stage.
+
+    A user-defined process: there is no `kratos_module`, so Kratos imports
+    `python_module` as it is, from the deck's own directory. The exporter ships the file
+    with the deck (`deck_files.FREE_VARIABLE_NAME`)."""
+    return {
+        "python_module": FREE_VARIABLE_MODULE,
+        "process_name": FREE_VARIABLE_PROCESS,
+        "Parameters": {
+            "model_part_name": f"PorousDomain.{part}",
+            "variable_name": "WATER_PRESSURE",
         },
     }
 
